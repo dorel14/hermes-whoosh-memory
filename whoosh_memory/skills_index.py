@@ -1,0 +1,477 @@
+"""Index dédié aux skills Hermes : un document par section, recherche regroupée par skill.
+
+Chaque skill (un dossier contenant ``SKILL.md``) produit :
+
+- un document ``summary`` (nom, description, tags, skills liés) ;
+- un document ``section`` par titre ``##`` / ``###`` de ``SKILL.md`` ;
+- un document ``reference`` par section des fichiers annexes (``*.md`` / ``*.txt``).
+
+L'indexation est incrémentale : ``manifest.json`` garde ``(mtime_ns, taille)``
+de chaque fichier ; seuls les skills modifiés sont réindexés et les skills
+disparus sont retirés. La découverte des dossiers, le frontmatter et la liste
+des skills désactivés viennent de ``agent.skill_utils`` quand Hermes est là.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Iterable, Optional
+
+logger = logging.getLogger(__name__)
+
+__all__ = ["SkillsIndex", "parse_skill", "SkillDoc"]
+
+_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+_FENCE_RE = re.compile(r"^\s*(```|~~~)")
+_TAG_RE = re.compile(r"<[^>]+>")
+_ANNEX_SUFFIXES = {".md", ".txt"}
+_EXCLUDED_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".hub"}
+
+
+# -- intégration Hermes (repli autonome si absent) -----------------------------
+
+
+def default_skills_dirs(hermes_home: Path) -> Callable[[], list[Path]]:
+    """Répertoires de skills : ceux de Hermes, sinon ``<home>/skills``."""
+
+    def dirs() -> list[Path]:
+        try:
+            from agent.skill_utils import get_all_skills_dirs
+
+            found = [Path(d) for d in get_all_skills_dirs()]
+            if found:
+                return found
+        except Exception:  # Hermes absent ou trop ancien
+            pass
+        return [hermes_home / "skills"]
+
+    return dirs
+
+
+def default_disabled_skills() -> set[str]:
+    try:
+        from agent.skill_utils import get_disabled_skill_names
+
+        return set(get_disabled_skill_names())
+    except Exception:
+        return set()
+
+
+def _parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
+    try:
+        from agent.skill_utils import parse_frontmatter
+
+        return parse_frontmatter(text)
+    except Exception:
+        pass
+    text = text.removeprefix("﻿")
+    if not text.startswith("---"):
+        return {}, text
+    match = re.search(r"\n---\s*\n", text[3:])
+    if not match:
+        return {}, text
+    raw, body = text[3 : match.start() + 3], text[match.end() + 3 :]
+    try:
+        import yaml
+
+        data = yaml.safe_load(raw)
+        return (data if isinstance(data, dict) else {}), body
+    except Exception:
+        data = {}
+        for line in raw.splitlines():
+            if ":" in line:
+                key, value = line.split(":", 1)
+                data[key.strip()] = value.strip()
+        return data, body
+
+
+def _is_excluded(path: Path, root: Path) -> bool:
+    try:
+        from agent.skill_utils import is_excluded_skill_path
+
+        return bool(is_excluded_skill_path(path, root=root))
+    except Exception:
+        return any(part in _EXCLUDED_DIRS for part in path.parts)
+
+
+# -- parser ---------------------------------------------------------------------
+
+
+@dataclass
+class SkillDoc:
+    kind: str  # summary | section | reference
+    heading: str
+    content: str
+    path: str
+
+
+@dataclass
+class ParsedSkillDocs:
+    name: str
+    category: str
+    description: str
+    tags: list[str]
+    related: list[str]
+    version: str
+    docs: list[SkillDoc] = field(default_factory=list)
+
+
+def _as_list(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [v.strip() for v in value.strip("[]").split(",") if v.strip()]
+    if isinstance(value, (list, tuple)):
+        return [str(v).strip() for v in value if str(v).strip()]
+    return []
+
+
+def _split_sections(body: str) -> list[tuple[str, str]]:
+    """Découpe en ``(chemin_de_titre, texte)`` sur les titres ##/###, hors blocs de code."""
+    sections: list[tuple[str, str]] = []
+    stack: list[tuple[int, str]] = []
+    current: list[str] = []
+    current_heading = ""
+    in_fence = False
+
+    def flush() -> None:
+        text = "\n".join(current).strip()
+        if text:
+            sections.append((current_heading, text))
+
+    for line in body.splitlines():
+        if _FENCE_RE.match(line):
+            in_fence = not in_fence
+            current.append(line)
+            continue
+        match = None if in_fence else _HEADING_RE.match(line)
+        if match and len(match.group(1)) in (2, 3):
+            flush()
+            current = []
+            level, title = len(match.group(1)), match.group(2).strip()
+            stack = [(lv, t) for lv, t in stack if lv < level] + [(level, title)]
+            current_heading = " > ".join(t for _lv, t in stack)
+            continue
+        if match and len(match.group(1)) == 1:
+            continue  # le titre H1 est déjà porté par le résumé
+        current.append(line)
+    flush()
+    return sections
+
+
+def _chunk(text: str, size: int) -> list[str]:
+    """Découpe un texte trop long sur les paragraphes, sans couper un bloc de code."""
+    if len(text) <= size:
+        return [text]
+    blocks: list[str] = []
+    buf: list[str] = []
+    in_fence = False
+    for line in text.splitlines():
+        if _FENCE_RE.match(line):
+            in_fence = not in_fence
+        buf.append(line)
+        if not in_fence and not line.strip():
+            blocks.append("\n".join(buf))
+            buf = []
+    if buf:
+        blocks.append("\n".join(buf))
+    chunks: list[str] = []
+    cur = ""
+    for block in blocks:
+        if cur and len(cur) + len(block) > size:
+            chunks.append(cur.strip())
+            cur = ""
+        cur += block + "\n"
+    if cur.strip():
+        chunks.append(cur.strip())
+    return chunks
+
+
+def parse_skill(
+    skill_md: Path,
+    *,
+    root: Path,
+    annexes: Iterable[Path] = (),
+    chunk_size: int = 1500,
+) -> ParsedSkillDocs:
+    text = skill_md.read_text(encoding="utf-8", errors="replace")
+    fm, body = _parse_frontmatter(text)
+    skill_dir = skill_md.parent
+    name = str(fm.get("name") or skill_dir.name).strip()
+    try:
+        rel = skill_dir.relative_to(root)
+        category = rel.parts[0] if len(rel.parts) > 1 else ""
+    except ValueError:
+        category = ""
+    metadata = fm.get("metadata") if isinstance(fm.get("metadata"), dict) else {}
+    meta = metadata.get("hermes") if isinstance(metadata.get("hermes"), dict) else {}
+    tags = _as_list(meta.get("tags") or fm.get("tags"))
+    related = _as_list(meta.get("related_skills") or fm.get("related_skills"))
+    description = str(fm.get("description") or "").strip()
+    parsed = ParsedSkillDocs(
+        name=name,
+        category=category,
+        description=description,
+        tags=tags,
+        related=related,
+        version=str(fm.get("version") or ""),
+    )
+    summary = "\n".join(
+        p for p in (description, "Tags : " + ", ".join(tags) if tags else "",
+                    "Skills liés : " + ", ".join(related) if related else "") if p
+    )
+    parsed.docs.append(SkillDoc("summary", "", summary or name, str(skill_md)))
+    for heading, section in _split_sections(body):
+        for part in _chunk(section, chunk_size):
+            parsed.docs.append(SkillDoc("section", heading, part, str(skill_md)))
+    for annex in annexes:
+        try:
+            annex_text = annex.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        rel_name = str(annex.relative_to(skill_dir))
+        _fm, annex_body = _parse_frontmatter(annex_text)
+        for heading, section in _split_sections(annex_body) or [("", annex_body.strip())]:
+            label = f"{rel_name} > {heading}" if heading else rel_name
+            for part in _chunk(section, chunk_size):
+                if part:
+                    parsed.docs.append(SkillDoc("reference", label, part, str(annex)))
+    return parsed
+
+
+# -- index ----------------------------------------------------------------------
+
+
+def _schema():
+    from whoosh.analysis import CharsetFilter, StandardAnalyzer
+    from whoosh.fields import ID, KEYWORD, STORED, TEXT, Schema
+    from whoosh.support.charset import accent_map
+
+    analyzer = StandardAnalyzer() | CharsetFilter(accent_map)
+    return Schema(
+        doc_id=ID(stored=True, unique=True),
+        skill=ID(stored=True),
+        category=ID(stored=True),
+        kind=ID(stored=True),
+        path=ID(stored=True),
+        name=TEXT(stored=True, analyzer=analyzer, field_boost=4.0),
+        description=TEXT(stored=True, analyzer=analyzer, field_boost=3.0),
+        tags=KEYWORD(stored=True, commas=True, lowercase=True, scorable=True, field_boost=3.0),
+        heading=TEXT(stored=True, analyzer=analyzer, field_boost=2.0),
+        content=TEXT(stored=True, analyzer=analyzer),
+        related=STORED(),
+        version=STORED(),
+    )
+
+
+class SkillsIndex:
+    """Index whoosh-ng des skills, avec scan incrémental."""
+
+    SEARCH_FIELDS = ["name", "description", "tags", "heading", "content"]
+
+    def __init__(
+        self,
+        index_dir: Path,
+        skills_dirs: Callable[[], list[Path]],
+        *,
+        disabled: Callable[[], set[str]] = default_disabled_skills,
+        max_file_kb: int = 256,
+        chunk_size: int = 1500,
+    ) -> None:
+        from whoosh.index import create_in, exists_in, open_dir
+
+        self.index_dir = Path(index_dir)
+        self.index_dir.mkdir(parents=True, exist_ok=True)
+        self._skills_dirs = skills_dirs
+        self._disabled = disabled
+        self._max_bytes = max(1, int(max_file_kb)) * 1024
+        self._chunk_size = chunk_size
+        self._manifest_path = self.index_dir / "manifest.json"
+        if exists_in(str(self.index_dir)):
+            self._ix = open_dir(str(self.index_dir))
+        else:
+            self._ix = create_in(str(self.index_dir), _schema())
+        self._manifest: dict[str, Any] = self._load_manifest()
+
+    # -- manifeste --
+
+    def _load_manifest(self) -> dict[str, Any]:
+        try:
+            data = json.loads(self._manifest_path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _save_manifest(self) -> None:
+        tmp = self._manifest_path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(self._manifest, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(self._manifest_path)
+
+    # -- découverte --
+
+    def _discover(self) -> dict[str, dict[str, Any]]:
+        """``{nom_du_dossier_skill: {root, skill_md, files: {chemin: [mtime_ns, taille]}}}``.
+
+        La clé est le chemin du dossier ; le premier répertoire racine gagne en
+        cas de doublon de nom (même précédence que Hermes : local d'abord).
+        """
+        found: dict[str, dict[str, Any]] = {}
+        for root in self._skills_dirs():
+            root = Path(root)
+            if not root.is_dir():
+                continue
+            for skill_md in sorted(root.rglob("SKILL.md")):
+                if _is_excluded(skill_md, root):
+                    continue
+                skill_dir = skill_md.parent
+                files = {str(skill_md): self._stamp(skill_md)}
+                for annex in sorted(skill_dir.rglob("*")):
+                    if (
+                        annex.suffix.lower() not in _ANNEX_SUFFIXES
+                        or annex.name == "SKILL.md"
+                        or not annex.is_file()
+                        or any(p in _EXCLUDED_DIRS for p in annex.relative_to(skill_dir).parts)
+                        or self._inside_nested_skill(annex, skill_dir)
+                    ):
+                        continue
+                    stamp = self._stamp(annex)
+                    if stamp[1] <= self._max_bytes:
+                        files[str(annex)] = stamp
+                found.setdefault(
+                    str(skill_dir), {"root": str(root), "skill_md": str(skill_md), "files": files}
+                )
+        return found
+
+    @staticmethod
+    def _stamp(path: Path) -> list[int]:
+        st = path.stat()
+        return [st.st_mtime_ns, st.st_size]
+
+    @staticmethod
+    def _inside_nested_skill(path: Path, skill_dir: Path) -> bool:
+        parent = path.parent
+        while parent != skill_dir and skill_dir in parent.parents:
+            if (parent / "SKILL.md").exists():
+                return True
+            parent = parent.parent
+        return False
+
+    # -- scan --
+
+    def scan(self, *, full: bool = False) -> dict[str, int]:
+        """Réindexe les skills nouveaux ou modifiés, retire les disparus."""
+        current = self._discover()
+        previous = {} if full else self._manifest
+        changed = [k for k, v in current.items() if previous.get(k, {}).get("files") != v["files"]]
+        removed = [k for k in previous if k not in current] if not full else []
+        stats = {"skills": len(current), "indexed": 0, "removed": 0, "errors": 0}
+        if not changed and not removed and not full:
+            return stats
+
+        writer = self._ix.writer()
+        try:
+            if full:
+                for key in list(self._manifest):
+                    old = self._manifest[key].get("name")
+                    if old:
+                        writer.delete_by_term("skill", old)
+            for key in removed:
+                old = self._manifest.pop(key, {}).get("name")
+                if old:
+                    writer.delete_by_term("skill", old)
+                    stats["removed"] += 1
+            for key in changed:
+                entry = current[key]
+                old_name = self._manifest.get(key, {}).get("name")
+                if old_name:
+                    writer.delete_by_term("skill", old_name)
+                try:
+                    annexes = [Path(p) for p in entry["files"] if p != entry["skill_md"]]
+                    parsed = parse_skill(
+                        Path(entry["skill_md"]),
+                        root=Path(entry["root"]),
+                        annexes=annexes,
+                        chunk_size=self._chunk_size,
+                    )
+                except Exception as exc:
+                    logger.warning("whoosh-memory: skill illisible %s: %s", entry["skill_md"], exc)
+                    stats["errors"] += 1
+                    continue
+                writer.delete_by_term("skill", parsed.name)
+                for n, doc in enumerate(parsed.docs):
+                    writer.add_document(
+                        doc_id=f"skill:{parsed.name}#{n}",
+                        skill=parsed.name,
+                        category=parsed.category,
+                        kind=doc.kind,
+                        path=doc.path,
+                        name=parsed.name.replace("-", " ").replace("_", " "),
+                        description=parsed.description,
+                        tags=",".join(parsed.tags),
+                        heading=doc.heading,
+                        content=doc.content,
+                        related=parsed.related,
+                        version=parsed.version,
+                    )
+                self._manifest[key] = {"name": parsed.name, "files": entry["files"]}
+                stats["indexed"] += 1
+            if full:
+                self._manifest = {k: v for k, v in self._manifest.items() if k in current}
+            writer.commit()
+        except Exception:
+            writer.cancel()
+            raise
+        self._save_manifest()
+        return stats
+
+    # -- recherche --
+
+    def search(
+        self, query: str, *, limit: int = 5, category: Optional[str] = None
+    ) -> list[dict[str, Any]]:
+        from whoosh.qparser import MultifieldParser, OrGroup
+        from whoosh.query import And, Or, Term
+
+        query = (query or "").strip()
+        if not query:
+            return []
+        parser = MultifieldParser(self.SEARCH_FIELDS, self._ix.schema, group=OrGroup.factory(0.9))
+        q = parser.parse(query)
+        if category:
+            q = And([q, Term("category", category)])
+        disabled = self._disabled() or set()
+        mask = Or([Term("skill", name) for name in disabled]) if disabled else None
+        out: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        with self._ix.searcher() as searcher:
+            results = searcher.search(q, limit=max(limit * 8, 20), mask=mask)
+            for result in results:
+                hit = result.fields()
+                skill = hit["skill"]
+                if skill in seen:
+                    continue  # meilleure section seulement, une entrée par skill
+                seen.add(skill)
+                snippet = result.highlights("content", top=2) or hit.get("content", "")[:300]
+                out.append(
+                    {
+                        "skill": skill,
+                        "category": hit.get("category", ""),
+                        "description": hit.get("description", ""),
+                        "section": hit.get("heading", ""),
+                        "kind": hit.get("kind", ""),
+                        "path": hit.get("path", ""),
+                        "snippet": _TAG_RE.sub("", snippet).strip(),
+                        "related": hit.get("related") or [],
+                        "score": round(float(result.score), 3),
+                    }
+                )
+                if len(out) >= limit:
+                    break
+        return out
+
+    def stats(self) -> dict[str, Any]:
+        with self._ix.searcher() as searcher:
+            docs = searcher.doc_count()
+        return {"skills": len(self._manifest), "documents": docs}
