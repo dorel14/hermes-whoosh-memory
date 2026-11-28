@@ -34,6 +34,7 @@ from agent.memory_provider import (
     spawn_context_thread,
 )
 
+from . import vision
 from .config import load_config
 from .search import whoosh_search
 from .skills_index import SkillsIndex, default_disabled_skills, default_skills_dirs
@@ -53,8 +54,13 @@ _SKILLS_CHECK_INTERVAL = 5.0
 
 
 def register(ctx) -> None:
-    """Point d'entrée appelé par Hermes : enregistre une NOUVELLE instance."""
+    """Point d'entrée appelé par Hermes : enregistre une NOUVELLE instance, et la tâche
+    auxiliaire du backend vision ``hermes`` (si cette version de Hermes la prend en charge)."""
     ctx.register_memory_provider(WhooshMemoryProvider())
+    try:
+        vision.register_aux_task(ctx)
+    except Exception as exc:  # une version de Hermes sans tâches auxiliaires de plugin
+        logger.debug("whoosh-memory: tâche auxiliaire vision non enregistrée: %s", exc)
 
 
 def _memory_doc_id(target: str, content: str) -> str:
@@ -411,6 +417,21 @@ class WhooshMemoryProvider(MemoryProvider):
                 },
             },
             {
+                "name": "whoosh_vision_test",
+                "description": (
+                    "Teste le backend vision configuré sur une image locale et renvoie sa "
+                    "description (légende, tags, texte visible). Sert à valider la configuration."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string", "description": "Chemin absolu de l'image."},
+                    },
+                    "required": ["path"],
+                    "additionalProperties": False,
+                },
+            },
+            {
                 "name": "whoosh_stats",
                 "description": "Statistiques de la mémoire locale (nombre de documents par type).",
                 "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
@@ -500,6 +521,9 @@ class WhooshMemoryProvider(MemoryProvider):
             with self._skills_lock:
                 return self._refresh_skills(full=bool(args.get("full", False)))
 
+        if tool_name == "whoosh_vision_test":
+            return self._vision_test(str(args.get("path") or ""))
+
         if tool_name == "whoosh_stats":
             with self._index_lock:
                 stats = whoosh_stats(index_dir)
@@ -509,6 +533,29 @@ class WhooshMemoryProvider(MemoryProvider):
             return stats
 
         return {"error": f"outil inconnu : {tool_name}"}
+
+    # -- vision --------------------------------------------------------------------
+
+    def _vision_test(self, path: str) -> dict[str, Any]:
+        if not path:
+            return {"error": "path est obligatoire"}
+        try:
+            backend = vision.build_backend(self._config)
+            if backend is None:
+                return {"error": "aucun backend vision configuré (vision_backend = none)"}
+            image_path = Path(path).expanduser()
+            if image_path.is_file() and image_path.stat().st_size > 25 * 1024 * 1024:
+                return {"error": "image trop lourde (> 25 Mo)"}
+            image, mime = vision.load_image(image_path)
+            start = time.perf_counter()
+            if backend.name == "mcp":
+                result = backend.describe(image, mime, path=str(image_path.resolve()))
+            else:
+                result = backend.describe(image, mime)
+            elapsed = round((time.perf_counter() - start) * 1000)
+        except vision.VisionError as exc:
+            return {"error": str(exc), "backend": self._config.get("vision_backend", "none")}
+        return {"ok": True, "elapsed_ms": elapsed, **result.to_dict()}
 
     # -- configuration -------------------------------------------------------------
 
@@ -550,6 +597,7 @@ class WhooshMemoryProvider(MemoryProvider):
                 "minimum": 8,
                 "maximum": 4096,
             },
+            *vision.config_schema(),
         ]
 
     def save_config(self, values: dict[str, Any], hermes_home: str) -> None:
@@ -561,7 +609,10 @@ class WhooshMemoryProvider(MemoryProvider):
                 current = {}
         except (OSError, ValueError):
             current = {}
-        current.update(values or {})
+        # Les secrets vont dans le .env du profil (géré par Hermes), jamais dans config.json.
+        secret_keys = {f["key"] for f in self.get_config_schema() if f.get("secret")}
+        values = {k: v for k, v in (values or {}).items() if k not in secret_keys}
+        current.update(values)
         tmp = path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(path)
