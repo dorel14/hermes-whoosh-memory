@@ -17,10 +17,23 @@ import concurrent.futures
 import json
 from typing import Any, Optional
 
-from .base import DESCRIBE_PROMPT, VisionError, VisionResult, data_url, result_from_payload
+from .base import (
+    DESCRIBE_PROMPT,
+    VisionError,
+    VisionResult,
+    VisionToolError,
+    data_url,
+    result_from_payload,
+)
 
 IMAGE_MODES = ("base64", "data_url", "path", "url")
 TRANSPORTS = ("sse", "streamable-http")
+
+#: Noms d'arguments essayés, dans l'ordre, quand ``image_arg`` est vide (détection automatique).
+IMAGE_ARG_CANDIDATES = (
+    "image", "image_base64", "image_b64", "image_data", "img", "image_url", "url",
+    "image_path", "path", "file", "file_path", "data",
+)
 
 
 class MCPVisionBackend:
@@ -33,13 +46,14 @@ class MCPVisionBackend:
         transport: str = "sse",
         headers: dict[str, str] | None = None,
         tool: str = "caption",
-        image_arg: str = "image",
+        image_arg: str = "",
         image_mode: str = "base64",
         prompt_arg: str = "",
         extra_args: Optional[dict[str, Any]] = None,
         path_map: str = "",
         url_base: str = "",
         timeout: float = 120.0,
+        sse_fallback: bool = False,
     ) -> None:
         if not url:
             raise VisionError("backend 'mcp' : vision_mcp_url est vide")
@@ -47,8 +61,8 @@ class MCPVisionBackend:
             raise VisionError(f"backend 'mcp' : transport inconnu {transport!r} ({TRANSPORTS})")
         if image_mode not in IMAGE_MODES:
             raise VisionError(f"backend 'mcp' : mode d'image inconnu {image_mode!r}")
-        if not tool or not image_arg:
-            raise VisionError("backend 'mcp' : vision_mcp_tool et vision_mcp_image_arg sont requis")
+        if not tool:
+            raise VisionError("backend 'mcp' : vision_mcp_tool est requis")
         self._url = url
         self._transport = transport
         self._headers = headers or {}
@@ -60,25 +74,29 @@ class MCPVisionBackend:
         self._path_map = _parse_path_map(path_map)
         self._url_base = url_base.rstrip("/")
         self._timeout = timeout
+        self._sse_fallback = sse_fallback and transport != "sse"
 
     # -- arguments --
 
-    def build_arguments(self, image: bytes, mime_type: str, path: str = "") -> dict[str, Any]:
+    def build_arguments(
+        self, image: bytes, mime_type: str, path: str = "", *, image_arg: str = ""
+    ) -> dict[str, Any]:
+        image_arg = image_arg or self._image_arg or "image"
         args: dict[str, Any] = dict(self._extra)
         if self._image_mode == "base64":
-            args[self._image_arg] = base64.b64encode(image).decode("ascii")
+            args[image_arg] = base64.b64encode(image).decode("ascii")
         elif self._image_mode == "data_url":
-            args[self._image_arg] = data_url(image, mime_type)
+            args[image_arg] = data_url(image, mime_type)
         else:
             if not path:
                 raise VisionError(f"mode d'image '{self._image_mode}' : chemin du fichier requis")
             remote = _map_path(path, self._path_map)
             if self._image_mode == "path":
-                args[self._image_arg] = remote
+                args[image_arg] = remote
             else:
                 if not self._url_base:
                     raise VisionError("mode d'image 'url' : vision_mcp_url_base est vide")
-                args[self._image_arg] = f"{self._url_base}/{remote.lstrip('/')}"
+                args[image_arg] = f"{self._url_base}/{remote.lstrip('/')}"
         if self._prompt_arg:
             args[self._prompt_arg] = DESCRIBE_PROMPT
         return args
@@ -86,31 +104,80 @@ class MCPVisionBackend:
     # -- appel --
 
     def describe(self, image: bytes, mime_type: str, *, path: str = "") -> VisionResult:
-        arguments = self.build_arguments(image, mime_type, path)
-        try:
-            payload = _run_sync(self._call(arguments), timeout=self._timeout + 5)
-        except VisionError:
-            raise
-        except concurrent.futures.TimeoutError as exc:
-            raise VisionError(f"backend 'mcp' : délai dépassé ({self._timeout:.0f} s)") from exc
-        except Exception as exc:
-            raise VisionError(f"backend 'mcp' : {type(exc).__name__}: {exc}") from exc
+        if not self._image_arg:
+            self.build_arguments(image, mime_type, path)  # valide le mode avant tout appel réseau
+
+        async def work(session):
+            image_arg = self._image_arg or _detect_image_arg(
+                await _tool_schema(session, self._tool), self._tool
+            )
+            arguments = self.build_arguments(image, mime_type, path, image_arg=image_arg)
+            return _result_payload(await session.call_tool(self._tool, arguments))
+
+        payload = self._run(work)
         return result_from_payload(payload, backend=self.name, model=self._tool)
 
-    async def _call(self, arguments: dict[str, Any]) -> Any:
+    def list_tools(self) -> list[dict[str, Any]]:
+        """Outils du serveur : nom, description, paramètres (nom, type, requis)."""
+
+        async def work(session):
+            tools = []
+            for tool in await _all_tools(session):
+                schema = _input_schema(tool)
+                required = set(schema.get("required") or [])
+                params = [
+                    {
+                        "name": name,
+                        "type": (spec or {}).get("type", ""),
+                        "required": name in required,
+                    }
+                    for name, spec in (schema.get("properties") or {}).items()
+                ]
+                tools.append(
+                    {
+                        "name": getattr(tool, "name", ""),
+                        "description": (getattr(tool, "description", "") or "")[:200],
+                        "params": params,
+                        "image_arg_guess": _guess_image_arg(schema),
+                    }
+                )
+            return tools
+
+        return self._run(work)
+
+    # -- session --
+
+    def _run(self, work):
+        transports = [self._transport] + (["sse"] if self._sse_fallback else [])
+        last: Optional[Exception] = None
+        for transport in transports:
+            try:
+                return _run_sync(self._session(work, transport), timeout=self._timeout + 5)
+            except VisionToolError:
+                raise
+            except VisionError as exc:
+                last = exc
+            except concurrent.futures.TimeoutError as exc:
+                raise VisionError(f"backend 'mcp' : délai dépassé ({self._timeout:.0f} s)") from exc
+            except Exception as exc:
+                last = VisionError(f"backend 'mcp' : {type(exc).__name__}: {exc}")
+                last.__cause__ = exc
+        assert last is not None
+        raise last
+
+    async def _session(self, work, transport: str):
         try:
             from mcp import ClientSession
         except ImportError as exc:
-            raise VisionError("backend 'mcp' : le SDK 'mcp' n'est pas installé") from exc
-        async with self._open() as streams:
+            raise VisionToolError("backend 'mcp' : le SDK 'mcp' n'est pas installé") from exc
+        async with self._open(transport) as streams:
             read, write = streams[0], streams[1]
             async with ClientSession(read, write) as session:
                 await session.initialize()
-                result = await session.call_tool(self._tool, arguments)
-        return _result_payload(result)
+                return await work(session)
 
-    def _open(self):
-        if self._transport == "sse":
+    def _open(self, transport: str):
+        if transport == "sse":
             try:
                 from mcp.client.sse import sse_client
             except ImportError as exc:
@@ -155,7 +222,7 @@ class _closing_after:
 def _result_payload(result: Any) -> Any:
     """Contenu exploitable d'un ``CallToolResult`` : JSON structuré, sinon texte concaténé."""
     if getattr(result, "isError", False) or getattr(result, "is_error", False):
-        raise VisionError(f"l'outil MCP a renvoyé une erreur : {_texts(result)[:300]}")
+        raise VisionToolError(f"l'outil MCP a renvoyé une erreur : {_texts(result)[:300]}")
     structured = getattr(result, "structuredContent", None) or getattr(
         result, "structured_content", None
     )
@@ -165,7 +232,7 @@ def _result_payload(result: Any) -> Any:
         return structured
     text = _texts(result)
     if not text:
-        raise VisionError("l'outil MCP n'a renvoyé aucun texte")
+        raise VisionToolError("l'outil MCP n'a renvoyé aucun texte")
     try:
         parsed = json.loads(text)
         if isinstance(parsed, dict):
@@ -211,3 +278,48 @@ def _run_sync(coro, *, timeout: float):
         return pool.submit(asyncio.run, coro).result(timeout=timeout)
     finally:
         pool.shutdown(wait=False)  # en cas de délai dépassé, ne pas bloquer l'appelant
+
+
+async def _all_tools(session) -> list[Any]:
+    result = await session.list_tools()
+    return list(getattr(result, "tools", None) or [])
+
+
+def _input_schema(tool: Any) -> dict[str, Any]:
+    schema = getattr(tool, "inputSchema", None) or getattr(tool, "input_schema", None) or {}
+    return schema if isinstance(schema, dict) else {}
+
+
+async def _tool_schema(session, name: str) -> Optional[dict[str, Any]]:
+    for tool in await _all_tools(session):
+        if getattr(tool, "name", None) == name:
+            return _input_schema(tool)
+    return None
+
+
+def _guess_image_arg(schema: dict[str, Any]) -> str:
+    props = schema.get("properties") or {}
+    for candidate in IMAGE_ARG_CANDIDATES:
+        if candidate in props:
+            return candidate
+    for name, spec in props.items():
+        if "image" in name.lower() or "img" in name.lower():
+            return name
+    strings = [n for n, spec in props.items() if (spec or {}).get("type") == "string"]
+    required = [n for n in strings if n in set(schema.get("required") or [])]
+    if len(required) == 1:
+        return required[0]
+    return strings[0] if len(strings) == 1 else ""
+
+
+def _detect_image_arg(schema: Optional[dict[str, Any]], tool: str) -> str:
+    if schema is None:
+        raise VisionToolError(f"l'outil MCP '{tool}' n'existe pas sur ce serveur")
+    guess = _guess_image_arg(schema)
+    if not guess:
+        params = ", ".join((schema.get("properties") or {}).keys()) or "aucun"
+        raise VisionToolError(
+            f"outil '{tool}' : argument image introuvable (paramètres : {params}) ; "
+            "renseigne vision_mcp_image_arg"
+        )
+    return guess

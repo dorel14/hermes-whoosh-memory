@@ -11,6 +11,7 @@ from typing import Any, Optional, Protocol
 __all__ = [
     "VisionResult",
     "VisionError",
+    "VisionToolError",
     "VisionBackend",
     "DESCRIBE_PROMPT",
     "RESULT_SCHEMA",
@@ -43,6 +44,10 @@ RESULT_SCHEMA: dict[str, Any] = {
 
 class VisionError(RuntimeError):
     """Échec d'un backend vision (configuration, réseau, authentification, réponse)."""
+
+
+class VisionToolError(VisionError):
+    """Erreur côté outil ou configuration : ne vaut pas la peine de changer de transport."""
 
 
 @dataclass

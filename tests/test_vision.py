@@ -13,9 +13,15 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 
 from whoosh_memory import vision
+from whoosh_memory.vision import hermes_mcp
 from whoosh_memory.vision.base import auth_headers, result_from_payload
 from whoosh_memory.vision.hermes_backend import AUX_TASK_KEY, HermesVisionBackend
-from whoosh_memory.vision.mcp_backend import MCPVisionBackend, _map_path, _parse_path_map
+from whoosh_memory.vision.mcp_backend import (
+    MCPVisionBackend,
+    _guess_image_arg,
+    _map_path,
+    _parse_path_map,
+)
 
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
@@ -90,7 +96,9 @@ def test_config_schema_secret_and_conditions():
     assert fields["vision_backend"]["choices"] == ["none", "hermes", "mcp", "openai"]
     assert fields["vision_token"]["secret"] is True
     assert fields["vision_token"]["env_var"] == vision.SECRET_ENV
-    assert fields["vision_mcp_url"]["when"] == {"vision_backend": "mcp"}
+    assert fields["vision_mcp_server"]["when"] == {"vision_backend": "mcp"}
+    manual = {"vision_backend": "mcp", "vision_mcp_server": "manuel"}
+    assert fields["vision_mcp_url"]["when"] == manual
     for field in fields.values():  # Hermes compare `when` à une chaîne unique
         for expected in (field.get("when") or {}).values():
             assert isinstance(expected, str)
@@ -117,6 +125,7 @@ def test_mcp_argument_modes():
         == "http://nas/photos/a.png"
     )
     a = args(image_arg="img", prompt_arg="question", extra_args={"length": "short"})
+    assert "image" in args()  # argument vide : « image » par défaut hors détection
     assert set(a) == {"img", "question", "length"}
 
 
@@ -333,3 +342,82 @@ def test_mcp_backend_unreachable_server():
     backend = MCPVisionBackend(url=f"http://127.0.0.1:{_free_port()}/sse", timeout=5)
     with pytest.raises(vision.VisionError):
         backend.describe(PNG, "image/png")
+
+
+
+def test_guess_image_arg():
+    def schema(props, required=()):
+        return {"properties": {k: {"type": "string"} for k in props}, "required": list(required)}
+
+    assert _guess_image_arg(schema(["image_url", "prompt"])) == "image_url"
+    assert _guess_image_arg(schema(["photo_b64", "length"], ["photo_b64"])) == "photo_b64"
+    assert _guess_image_arg(schema(["picture"])) == "picture"
+    assert _guess_image_arg(schema(["a", "b"])) == ""
+
+
+# -- serveurs MCP déclarés dans Hermes ----------------------------------------------
+
+
+def _hermes_config(home, body):
+    (home / "config.yaml").write_text("mcp_servers:\n" + body, encoding="utf-8")
+
+
+def test_hermes_servers_inventory_and_env_interpolation(tmp_path, monkeypatch):
+    monkeypatch.setenv("MOONDREAM_TOKEN", "tok")
+    _hermes_config(
+        tmp_path,
+        "  moondream:\n"
+        "    url: http://h:8000/sse\n"
+        "    transport: sse\n"
+        "    headers: {Authorization: 'Bearer ${MOONDREAM_TOKEN}'}\n"
+        "  cloud:\n    url: https://x/mcp\n    auth: oauth\n"
+        "  inactive:\n    url: http://y\n    enabled: false\n"
+        "  fs:\n    command: npx\n"
+        "  missing:\n    url: http://z\n    headers: {X-Key: '${NOT_SET_VAR}'}\n",
+    )
+    assert sorted(hermes_mcp.usable_servers(tmp_path)) == ["missing", "moondream"]
+    reasons = {s["name"]: s["reason"] for s in hermes_mcp.describe_servers(tmp_path)}
+    assert "OAuth" in reasons["cloud"]
+    assert "désactivé" in reasons["inactive"]
+    assert "stdio" in reasons["fs"]
+    conn = hermes_mcp.connection("moondream", tmp_path)
+    assert conn == {
+        "url": "http://h:8000/sse",
+        "transport": "sse",
+        "headers": {"Authorization": "Bearer tok"},
+        "sse_fallback": False,
+    }
+    with pytest.raises(vision.VisionError, match="non définie"):
+        hermes_mcp.connection("missing", tmp_path)
+    with pytest.raises(vision.VisionError, match="introuvable"):
+        hermes_mcp.connection("absent", tmp_path)
+
+
+def test_build_backend_from_hermes_server_ignores_manual_fields(tmp_path, monkeypatch):
+    monkeypatch.setenv(vision.SECRET_ENV, "")
+    _hermes_config(tmp_path, "  md:\n    url: http://h/mcp\n    headers: {X-Key: k}\n")
+    backend = vision.build_backend(
+        {"vision_backend": "mcp", "vision_mcp_server": "md", "vision_auth": "bearer"},
+        tmp_path,
+    )
+    assert backend._url == "http://h/mcp" and backend._headers == {"X-Key": "k"}
+    assert backend._transport == "streamable-http" and backend._sse_fallback
+
+
+def test_mcp_list_tools_and_auto_image_arg(mcp_server):
+    urls, seen = mcp_server
+    backend = MCPVisionBackend(url=urls["sse"], tool="describe_json", prompt_arg="question")
+    tools = {t["name"]: t for t in backend.list_tools()}
+    assert tools["describe_json"]["image_arg_guess"] == "img"
+    assert {p["name"] for p in tools["caption"]["params"]} == {"image", "length"}
+    r = backend.describe(PNG, "image/png")  # image_arg vide : « img » détecté
+    assert r.tags == ["chien", "plage"]
+
+
+def test_hermes_server_without_transport_falls_back_to_sse(mcp_server, tmp_path):
+    urls, _ = mcp_server
+    _hermes_config(tmp_path, f"  md:\n    url: {urls['sse']}\n")  # pas de transport
+    backend = vision.build_backend(
+        {"vision_backend": "mcp", "vision_mcp_server": "md", "vision_timeout": 15}, tmp_path
+    )
+    assert backend.describe(PNG, "image/png").caption.startswith("A small black square")

@@ -173,6 +173,7 @@ def test_tool_names_match_schemas(provider):
         "whoosh_skill_search",
         "whoosh_reindex",
         "whoosh_vision_test",
+        "whoosh_vision_mcp_list",
     }
     for schema in provider.get_tool_schemas():
         assert "index_dir" not in schema["parameters"]["properties"]
@@ -296,7 +297,7 @@ def test_vision_test_tool_round_trip(provider, tmp_path, monkeypatch):
             )
 
     plugin_module = sys.modules[type(provider).__module__]
-    monkeypatch.setattr(plugin_module.vision, "build_backend", lambda cfg: FakeBackend())
+    monkeypatch.setattr(plugin_module.vision, "build_backend", lambda *a, **k: FakeBackend())
     img = tmp_path / "a.png"
     img.write_bytes(
         bytes.fromhex(
@@ -308,3 +309,24 @@ def test_vision_test_tool_round_trip(provider, tmp_path, monkeypatch):
     res = _call(provider, "whoosh_vision_test", path=str(img))
     assert res["ok"] and res["caption"] == "Un carré noir" and res["backend"] == "openai"
     assert calls == [(len(img.read_bytes()), "image/png")]
+
+
+def test_vision_mcp_list_reads_hermes_config(provider, tmp_path):
+    (tmp_path / "config.yaml").write_text(
+        "mcp_servers:\n"
+        "  moondream:\n"
+        "    url: http://127.0.0.1:9/sse\n"
+        "    transport: sse\n"
+        "    headers: {Authorization: 'Bearer x'}\n"
+        "  local-fs:\n"
+        "    command: npx\n",
+        encoding="utf-8",
+    )
+    servers = {s["name"]: s for s in _call(provider, "whoosh_vision_mcp_list")["servers"]}
+    assert servers["moondream"]["usable"] and servers["moondream"]["headers"] == ["Authorization"]
+    assert not servers["local-fs"]["usable"]
+    assert "Bearer" not in json.dumps(servers)  # aucun secret exposé
+    choices = {f["key"]: f for f in provider.get_config_schema()}["vision_mcp_server"]["choices"]
+    assert choices == ["manuel", "moondream"]
+    err = _call(provider, "whoosh_vision_mcp_list", server="moondream")
+    assert "error" in err and "servers" in err  # serveur injoignable : erreur propre

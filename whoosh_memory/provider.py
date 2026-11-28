@@ -432,6 +432,19 @@ class WhooshMemoryProvider(MemoryProvider):
                 },
             },
             {
+                "name": "whoosh_vision_mcp_list",
+                "description": (
+                    "Liste les serveurs MCP déclarés dans Hermes (utilisables ou non par le "
+                    "backend vision) ; avec server, liste aussi les outils de ce serveur et leurs "
+                    "paramètres, pour remplir vision_mcp_tool et vision_mcp_image_arg."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {"server": {"type": "string"}},
+                    "additionalProperties": False,
+                },
+            },
+            {
                 "name": "whoosh_stats",
                 "description": "Statistiques de la mémoire locale (nombre de documents par type).",
                 "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
@@ -521,6 +534,9 @@ class WhooshMemoryProvider(MemoryProvider):
             with self._skills_lock:
                 return self._refresh_skills(full=bool(args.get("full", False)))
 
+        if tool_name == "whoosh_vision_mcp_list":
+            return self._vision_mcp_list(str(args.get("server") or "").strip())
+
         if tool_name == "whoosh_vision_test":
             return self._vision_test(str(args.get("path") or ""))
 
@@ -540,7 +556,7 @@ class WhooshMemoryProvider(MemoryProvider):
         if not path:
             return {"error": "path est obligatoire"}
         try:
-            backend = vision.build_backend(self._config)
+            backend = vision.build_backend(self._config, self._hermes_home)
             if backend is None:
                 return {"error": "aucun backend vision configuré (vision_backend = none)"}
             image_path = Path(path).expanduser()
@@ -556,6 +572,18 @@ class WhooshMemoryProvider(MemoryProvider):
         except vision.VisionError as exc:
             return {"error": str(exc), "backend": self._config.get("vision_backend", "none")}
         return {"ok": True, "elapsed_ms": elapsed, **result.to_dict()}
+
+    def _vision_mcp_list(self, server: str) -> dict[str, Any]:
+        out: dict[str, Any] = {"servers": vision.hermes_mcp.describe_servers(self._hermes_home)}
+        if not server:
+            return out
+        try:
+            config = {**self._config, "vision_backend": "mcp", "vision_mcp_server": server}
+            backend = vision.build_backend(config, self._hermes_home)
+            out["tools"] = backend.list_tools()
+        except vision.VisionError as exc:
+            out["error"] = str(exc)
+        return out
 
     # -- configuration -------------------------------------------------------------
 
@@ -597,7 +625,7 @@ class WhooshMemoryProvider(MemoryProvider):
                 "minimum": 8,
                 "maximum": 4096,
             },
-            *vision.config_schema(),
+            *vision.config_schema(self._hermes_home),
         ]
 
     def save_config(self, values: dict[str, Any], hermes_home: str) -> None:

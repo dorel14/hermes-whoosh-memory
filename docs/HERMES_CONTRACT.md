@@ -161,3 +161,17 @@ Utilisés par `whoosh_memory/skills_index.py`, avec un repli autonome si l'impor
   - `mcp.ClientSession(read, write)`, puis `initialize()`, puis `call_tool(name, arguments)`.
 
   Le SDK 1.x propose à la place `streamablehttp_client(url, headers=, timeout=)`.
+
+## 9. Serveurs MCP déclarés dans Hermes (hermes-agent 374a44e1)
+
+- `tools/mcp_tool_config.py:_load_mcp_config()` (fonction **privée**) renvoie `{nom: config}`, avec les `${VAR}`
+  et `${env:VAR}` résolus depuis la portée de secrets du profil et les serveurs suspects écartés.
+  `whoosh_memory/vision/hermes_mcp.py` s'en sert en priorité. Si elle n'existe pas, le plugin lit
+  `<home>/config.yaml` (`mcp_servers`) et résout les `${VAR}` depuis l'environnement.
+- Clés lues dans une entrée :
+  - `url` : sans `url`, c'est un serveur stdio (`command`), non pris en charge ;
+  - `headers` ;
+  - `transport` : `"sse"` force SSE ; sinon c'est du streamable HTTP avec repli SSE
+    (`tools/mcp_tool_transport.py:639`), comportement reproduit par le plugin ;
+  - `auth` : `"oauth"` n'est pas pris en charge, car le jeton est géré par le gestionnaire OAuth de Hermes ;
+  - `enabled` : vrai par défaut (`tools/mcp_tool_common.py:157`).
