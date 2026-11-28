@@ -39,6 +39,8 @@ puis `hermes memory setup` pour régler les options.
 | `whoosh_forget(id \| path)` | Supprime un document |
 | `whoosh_skill_search(query, limit=5, category?)` | Trouve le skill **et la section** pertinents (procédures, commandes, fichiers annexes) |
 | `whoosh_reindex(target="skills", full=false)` | Réindexe les skills à la demande |
+| `whoosh_veille_add(url, title, summary, key_points?, topics?, published_at?)` | Enregistre une source de veille (une URL = une fiche, mise à jour si déjà connue) |
+| `whoosh_veille_search(query?, topics?, since_days?, limit?)` | Cherche dans la veille, les sources récentes en premier ; sans `query`, les plus récentes |
 | `whoosh_vision_mcp_list(server?)` | Serveurs MCP déclarés dans Hermes ; avec `server`, ses outils et leurs paramètres |
 | `whoosh_vision_test(path)` | Décrit une image avec le backend vision configuré (pour valider la configuration) |
 | `whoosh_stats()` | Nombre de documents par type, état de l'index des skills |
@@ -58,6 +60,29 @@ et les tags, puis les titres de section, puis le texte, et renvoie un résultat 
   les 5 s) : un skill ajouté, modifié ou supprimé est pris en compte sans redémarrage.
 - Ces résultats ne sont jamais injectés automatiquement : Hermes a déjà la liste des skills dans son
   prompt, et l'outil sert à trouver le bon skill et la bonne section, à charger ensuite avec `skill_view`.
+
+## Index de veille
+
+Un index dédié (`$HERMES_HOME/whoosh-memory/veille/`) reçoit les recherches d'un agent de veille,
+en général une tâche cron du même profil :
+
+- **Une URL donne une fiche.** L'URL est normalisée (paramètres `utm_*` et `fbclid` retirés, `www.`
+  ignoré). Une source revue met sa fiche à jour : thèmes fusionnés, `seen_count` incrémenté, ce qui
+  donne un indice de tendance.
+- **Le classement tient compte de la fraîcheur.** Le score de pertinence est multiplié par
+  `0,5^(âge / demi-vie)` (`veille_half_life_days`, 30 jours par défaut). L'âge se calcule sur la date
+  de publication, ou à défaut sur la date de dernière collecte.
+- **Purge automatique** des fiches non revues depuis `veille_max_age_days` jours (180 par défaut).
+- **Rappel automatique en option** (`veille_prefetch`) : la veille des `veille_prefetch_days`
+  derniers jours vient compléter les souvenirs, dans un budget de caractères séparé.
+
+Le cron charge bien le fournisseur de mémoire (`agent_context="cron"`) : ses propres échanges ne
+sont pas mémorisés, mais l'outil `whoosh_veille_add` reste utilisable. **La tâche cron doit avoir le
+toolset `memory` activé** pour que les outils du plugin lui soient proposés. Exemple de consigne :
+
+> Cherche les nouveautés de la semaine sur l'IA locale, les ERP et le Raspberry Pi. Pour chaque
+> source pertinente, appelle `whoosh_veille_add` avec l'URL, un titre, un résumé de 2 à 5 phrases
+> écrit avec tes mots, 2 à 4 thèmes courts et la date de publication si tu la connais.
 
 ## Backend vision (pour les photos)
 
@@ -93,6 +118,10 @@ mémoire du dashboard.
 | `prefetch_max_chars` | `3000` | Budget de caractères du contexte injecté |
 | `skills_index` | `true` | Indexer le contenu des skills |
 | `skills_max_file_kb` | `256` | Taille maximale d'un fichier annexe indexé |
+| `veille_index` | `true` | Activer l'index de veille |
+| `veille_half_life_days` | `30` | Demi-vie de la fraîcheur (0 : aucune décroissance) |
+| `veille_max_age_days` | `180` | Purge des fiches non revues (0 : jamais) |
+| `veille_prefetch` | `false` | Rappel automatique de la veille récente |
 
 L'index est stocké dans `$HERMES_HOME/whoosh-memory/index/`, un index par profil Hermes.
 
