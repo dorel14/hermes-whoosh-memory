@@ -122,3 +122,17 @@ Source : `plugins/memory/__init__.py` (dépôt hermes-agent, commit 374a44e1).
 - `register(ctx)` est appelé en premier ; à défaut, la première sous-classe de `MemoryProvider` trouvée.
 - Configuration par défaut (`STORAGE_FLAT_JSON`) : `$HERMES_HOME/<nom>/config.json`.
 - `backup_paths()` ne concerne que l'état **hors** de `HERMES_HOME` (ici : rien).
+
+## 7. Skills (`agent/skill_utils.py`, hermes-agent 374a44e1)
+
+Utilisés par `whoosh_memory/skills_index.py`, avec un repli autonome si l'import échoue :
+
+- `get_all_skills_dirs()` : `skills/` local, puis le dossier de création, puis `skills.external_dirs`
+  (ordre de précédence ; le premier gagne en cas de doublon).
+- `parse_frontmatter(content) -> (dict, body)` : YAML sûr, avec un repli `clé: valeur`.
+- `is_excluded_skill_path(path, root=)` : dossiers VCS, de dépendances et de support à ignorer.
+- `get_disabled_skill_names()` : `skills.disabled` et `skills.platform_disabled[<plateforme>]`.
+- Identité d'un skill : `name` du frontmatter, sinon le nom du dossier. Tags et skills liés :
+  `metadata.hermes.tags` et `metadata.hermes.related_skills`.
+- La liste des skills est déjà dans le prompt système, avec un cache mémoire et
+  `.skills_prompt_snapshot.json` (`agent/prompt_builder.py`) : l'index ne l'injecte pas.
