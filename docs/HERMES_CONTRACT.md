@@ -201,3 +201,18 @@ Utilisés par `whoosh_memory/skills_index.py`, avec un repli autonome si l'impor
   pas de `:`, et le skill est résolu sous la forme `<plugin>:<nom>` (ici `whoosh-memory:collections`).
   Le collecteur des fournisseurs de mémoire le transmet seulement pour le fournisseur actif
   (`register_skills`).
+
+## 12. Identité de la conversation (hermes-agent 374a44e1)
+
+- `agent/agent_init_params.py:_GATEWAY_IDENTITY_PARAMS` = `user_id`, `user_id_alt`, `user_name`,
+  `chat_id`, `chat_name`, `chat_type`, `thread_id`, `gateway_session_key`. Ces valeurs sont transmises à
+  `initialize()` quand elles existent (`agent/agent_init_memory_provider.py:145`), avec
+  `session_title` quand la session en a un.
+- `gateway/session.py:build_session_key` construit la clé
+  `<ns>:<plateforme>:<chat_type>[:<scope slack>][:<chat_id>][:<thread_id>][:<user>]`. Elle est stable par
+  conversation, et le plugin s'en sert comme `scope` (repli : `plateforme:chat_id:thread_id`, sinon
+  `plateforme:session_id`). Une conversation privée a `chat_type == "dm"`.
+- `sync_turn(..., turn_author={"id", "name", "is_bot"})` donne l'auteur du côté utilisateur. Le gestionnaire
+  ne le transmet qu'aux signatures qui l'acceptent.
+- whoosh-ng : `writer.add_field(name, type)` ajoute un champ à un index existant, ce qui sert à la
+  migration v0.9. Le paramètre `filter=` de `searcher.search` restreint les résultats sans modifier les scores.
