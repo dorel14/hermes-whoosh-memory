@@ -136,3 +136,28 @@ Utilisés par `whoosh_memory/skills_index.py`, avec un repli autonome si l'impor
   `metadata.hermes.tags` et `metadata.hermes.related_skills`.
 - La liste des skills est déjà dans le prompt système, avec un cache mémoire et
   `.skills_prompt_snapshot.json` (`agent/prompt_builder.py`) : l'index ne l'injecte pas.
+
+## 8. Vision (hermes-agent 374a44e1)
+
+- `PluginContext.register_auxiliary_task(key, *, display_name, description, defaults=None,
+  inherit_from=None)` (`hermes_cli/plugins_context.py:709`) : clé alphanumérique et `_`, qui ne doit pas être
+  une clé intégrée. `inherit_from="vision"` désigne une tâche du sélecteur (`main_provider_setup._AUX_TASKS`).
+  Le collecteur des fournisseurs de mémoire (`plugins/memory/__init__.py:_ProviderCollector`) transmet
+  tous les appels `register_*` à un vrai `PluginContext(PluginManifest(name=key=<nom du fournisseur>))`,
+  mais lève une erreur pour les autres attributs : `ctx.llm` n'y est **pas** accessible.
+- `agent.plugin_llm.PluginLlm(plugin_id=...)` : l'identifiant canonique est `manifest.key or manifest.name`,
+  soit `whoosh-memory`. `complete_structured(*, instructions, input, json_schema=None, json_mode=False,
+  schema_name=None, task=None, timeout=None, purpose=None, ...)` renvoie un résultat avec `.parsed`. Une image
+  se passe sous la forme `PluginLlmImageInput(data=bytes, mime_type=...)`.
+- `_check_task` : une tâche enregistrée par le plugin est acceptée. Hériter d'un réglage **intégré**
+  demande `plugins.entries.<id>.llm.allow_task_override` (`agent/plugin_llm.py:207`).
+- Schéma de configuration (`hermes_cli/web_server_memory.py:_normalize_memory_provider_schema`) :
+  - types de champs : `secret`, `select` (`choices`), `boolean`, `integer`, `number`, `text` ;
+  - `when` compare **une** valeur sous forme de chaîne (pas de liste) ;
+  - `env_var` sur un champ secret, que Hermes lit et écrit dans le `.env`.
+- SDK `mcp` 2.3.0 (extra `mcp` de Hermes) :
+  - SSE : `mcp.client.sse.sse_client(url, headers=, timeout=, sse_read_timeout=)` ;
+  - streamable HTTP : `mcp.client.streamable_http.streamable_http_client(url, http_client=httpx2.AsyncClient)` ;
+  - `mcp.ClientSession(read, write)`, puis `initialize()`, puis `call_tool(name, arguments)`.
+
+  Le SDK 1.x propose à la place `streamablehttp_client(url, headers=, timeout=)`.
