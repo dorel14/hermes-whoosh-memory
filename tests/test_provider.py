@@ -176,6 +176,9 @@ def test_tool_names_match_schemas(provider):
         "whoosh_vision_mcp_list",
         "whoosh_veille_add",
         "whoosh_veille_search",
+        "whoosh_collections",
+        "whoosh_collection_add",
+        "whoosh_collection_search",
     }
     for schema in provider.get_tool_schemas():
         assert "index_dir" not in schema["parameters"]["properties"]
@@ -374,3 +377,113 @@ def test_veille_prefetch_is_opt_in(plugin, tmp_path):
 
 def test_veille_errors_are_json(provider):
     assert "error" in _call(provider, "whoosh_veille_add", url="ftp://x", title="t", summary="s")
+
+
+def _docs(tmp_path):
+    root = tmp_path / "docs" / "acme"
+    root.mkdir(parents=True)
+    (root / "cgv.md").write_text("Les pénalités de retard ACME sont de 3 fois le taux légal.")
+    return root
+
+
+def test_admin_creates_and_indexes_a_collection(plugin, tmp_path):
+    root = _docs(tmp_path)
+    p = plugin.WhooshMemoryProvider()
+    p.initialize("s", hermes_home=str(tmp_path), platform="cli")  # session locale = admin
+    created = _call(p, "whoosh_collections", action="create", name="acme",
+                    description="Contrats ACME", paths=[str(root)])
+    assert created["scan"]["queued"]  # session principale : scan en arrière-plan
+    p.on_session_end([])  # attend le scan en arrière-plan
+    hits = _call(p, "whoosh_collection_search", query="pénalités")["results"]
+    assert hits[0]["collection"] == "acme" and hits[0]["title"] == "cgv.md"
+    listing = _call(p, "whoosh_collections", action="list")["collections"]
+    assert listing[0]["documents"] == 1 and listing[0]["last_scan"]["indexed"] == 1
+    assert "acme : Contrats ACME" in p.system_prompt_block()
+    p.shutdown()
+
+
+def test_telegram_user_needs_to_be_listed_as_admin(plugin, tmp_path):
+    p = plugin.WhooshMemoryProvider()
+    p.initialize("s", hermes_home=str(tmp_path), platform="telegram", user_id="42")
+    p.on_turn_start(1, "crée une collection", author_id="42")
+    assert "error" in _call(p, "whoosh_collections", action="create", name="acme", description="d")
+    p.save_config({"admin_user_ids": "7, 42"}, str(tmp_path))
+    assert _call(p, "whoosh_collections", action="create", name="acme", description="d")["name"]
+    # tour suivant écrit par quelqu'un d'autre dans le même groupe : plus admin
+    p.on_turn_start(2, "supprime-la", author_id="99")
+    p._user_id = ""
+    assert "error" in _call(p, "whoosh_collections", action="drop", name="acme", confirm="acme")
+    p.shutdown()
+
+
+def test_cron_agent_can_manage_but_not_drop(plugin, tmp_path):
+    root = _docs(tmp_path)
+    cron = plugin.WhooshMemoryProvider()
+    cron.initialize("c", hermes_home=str(tmp_path), platform="cron", agent_context="cron")
+    created = _call(cron, "whoosh_collections", action="create", name="acme",
+                    description="Contrats ACME", paths=[str(root)], private=True)
+    assert created["scan"]["indexed"] == 1  # hors session principale : scan immédiat
+    added = _call(cron, "whoosh_collection_add", collection="acme", title="Note",
+                  content="Renégociation prévue en janvier.", tags=["acme"])
+    assert added["chunks"] == 1
+    assert "admin" in _call(cron, "whoosh_collections", action="drop", name="acme",
+                            confirm="acme")["error"]
+    cron.shutdown()
+
+    viewer = plugin.WhooshMemoryProvider()
+    viewer.initialize("s", hermes_home=str(tmp_path), platform="telegram", user_id="5")
+    assert _call(viewer, "whoosh_collections", action="list")["collections"] == []  # privée
+    assert "inaccessible" in _call(viewer, "whoosh_collection_search", query="x",
+                                   collections=["acme"])["error"]
+    viewer.shutdown()
+
+
+def test_drop_requires_confirmation(plugin, tmp_path):
+    p = plugin.WhooshMemoryProvider()
+    p.initialize("s", hermes_home=str(tmp_path), platform="cli")
+    _call(p, "whoosh_collections", action="create", name="acme", description="d")
+    assert "confirmation" in _call(p, "whoosh_collections", action="drop", name="acme")["error"]
+    assert _call(p, "whoosh_collections", action="drop", name="acme", confirm="acme") == {
+        "dropped": "acme"
+    }
+    p.shutdown()
+
+
+def test_paths_outside_allowed_roots_are_refused(plugin, tmp_path):
+    p = plugin.WhooshMemoryProvider()
+    home = tmp_path / "home"
+    home.mkdir()
+    outside = _docs(tmp_path)
+    p.initialize("s", hermes_home=str(home), platform="cli")
+    res = _call(p, "whoosh_collections", action="create", name="acme", description="d",
+                paths=[str(outside)])
+    assert "hors des racines" in res["error"]
+    p.save_config({"collections_allowed_roots": str(tmp_path / "docs")}, str(home))
+    p.shutdown()
+    p = plugin.WhooshMemoryProvider()
+    p.initialize("s", hermes_home=str(home), platform="cli")
+    assert _call(p, "whoosh_collections", action="create", name="acme", description="d",
+                 paths=[str(outside)])["name"] == "acme"
+    p.shutdown()
+
+
+def test_recall_collections_in_prefetch(plugin, tmp_path):
+    p = plugin.WhooshMemoryProvider()
+    p.initialize("s", hermes_home=str(tmp_path), platform="cli")
+    _call(p, "whoosh_collections", action="create", name="faq", description="FAQ", recall=True)
+    _call(p, "whoosh_collection_add", collection="faq", title="Horaires",
+          content="Le dépôt de Caen ouvre à 7 h 30.")
+    context = p.prefetch("à quelle heure ouvre le dépôt de Caen ?")
+    assert "Extraits de collections" in context and "7 h 30" in context
+    p.shutdown()
+
+
+def test_register_ships_the_collections_skill(plugin):
+    seen = {}
+
+    class Ctx(FakeCtx):
+        def register_skill(self, name, path, description=""):
+            seen[name] = Path(path)
+
+    plugin.register(Ctx())
+    assert seen["collections"].name == "SKILL.md" and seen["collections"].is_file()
