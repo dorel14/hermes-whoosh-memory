@@ -23,9 +23,13 @@ ROOT = Path(__file__).resolve().parents[1]
 class FakeCtx:
     def __init__(self):
         self.providers = []
+        self.aux_tasks = {}
 
     def register_memory_provider(self, provider):
         self.providers.append(provider)
+
+    def register_auxiliary_task(self, key, **kwargs):
+        self.aux_tasks[key] = kwargs
 
 
 def _load_plugin_like_hermes():
@@ -168,6 +172,7 @@ def test_tool_names_match_schemas(provider):
         "whoosh_stats",
         "whoosh_skill_search",
         "whoosh_reindex",
+        "whoosh_vision_test",
     }
     for schema in provider.get_tool_schemas():
         assert "index_dir" not in schema["parameters"]["properties"]
@@ -237,3 +242,69 @@ def test_reindex_tool_and_subagent_guard(plugin, tmp_path):
     # lecture seule : l'index construit par la session principale reste interrogeable
     assert _call(sub, "whoosh_skill_search", query="texte")["results"][0]["skill"] == "backup-nas"
     sub.shutdown()
+
+
+def test_register_declares_the_vision_aux_task(plugin):
+    ctx = FakeCtx()
+    plugin.register(ctx)
+    assert ctx.aux_tasks["whoosh_memory_vision"]["inherit_from"] == "vision"
+
+
+def test_register_survives_hermes_without_aux_tasks(plugin):
+    class OldCtx:
+        def __init__(self):
+            self.providers = []
+
+        def register_memory_provider(self, provider):
+            self.providers.append(provider)
+
+    ctx = OldCtx()
+    plugin.register(ctx)
+    assert len(ctx.providers) == 1
+
+
+def test_vision_fields_in_config_schema(provider):
+    keys = [f["key"] for f in provider.get_config_schema()]
+    assert {"vision_backend", "vision_token", "vision_mcp_url", "vision_openai_model"} <= set(keys)
+
+
+def test_secret_never_written_to_config_json(provider, tmp_path):
+    provider.save_config({"vision_backend": "mcp", "vision_token": "s3cret"}, str(tmp_path))
+    data = json.loads((tmp_path / "whoosh-memory" / "config.json").read_text())
+    assert data == {"vision_backend": "mcp"}
+
+
+def test_vision_test_tool_errors_are_json(provider, tmp_path):
+    assert "aucun backend" in _call(provider, "whoosh_vision_test", path="/x.jpg")["error"]
+    provider.save_config({"vision_backend": "openai"}, str(tmp_path))
+    err = _call(provider, "whoosh_vision_test", path=str(tmp_path / "absent.jpg"))
+    assert "vision_openai_base_url" in err["error"]
+
+
+def test_vision_test_tool_round_trip(provider, tmp_path, monkeypatch):
+    from whoosh_memory import vision as vision_pkg
+
+    calls = []
+
+    class FakeBackend:
+        name = "openai"
+
+        def describe(self, image, mime):
+            calls.append((len(image), mime))
+            return vision_pkg.VisionResult(
+                caption="Un carré noir", tags=["carré"], backend="openai"
+            )
+
+    plugin_module = sys.modules[type(provider).__module__]
+    monkeypatch.setattr(plugin_module.vision, "build_backend", lambda cfg: FakeBackend())
+    img = tmp_path / "a.png"
+    img.write_bytes(
+        bytes.fromhex(
+            "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+            "1f15c4890000000d49444154789c63f8cfc0500f000484018084a98c21"
+            "0000000049454e44ae426082"
+        )
+    )
+    res = _call(provider, "whoosh_vision_test", path=str(img))
+    assert res["ok"] and res["caption"] == "Un carré noir" and res["backend"] == "openai"
+    assert calls == [(len(img.read_bytes()), "image/png")]
