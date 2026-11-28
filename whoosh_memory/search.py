@@ -43,7 +43,7 @@ _WORD_RE = re.compile(r"\w+", re.UNICODE)
 
 # whoosh + whoosh_modern sont optionnels (degradation BM25 pur sinon).
 try:
-    from whoosh.fields import ID, Schema, TEXT  # noqa: F401  (fallback ci-dessous)
+    from whoosh.fields import ID, NUMERIC, STORED, Schema, TEXT  # noqa: F401
     from whoosh.index import create_in, exists_in, open_dir
     from whoosh.qparser import OrGroup, QueryParser
     from whoosh.scoring import BM25F
@@ -66,14 +66,32 @@ except Exception:  # ImportError / ModuleNotFoundError / numpy absent
     _VECTOR_AVAILABLE = False
 
 
+#: Métadonnées d'un souvenir (v0.9) : d'où il vient et qui l'a écrit.
+#: ``scope`` identifie la conversation (clé de session du gateway, sinon plateforme + chat).
+META_ID_FIELDS = (
+    "platform", "session_id", "chat_id", "chat_type", "thread_id", "scope",
+    "author_id", "author_key", "user_id",
+)
+META_STORED_FIELDS = ("author_name", "chat_name")
+META_FIELDS = (*META_ID_FIELDS, *META_STORED_FIELDS, "created_at")
+
+
+def _meta_field_types() -> dict:
+    types = {name: ID(stored=True) for name in META_ID_FIELDS}
+    types.update({name: STORED() for name in META_STORED_FIELDS})
+    types["created_at"] = NUMERIC(int, bits=64, stored=True, sortable=True)
+    return types
+
+
 def _make_schema(dimension: int) -> Schema:
-    """Schéma de l'index de recherche (doc_id/path/title/content + embedding)."""
+    """Schéma de l'index de recherche (doc_id/path/title/content + métadonnées + embedding)."""
     fields = {
         "doc_id": ID(stored=True, unique=True),
         "path": ID(stored=True),
         "title": TEXT(stored=True),
         "content": TEXT(stored=True),
         "type": ID(stored=True),
+        **_meta_field_types(),
     }
     if _VECTOR_AVAILABLE:
         # whoosh-ng 5.x : VECTOR(stored, dimension), sans ``normalized``.
@@ -91,6 +109,7 @@ class SearchHit:
     source: str = "bm25"  # "bm25" | "vector" | "hybrid"
     vector_score: Optional[float] = None
     bm25_score: Optional[float] = None
+    meta: dict = field(default_factory=dict)
 
 
 class _PyBM25Index:
@@ -105,7 +124,10 @@ class _PyBM25Index:
         self.idf: dict[str, float] = {}
         self.avgdl = 0.0
 
-    def add(self, doc_id: str, path: str, title: str, text: str, doc_type: str = "") -> None:
+    def add(
+        self, doc_id: str, path: str, title: str, text: str, doc_type: str = "",
+        meta: Optional[dict] = None,
+    ) -> None:
         """Ajoute ou remplace (upsert sur ``doc_id``) un document."""
         self.docs = [d for d in self.docs if d.get("id") != doc_id]
         self.docs.append(
@@ -115,6 +137,7 @@ class _PyBM25Index:
                 "title": title,
                 "text": text,
                 "type": doc_type,
+                "meta": dict(meta or {}),
                 "tokens": _tokenize(text),
             }
         )
@@ -203,6 +226,7 @@ class _Index:
                 self.index_dir.mkdir(parents=True, exist_ok=True)
                 if exists_in(str(self.index_dir)):
                     self._whoosh = open_dir(str(self.index_dir))
+                    self._migrate_schema()
                 else:
                     self._whoosh = create_in(str(self.index_dir), _make_schema(dimension))
             except Exception:  # index corrompu / verrou : bascule BM25 pur
@@ -212,6 +236,19 @@ class _Index:
         else:
             self._py = _PyBM25Index()
             self._load_json()
+
+    def _migrate_schema(self) -> None:
+        """Index créé avant la v0.9 : ajoute les champs de métadonnées manquants."""
+        assert self._whoosh is not None
+        names = set(self._whoosh.schema.names())
+        missing = {k: v for k, v in _meta_field_types().items() if k not in names}
+        if not missing:
+            return
+        writer = self._whoosh.writer(timeout=10.0, delay=0.1)
+        for name, field_type in missing.items():
+            writer.add_field(name, field_type)
+        writer.commit()
+        self._whoosh = open_dir(str(self.index_dir))
 
     def _load_json(self) -> None:
         if not self._json_path.exists():
@@ -252,22 +289,27 @@ class _Index:
         text: str,
         embedding: Optional[Sequence[float]] = None,
         doc_type: str = "",
+        meta: Optional[dict] = None,
     ) -> None:
         """Ajoute ou remplace (upsert sur ``doc_id``) un document."""
         if not text:
             return
+        meta = {k: v for k, v in (meta or {}).items() if k in META_FIELDS and v not in (None, "")}
         if self._whoosh is not None:
             fields = {"doc_id": doc_id, "path": path, "title": title, "content": text}
             names = self._whoosh.schema.names()
             if "type" in names:
                 fields["type"] = doc_type
+            for key, value in meta.items():
+                if key in names:
+                    fields[key] = int(value) if key == "created_at" else str(value)
             if embedding is not None and _VECTOR_AVAILABLE and "embedding" in names:
                 fields["embedding"] = list(embedding)
-            writer = self._whoosh.writer()
+            writer = self._whoosh.writer(timeout=10.0, delay=0.1)
             writer.update_document(**fields)
             writer.commit()
         else:
-            self._py.add(doc_id, path, title, text, doc_type)
+            self._py.add(doc_id, path, title, text, doc_type, meta)
 
     # -- Accès direct (open / forget / stats), pour les deux moteurs ---------
 
@@ -288,6 +330,7 @@ class _Index:
                 "title": stored.get("title"),
                 "type": stored.get("type", ""),
                 "text": stored.get("content", ""),
+                "meta": {k: stored[k] for k in META_FIELDS if stored.get(k) not in (None, "")},
             }
         assert self._py is not None
         for doc in self._py.docs:
@@ -298,6 +341,7 @@ class _Index:
                     "title": doc.get("title"),
                     "type": doc.get("type", ""),
                     "text": doc.get("text", ""),
+                    "meta": dict(doc.get("meta") or {}),
                 }
         return None
 
@@ -357,8 +401,9 @@ class _Index:
 
     # -- BM25 ----------------------------------------------------------------
 
-    def search_bm25(self, query: str, top_k: int) -> list[dict]:
-        """Recherche BM25F via QueryParser sur ``content``."""
+    def search_bm25(self, query: str, top_k: int, filters: Optional[dict] = None) -> list[dict]:
+        """Recherche BM25F via QueryParser sur ``content``, filtrée par ``filters``
+        (voir :func:`whoosh_search`)."""
         if self._whoosh is not None:
             with self._whoosh.searcher(weighting=BM25F) as searcher:
                 parser = QueryParser("content", self._whoosh.schema, group=OrGroup.factory(0.9))
@@ -366,38 +411,51 @@ class _Index:
                     q = parser.parse(query)
                 except Exception:
                     return []
-                results = searcher.search(q, limit=top_k)
+                fq = _whoosh_filter(filters, self._whoosh.schema.names())
+                if fq is False:
+                    return []
+                results = searcher.search(q, limit=top_k, filter=fq)
                 out: list[dict] = []
                 for hit in results:
+                    stored = hit.fields()
                     out.append(
                         {
-                            "doc_id": hit["doc_id"],
-                            "path": hit["path"],
-                            "title": hit["title"],
+                            "doc_id": stored["doc_id"],
+                            "path": stored["path"],
+                            "title": stored["title"],
                             "score": float(hit.score),
                             "snippet": hit.highlights("content") or "",
                             "bm25_score": float(hit.score),
                             "vector_score": None,
+                            "meta": {
+                                k: stored[k] for k in META_FIELDS if stored.get(k) not in (None, "")
+                            },
                         }
                     )
                 return out
         assert self._py is not None
-        ranked = self._py.search(query, top_k)
-        meta = {d["id"]: (d["path"], d["title"]) for d in self._py.docs}
+        ranked = self._py.search(query, max(top_k * 10, 50) if filters else top_k)
+        docs = {d["id"]: d for d in self._py.docs}
         out = []
         for doc_id, score in ranked:
-            path, title = meta.get(doc_id, ("", ""))
+            doc = docs.get(doc_id, {})
+            meta = dict(doc.get("meta") or {})
+            if filters and not _meta_matches(meta, filters):
+                continue
             out.append(
                 {
                     "doc_id": doc_id,
-                    "path": path,
-                    "title": title,
+                    "path": doc.get("path", ""),
+                    "title": doc.get("title", ""),
                     "score": score,
                     "snippet": self._py.snippet(doc_id, query),
                     "bm25_score": score,
                     "vector_score": None,
+                    "meta": meta,
                 }
             )
+            if len(out) >= top_k:
+                break
         return out
 
     # -- Vectoriel pur --------------------------------------------------------
@@ -527,6 +585,7 @@ def whoosh_search(
     alpha: float = 0.5,
     method: str = "weighted",
     rrf_k: int = 60,
+    filters: Optional[dict] = None,
 ) -> list[SearchHit]:
     """Recherche dans un index whoosh (BM25, vecteur ou hybride).
 
@@ -544,6 +603,10 @@ def whoosh_search(
         alpha: poids BM25 en mode pondéré (vector = 1 - alpha).
         method: "weighted" | "rrf".
         rrf_k: constante k du RRF.
+        filters: restreint les résultats (mode BM25) sur les métadonnées :
+            ``{"eq": {champ: valeur}, "any": [(champ, valeur), ...], "since": ts,
+            "until": ts}`` — ``eq`` : toutes les égalités ; ``any`` : au moins une ;
+            ``since`` / ``until`` : bornes (secondes UTC) sur ``created_at``.
 
     Returns:
         Liste de SearchHit triée par score décroissant.
@@ -576,7 +639,7 @@ def whoosh_search(
         )
         source = "hybrid"
     else:
-        rows = index.search_bm25(query, top_k)
+        rows = index.search_bm25(query, top_k, filters=filters)
         source = "bm25"
 
     hits: list[SearchHit] = []
@@ -591,9 +654,59 @@ def whoosh_search(
                 source=source,
                 vector_score=row.get("vector_score"),
                 bm25_score=row.get("bm25_score"),
+                meta=dict(row.get("meta") or {}),
             )
         )
     return hits
+
+
+def _whoosh_filter(filters: Optional[dict], names: Iterable[str]):
+    """Requête de filtre whoosh, ``None`` (aucun filtre) ou ``False`` (rien ne peut matcher)."""
+    if not filters:
+        return None
+    from whoosh.query import And, NumericRange, Or, Term
+
+    names = set(names)
+    clauses = []
+    for key, value in (filters.get("eq") or {}).items():
+        if key not in names:
+            return False
+        clauses.append(Term(key, str(value)))
+    any_of = [(k, v) for k, v in (filters.get("any") or []) if k in names and v not in (None, "")]
+    if filters.get("any") is not None:
+        if not any_of:
+            return False
+        clauses.append(Or([Term(k, str(v)) for k, v in any_of]))
+    since, until = filters.get("since"), filters.get("until")
+    if since is not None or until is not None:
+        clauses.append(
+            NumericRange(
+                "created_at",
+                int(since) if since is not None else None,
+                int(until) if until is not None else None,
+            )
+        )
+    if not clauses:
+        return None
+    return clauses[0] if len(clauses) == 1 else And(clauses)
+
+
+def _meta_matches(meta: dict, filters: dict) -> bool:
+    """Équivalent de :func:`_whoosh_filter` pour le repli BM25 pur."""
+    for key, value in (filters.get("eq") or {}).items():
+        if str(meta.get(key, "")) != str(value):
+            return False
+    any_of = filters.get("any")
+    if any_of is not None and not any(
+        v not in (None, "") and str(meta.get(k, "")) == str(v) for k, v in any_of
+    ):
+        return False
+    created = meta.get("created_at")
+    if filters.get("since") is not None and (created is None or created < filters["since"]):
+        return False
+    if filters.get("until") is not None and (created is None or created > filters["until"]):
+        return False
+    return True
 
 
 def index_documents(

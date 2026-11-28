@@ -65,12 +65,16 @@ def whoosh_add(
     content: str,
     type: str = "explicit",
     embedding: Optional[list[float]] = None,
+    meta: Optional[dict] = None,
 ) -> bool:
-    """Ajoute ou remplace (même ``id``) un document dans l'index."""
+    """Ajoute ou remplace (même ``id``) un document dans l'index (``meta`` : métadonnées)."""
     if not content:
         return False
     index = _Index(Path(index_dir))
-    index.add(doc_id=id, path=path, title=title, text=content, embedding=embedding, doc_type=type)
+    index.add(
+        doc_id=id, path=path, title=title, text=content, embedding=embedding, doc_type=type,
+        meta=meta,
+    )
     index.finish()
     return True
 
