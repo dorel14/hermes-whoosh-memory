@@ -39,6 +39,9 @@ puis `hermes memory setup` pour régler les options.
 | `whoosh_forget(id \| path)` | Supprime un document |
 | `whoosh_skill_search(query, limit=5, category?)` | Trouve le skill **et la section** pertinents (procédures, commandes, fichiers annexes) |
 | `whoosh_reindex(target="skills", full=false)` | Réindexe les skills à la demande |
+| `whoosh_collections(action=list\|create\|update\|index\|drop, …)` | Gère les collections (index dédiés créés à la demande) |
+| `whoosh_collection_add(collection, title, content, tags?, path?)` | Dépose un contenu produit par l'agent dans une collection |
+| `whoosh_collection_search(query, collections?, tags?, limit?)` | Cherche dans une ou plusieurs collections |
 | `whoosh_veille_add(url, title, summary, key_points?, topics?, published_at?)` | Enregistre une source de veille (une URL = une fiche, mise à jour si déjà connue) |
 | `whoosh_veille_search(query?, topics?, since_days?, limit?)` | Cherche dans la veille, les sources récentes en premier ; sans `query`, les plus récentes |
 | `whoosh_vision_mcp_list(server?)` | Serveurs MCP déclarés dans Hermes ; avec `server`, ses outils et leurs paramètres |
@@ -60,6 +63,37 @@ et les tags, puis les titres de section, puis le texte, et renvoie un résultat 
   les 5 s) : un skill ajouté, modifié ou supprimé est pris en compte sans redémarrage.
 - Ces résultats ne sont jamais injectés automatiquement : Hermes a déjà la liste des skills dans son
   prompt, et l'outil sert à trouver le bon skill et la bonne section, à charger ensuite avec `skill_view`.
+
+## Collections (index créés à la demande)
+
+Un admin, ou un agent à qui l'on a donné les outils du plugin, peut créer à tout moment un index
+dédié à un contenu précis, par exemple « indexe les contrats du dossier /opt/data/docs/acme » :
+
+```
+whoosh_collections(action="create", name="acme",
+                   description="Contrats et comptes rendus du client ACME",
+                   paths=["/opt/data/docs/acme"], extensions=[".pdf", ".docx", ".md"],
+                   exclude=["archives/*"])
+```
+
+- **Le contenu.** Une collection indexe des fichiers (PDF, DOCX, Markdown, texte, code) et des notes
+  déposées par l'agent (`whoosh_collection_add`). L'indexation est incrémentale : seuls les fichiers
+  nouveaux ou modifiés sont retraités, et les fichiers supprimés sont retirés.
+- **La description** est montrée à l'agent dans son prompt : c'est elle qui lui dit où chercher.
+- **Les chemins sont limités** à `HERMES_HOME` et aux racines de `collections_allowed_roots` (symlinks
+  résolus). Les fichiers sensibles (`.env`, clés, `auth.json`, `credentials*`…) ne sont jamais indexés.
+- **Options d'une collection** : `recall` la fait remonter automatiquement avant chaque tour, dans un
+  bloc à part ; `private` la rend visible des seuls admins et agents autorisés.
+- **Le skill fourni** `whoosh-memory:collections` explique à l'agent la procédure complète.
+
+| Qui | Peut |
+|---|---|
+| Admin : session locale (`admin_platforms`, par défaut `cli,tui,desktop`) ou utilisateur listé dans `admin_user_ids` (ex. ton ID Telegram) | Tout, y compris supprimer une collection (`drop`, avec `confirm` égal au nom) |
+| Agent autorisé : contexte listé dans `collections_manager_contexts` (par défaut `cron,subagent`), donc un agent à qui l'on a donné le toolset `memory` | Créer, modifier, indexer, ajouter du contenu |
+| Tout autre utilisateur | Chercher dans les collections non privées |
+
+Dans une session partagée (un groupe Telegram), l'auteur est relu à **chaque tour** (`on_turn_start`) :
+un message d'un non-admin n'hérite pas des droits de l'admin qui a parlé juste avant.
 
 ## Index de veille
 
@@ -118,6 +152,10 @@ mémoire du dashboard.
 | `prefetch_max_chars` | `3000` | Budget de caractères du contexte injecté |
 | `skills_index` | `true` | Indexer le contenu des skills |
 | `skills_max_file_kb` | `256` | Taille maximale d'un fichier annexe indexé |
+| `admin_user_ids` | — | Utilisateurs admin, séparés par des virgules |
+| `admin_platforms` | `cli,tui,desktop` | Plateformes considérées comme admin |
+| `collections_manager_contexts` | `cron,subagent` | Contextes d'agent autorisés à gérer les collections |
+| `collections_allowed_roots` | — | Racines indexables en plus de `HERMES_HOME` |
 | `veille_index` | `true` | Activer l'index de veille |
 | `veille_half_life_days` | `30` | Demi-vie de la fraîcheur (0 : aucune décroissance) |
 | `veille_max_age_days` | `180` | Purge des fiches non revues (0 : jamais) |
