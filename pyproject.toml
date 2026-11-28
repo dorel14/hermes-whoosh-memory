@@ -12,7 +12,7 @@
 
 [project]
 name = "hermes-whoosh-memory"
-version = "0.4.0"
+version = "0.5.0"
 description = "Mémoire locale hybride (BM25 + vecteurs optionnels) pour Hermes Agent, basée sur whoosh-ng."
 readme = "README.md"
 requires-python = ">=3.11"

@@ -21,6 +21,7 @@ import json
 import logging
 import queue
 import threading
+import time
 import uuid
 from dataclasses import asdict
 from pathlib import Path
@@ -35,6 +36,7 @@ from agent.memory_provider import (
 
 from .config import load_config
 from .search import whoosh_search
+from .skills_index import SkillsIndex, default_disabled_skills, default_skills_dirs
 from .tools import whoosh_add, whoosh_forget, whoosh_open, whoosh_stats
 
 logger = logging.getLogger(__name__)
@@ -45,6 +47,9 @@ PROVIDER_NAME = "whoosh-memory"
 
 #: Délai maximal d'attente du thread d'écriture (flush / arrêt), en secondes.
 _FLUSH_TIMEOUT = 10.0
+
+#: Intervalle minimal entre deux vérifications de fraîcheur de l'index des skills.
+_SKILLS_CHECK_INTERVAL = 5.0
 
 
 def register(ctx) -> None:
@@ -73,6 +78,10 @@ class WhooshMemoryProvider(MemoryProvider):
         # Un seul verrou pour toutes les opérations d'index (lecture et écriture) :
         # whoosh n'autorise qu'un writer à la fois.
         self._index_lock = threading.Lock()
+        # Index dédié aux skills : verrou séparé, scans incrémentaux.
+        self._skills: Optional[SkillsIndex] = None
+        self._skills_lock = threading.Lock()
+        self._skills_checked_at = 0.0
         self._queue: "queue.Queue[Optional[Callable[[], None]]]" = queue.Queue()
         self._worker: Optional[threading.Thread] = None
 
@@ -103,6 +112,19 @@ class WhooshMemoryProvider(MemoryProvider):
         if self._writes_enabled:
             self._worker = spawn_context_thread(self._drain, name="whoosh-memory-writer")
             self._worker.start()
+        if self._config.get("skills_index", True):
+            try:
+                self._skills = SkillsIndex(
+                    self._data_dir / "skills",
+                    default_skills_dirs(self._hermes_home),
+                    disabled=default_disabled_skills,
+                    max_file_kb=int(self._config.get("skills_max_file_kb", 256)),
+                )
+            except Exception as exc:  # whoosh-ng absent : l'index des skills est désactivé
+                logger.warning("whoosh-memory: index des skills indisponible: %s", exc)
+                self._skills = None
+            if self._skills is not None:
+                self._submit(self._refresh_skills, lock=self._skills_lock)
         self._initialized = True
         logger.info(
             "whoosh-memory: initialisé (context=%s, index=%s)", agent_context, self._index_dir
@@ -135,28 +157,55 @@ class WhooshMemoryProvider(MemoryProvider):
 
     def _drain(self) -> None:
         while True:
-            job = self._queue.get()
+            item = self._queue.get()
             try:
-                if job is None:
+                if item is None:
                     return
-                with self._index_lock:
+                job, lock = item
+                if lock is None:
                     job()
+                else:
+                    with lock:
+                        job()
             except Exception as exc:  # une écriture ratée ne doit jamais tuer le thread
                 logger.warning("whoosh-memory: écriture échouée: %s", exc)
             finally:
                 self._queue.task_done()
 
-    def _submit(self, job: Callable[[], None]) -> None:
+    def _submit(self, job: Callable[[], None], *, lock: Any = "memory") -> None:
+        """Met une écriture en file ; ``lock`` : verrou à tenir (défaut : index mémoire)."""
         if self._writes_enabled and self._worker is not None:
-            self._queue.put(job)
+            self._queue.put((job, self._index_lock if lock == "memory" else lock))
 
     def _flush(self) -> None:
         """Attend (avec délai max) que les écritures en file soient appliquées."""
         if self._worker is None:
             return
         done = threading.Event()
-        self._queue.put(done.set)
+        self._queue.put((done.set, None))
         done.wait(timeout=_FLUSH_TIMEOUT)
+
+    # -- index des skills -------------------------------------------------------
+
+    def _refresh_skills(self, *, full: bool = False) -> dict[str, int]:
+        """Scan incrémental (appelant : tient ``_skills_lock``)."""
+        assert self._skills is not None
+        stats = self._skills.scan(full=full)
+        self._skills_checked_at = time.monotonic()
+        if stats.get("indexed") or stats.get("removed"):
+            logger.info("whoosh-memory: skills réindexés %s", stats)
+        return stats
+
+    def _ensure_skills_fresh(self) -> None:
+        """Avant une recherche : rescan rapide (au plus toutes les 5 s), en contexte primary."""
+        if not self._writes_enabled or self._skills is None:
+            return
+        if time.monotonic() - self._skills_checked_at < _SKILLS_CHECK_INTERVAL:
+            return
+        try:
+            self._refresh_skills()
+        except Exception as exc:  # index verrouillé par un autre process : on garde l'existant
+            logger.debug("whoosh-memory: rafraîchissement des skills ignoré: %s", exc)
 
     # -- prompt / rappel --------------------------------------------------------
 
@@ -328,6 +377,40 @@ class WhooshMemoryProvider(MemoryProvider):
                 },
             },
             {
+                "name": "whoosh_skill_search",
+                "description": (
+                    "Cherche dans le contenu des skills installés (procédures, commandes, "
+                    "exemples, fichiers annexes) et renvoie le skill et la section pertinents. "
+                    "Ensuite, charge le skill avec skill_view."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "Ce que tu cherches."},
+                        "limit": {"type": "integer", "minimum": 1, "maximum": 10},
+                        "category": {
+                            "type": "string",
+                            "description": "Catégorie (dossier parent), ex. devops.",
+                        },
+                    },
+                    "required": ["query"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "whoosh_reindex",
+                "description": "Réindexe un index dédié (skills). full=true reconstruit tout.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "target": {"type": "string", "enum": ["skills"]},
+                        "full": {"type": "boolean"},
+                    },
+                    "required": ["target"],
+                    "additionalProperties": False,
+                },
+            },
+            {
                 "name": "whoosh_stats",
                 "description": "Statistiques de la mémoire locale (nombre de documents par type).",
                 "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
@@ -394,9 +477,35 @@ class WhooshMemoryProvider(MemoryProvider):
                 removed = whoosh_forget(index_dir, id=args.get("id"), path=args.get("path"))
             return {"removed": removed}
 
+        if tool_name == "whoosh_skill_search":
+            if self._skills is None:
+                return {"error": "index des skills désactivé ou indisponible"}
+            query = str(args.get("query") or "").strip()
+            if not query:
+                return {"error": "query est obligatoire"}
+            limit = min(max(int(args.get("limit", 5)), 1), 10)
+            with self._skills_lock:
+                self._ensure_skills_fresh()
+                results = self._skills.search(query, limit=limit, category=args.get("category"))
+            hint = "Charge le skill choisi avec skill_view(name)." if results else ""
+            return {"results": results, "hint": hint}
+
+        if tool_name == "whoosh_reindex":
+            if args.get("target") != "skills":
+                return {"error": "target doit valoir 'skills'"}
+            if self._skills is None:
+                return {"error": "index des skills désactivé ou indisponible"}
+            if not self._writes_enabled:
+                return {"error": "réindexation impossible hors d'une session principale"}
+            with self._skills_lock:
+                return self._refresh_skills(full=bool(args.get("full", False)))
+
         if tool_name == "whoosh_stats":
             with self._index_lock:
                 stats = whoosh_stats(index_dir)
+            if self._skills is not None:
+                with self._skills_lock:
+                    stats["skills_index"] = self._skills.stats()
             return stats
 
         return {"error": f"outil inconnu : {tool_name}"}
@@ -426,6 +535,20 @@ class WhooshMemoryProvider(MemoryProvider):
                 "default": 3000,
                 "minimum": 200,
                 "maximum": 20000,
+            },
+            {
+                "key": "skills_index",
+                "description": "Indexer le contenu des skills (outil whoosh_skill_search).",
+                "type": "boolean",
+                "default": True,
+            },
+            {
+                "key": "skills_max_file_kb",
+                "description": "Taille maximale d'un fichier annexe de skill indexé (Ko).",
+                "type": "integer",
+                "default": 256,
+                "minimum": 8,
+                "maximum": 4096,
             },
         ]
 
