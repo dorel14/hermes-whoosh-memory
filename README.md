@@ -33,7 +33,7 @@ puis `hermes memory setup` pour régler les options.
 
 | Outil | Rôle |
 |-------|------|
-| `whoosh_search(query, limit=5)` | Recherche plein texte (BM25) |
+| `whoosh_search(query, limit=5, platform?, author?, since?, until?, this_chat?)` | Recherche plein texte (BM25) dans les souvenirs, filtrable par plateforme, auteur, date et conversation |
 | `whoosh_open(id \| path, offset, max_chars)` | Lit un document, page par page |
 | `whoosh_add(content, title?)` | Enregistre une note (l'id est généré) |
 | `whoosh_forget(id \| path)` | Supprime un document |
@@ -49,6 +49,31 @@ puis `hermes memory setup` pour régler les options.
 | `whoosh_stats()` | Nombre de documents par type, état de l'index des skills |
 
 Chaque outil renvoie du JSON, y compris en cas d'erreur (`{"error": "..."}`).
+
+## Métadonnées et confidentialité des souvenirs
+
+Chaque souvenir garde **d'où il vient et qui l'a écrit** : plateforme (`telegram`, `cli`…), conversation
+(`chat_id`, nom du groupe, fil), auteur (identifiant et nom, relus à chaque tour), utilisateur et date.
+Ces informations viennent de Hermes : `initialize` reçoit `chat_id`, `chat_name`, `chat_type`, `thread_id`,
+`user_id`, `user_name` et `gateway_session_key`, et `sync_turn` reçoit `turn_author`.
+
+- On peut alors chercher, par exemple, « ce qu'on s'est dit sur Telegram la semaine dernière »
+  (`platform="telegram"`, `since=…`) ou « ce que Paul a demandé » (`author="paul"`).
+- Les résultats et le rappel automatique affichent la date, la conversation et l'auteur.
+- Les index créés avant la v0.9 sont migrés à l'ouverture : les champs manquants sont ajoutés, les
+  anciens souvenirs sont conservés et restent visibles des admins.
+
+Règles de visibilité (`recall_scope = auto`, par défaut), appliquées au rappel automatique comme aux
+outils `whoosh_search`, `whoosh_open` et `whoosh_forget` :
+
+| Contexte | Souvenirs visibles |
+|---|---|
+| Conversation partagée (groupe, canal, fil) | Uniquement ceux de **cette** conversation, même pour un admin : tout le groupe lit la réponse |
+| Conversation privée ou session locale d'un admin | Tous |
+| Conversation privée d'un autre utilisateur | Ses propres échanges, et ce qui a été dit dans cette conversation |
+
+Pour retrouver depuis Telegram ce qui a été dit en CLI, mets ton identifiant Telegram dans
+`admin_user_ids`. `recall_scope = all` désactive ces règles (comportement d'avant la v0.9).
 
 ## Index des skills
 
@@ -152,6 +177,7 @@ mémoire du dashboard.
 | `prefetch_max_chars` | `3000` | Budget de caractères du contexte injecté |
 | `skills_index` | `true` | Indexer le contenu des skills |
 | `skills_max_file_kb` | `256` | Taille maximale d'un fichier annexe indexé |
+| `recall_scope` | `auto` | Règles de visibilité des souvenirs (`auto` ou `all`) |
 | `admin_user_ids` | — | Utilisateurs admin, séparés par des virgules |
 | `admin_platforms` | `cli,tui,desktop` | Plateformes considérées comme admin |
 | `collections_manager_contexts` | `cron,subagent` | Contextes d'agent autorisés à gérer les collections |

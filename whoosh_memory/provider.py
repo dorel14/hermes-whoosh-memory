@@ -20,6 +20,7 @@ import hashlib
 import json
 import logging
 import queue
+import re
 import threading
 import time
 import uuid
@@ -37,7 +38,7 @@ from agent.memory_provider import (
 from . import vision
 from .collections import CollectionError, Collections
 from .config import load_config
-from .search import whoosh_search
+from .search import _meta_matches, whoosh_search
 from .skills_index import SkillsIndex, default_disabled_skills, default_skills_dirs
 from .tools import whoosh_add, whoosh_forget, whoosh_open, whoosh_stats
 from .veille_index import VeilleIndex
@@ -109,6 +110,10 @@ class WhooshMemoryProvider(MemoryProvider):
         self._agent_context = "primary"
         self._user_id = ""
         self._turn_author_id = ""
+        self._turn_author_name = ""
+        # Conversation (gateway) : fixe pour une instance, l'auteur change à chaque tour.
+        self._chat: dict[str, str] = {}
+        self._scope = ""
         self._queue: "queue.Queue[Optional[Callable[[], None]]]" = queue.Queue()
         self._worker: Optional[threading.Thread] = None
 
@@ -138,6 +143,16 @@ class WhooshMemoryProvider(MemoryProvider):
         self._platform = str(kwargs.get("platform") or "")
         self._agent_context = str(agent_context)
         self._user_id = str(kwargs.get("user_id") or "")
+        self._chat = {
+            key: str(kwargs.get(key) or "")
+            for key in ("chat_id", "chat_name", "chat_type", "thread_id", "user_name")
+        }
+        self._scope = str(kwargs.get("gateway_session_key") or "") or ":".join(
+            part
+            for part in (self._platform or "local", self._chat["chat_id"] or self._session_id,
+                         self._chat["thread_id"])
+            if part
+        )
         self._writes_enabled = agent_context == "primary"
         if self._writes_enabled:
             self._worker = spawn_context_thread(self._drain, name="whoosh-memory-writer")
@@ -212,6 +227,55 @@ class WhooshMemoryProvider(MemoryProvider):
     def on_turn_start(self, turn_number: int, message: str, **kwargs) -> None:
         """Retient l'auteur du tour (sessions partagées : il change d'un tour à l'autre)."""
         self._turn_author_id = str(kwargs.get("author_id") or "")
+        self._turn_author_name = str(kwargs.get("author_name") or "")
+
+    # -- métadonnées et confidentialité -----------------------------------------
+
+    def _is_shared_chat(self) -> bool:
+        """Groupe, canal ou fil : plusieurs personnes lisent les réponses."""
+        chat_type = self._chat.get("chat_type", "").lower()
+        return chat_type not in ("", "dm", "private", "direct") or bool(self._chat.get("thread_id"))
+
+    def _meta(self, *, author_id: str = "", author_name: str = "", scope: str = "") -> dict:
+        author_id = author_id or self._turn_author_id or self._user_id
+        author_name = author_name or self._turn_author_name or self._chat.get("user_name", "")
+        return {
+            "platform": self._platform,
+            "session_id": self._session_id,
+            "chat_id": self._chat.get("chat_id", ""),
+            "chat_type": self._chat.get("chat_type", ""),
+            "thread_id": self._chat.get("thread_id", ""),
+            "chat_name": self._chat.get("chat_name", ""),
+            "scope": scope or self._scope,
+            "author_id": author_id,
+            "author_name": author_name,
+            "author_key": author_name.strip().lower(),
+            "user_id": self._user_id,
+            "created_at": int(time.time()),
+        }
+
+    def _visibility(self) -> Optional[dict]:
+        """Filtre des souvenirs visibles dans ce contexte (``None`` : tout).
+
+        - conversation partagée (groupe, canal, fil) : uniquement ce qui a été dit **ici** —
+          même pour un admin, puisque tout le groupe lit la réponse ;
+        - conversation privée ou locale : un admin voit tout ; un autre utilisateur ne voit
+          que ses propres échanges et ce qui a été dit dans cette conversation.
+        ``recall_scope = all`` désactive ces règles (comportement d'avant la v0.9).
+        """
+        if str(self._config.get("recall_scope", "auto")).lower() == "all":
+            return None
+        if self._is_shared_chat():
+            return {"eq": {"scope": self._scope}}
+        if self._is_admin():
+            return None
+        ids = {self._turn_author_id, self._user_id} - {""}
+        return {"any": [("scope", self._scope), *[(f, i) for i in ids
+                                                   for f in ("author_id", "user_id")]]}
+
+    def _visible(self, meta: dict) -> bool:
+        rule = self._visibility()
+        return rule is None or _meta_matches(meta or {}, rule)
 
     # -- droits ------------------------------------------------------------------
 
@@ -327,14 +391,18 @@ class WhooshMemoryProvider(MemoryProvider):
         count = 0
         try:
             with self._index_lock:
-                hits = whoosh_search(str(self._index_dir), query, top_k=top_k)
+                hits = whoosh_search(
+                    str(self._index_dir), query, top_k=top_k, filters=self._visibility()
+                )
         except Exception as exc:  # le rappel ne doit jamais bloquer un tour
             logger.debug("whoosh-memory: prefetch échoué: %s", exc)
             hits = []
         lines = ["Contexte retrouvé dans la mémoire locale (whoosh-memory) :"]
         used = len(lines[0])
         for hit in hits:
-            line = f"- [{hit.doc_id}] {hit.title}: {(hit.snippet or '').strip()}"
+            label = _hit_label(hit.meta)
+            snippet = _TAG_RE.sub("", hit.snippet or "").strip()
+            line = f"- [{hit.doc_id}]{label} {hit.title}: {snippet}"
             if used + len(line) > max_chars:
                 break
             lines.append(line)
@@ -435,14 +503,22 @@ class WhooshMemoryProvider(MemoryProvider):
         sid = session_id or self._session_id
         doc_id = f"turn:{sid}:{uuid.uuid4().hex[:12]}"
         index_dir = str(self._index_dir)
+        author = turn_author or {}
+        meta = self._meta(
+            author_id=str(author.get("id") or ""), author_name=str(author.get("name") or "")
+        )
+        meta["session_id"] = sid
+        where = meta["chat_name"] or meta["platform"] or "conversation"
+        title = f"{where} — {meta['author_name']}" if meta["author_name"] else where
         self._submit(
             lambda: whoosh_add(
                 index_dir,
                 id=doc_id,
                 path=f"session:{sid}",
-                title=f"Conversation {sid}",
+                title=title,
                 content=text,
                 type="session_turn",
+                meta=meta,
             )
         )
 
@@ -458,6 +534,8 @@ class WhooshMemoryProvider(MemoryProvider):
         index_dir = str(self._index_dir)
         path = f"memory:{target}"
         title = "Profil utilisateur" if target == "user" else "Mémoire"
+        # La mémoire intégrée (MEMORY.md / USER.md) est celle du profil : portée « global ».
+        meta = self._meta(scope="global")
 
         def job() -> None:
             if action in ("replace", "remove"):
@@ -472,6 +550,7 @@ class WhooshMemoryProvider(MemoryProvider):
                     title=title,
                     content=content,
                     type="memory",
+                    meta=meta,
                 )
 
         self._submit(job)
@@ -482,7 +561,10 @@ class WhooshMemoryProvider(MemoryProvider):
         return [
             {
                 "name": "whoosh_search",
-                "description": "Recherche plein texte (BM25) dans la mémoire locale whoosh-memory.",
+                "description": (
+                    "Recherche plein texte (BM25) dans la mémoire locale whoosh-memory "
+                    "(conversations, mémoire, notes), filtrable par plateforme, auteur et date."
+                ),
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -492,6 +574,17 @@ class WhooshMemoryProvider(MemoryProvider):
                             "description": "Nombre de résultats (1 à 20, défaut 5).",
                             "minimum": 1,
                             "maximum": 20,
+                        },
+                        "platform": {
+                            "type": "string",
+                            "description": "telegram, discord, cli… (plateforme d'origine).",
+                        },
+                        "author": {"type": "string", "description": "Identifiant ou nom."},
+                        "since": {"type": "string", "description": "Date AAAA-MM-JJ."},
+                        "until": {"type": "string", "description": "Date AAAA-MM-JJ (incluse)."},
+                        "this_chat": {
+                            "type": "boolean",
+                            "description": "Seulement cette conversation.",
                         },
                     },
                     "required": ["query"],
@@ -743,9 +836,10 @@ class WhooshMemoryProvider(MemoryProvider):
             if not query:
                 return {"error": "query est obligatoire"}
             limit = min(max(int(args.get("limit", 5)), 1), 20)
+            filters = self._search_filters(args)
             with self._index_lock:
-                hits = whoosh_search(index_dir, query, top_k=limit)
-            return {"results": [asdict(h) for h in hits]}
+                hits = whoosh_search(index_dir, query, top_k=limit, filters=filters)
+            return {"results": [_hit_dict(h) for h in hits]}
 
         if tool_name == "whoosh_open":
             if not (args.get("id") or args.get("path")):
@@ -758,7 +852,9 @@ class WhooshMemoryProvider(MemoryProvider):
                     offset=int(args.get("offset", 0)),
                     max_chars=min(int(args.get("max_chars", 4000)), 20000),
                 )
-            return doc if doc is not None else {"error": "document introuvable"}
+            if doc is None or not self._visible(doc.get("meta") or {}):
+                return {"error": "document introuvable"}
+            return doc
 
         if tool_name == "whoosh_add":
             content = str(args.get("content") or "").strip()
@@ -774,14 +870,21 @@ class WhooshMemoryProvider(MemoryProvider):
                     title=str(args.get("title") or "Note"),
                     content=content,
                     type="explicit",
+                    meta=self._meta(),
                 )
             return {"ok": True, "id": doc_id}
 
         if tool_name == "whoosh_forget":
             if not (args.get("id") or args.get("path")):
                 return {"error": "id ou path est obligatoire"}
+            if args.get("path") and (self._visibility() is not None or not self._is_admin()):
+                return {"error": "suppression par path réservée à un admin, hors groupe"}
             self._flush()
             with self._index_lock:
+                if args.get("id"):
+                    doc = whoosh_open(index_dir, id=args.get("id"), max_chars=1)
+                    if doc is None or not self._visible(doc.get("meta") or {}):
+                        return {"error": "document introuvable"}
                 removed = whoosh_forget(index_dir, id=args.get("id"), path=args.get("path"))
             return {"removed": removed}
 
@@ -863,6 +966,32 @@ class WhooshMemoryProvider(MemoryProvider):
             return stats
 
         return {"error": f"outil inconnu : {tool_name}"}
+
+    def _search_filters(self, args: dict[str, Any]) -> Optional[dict]:
+        """Filtres demandés par l'agent, combinés aux règles de visibilité."""
+        from .veille_index import parse_date
+
+        rule = dict(self._visibility() or {})
+        eq = dict(rule.get("eq") or {})
+        if args.get("platform"):
+            eq["platform"] = str(args["platform"]).strip().lower()
+        if args.get("this_chat"):
+            eq["scope"] = self._scope
+        author = str(args.get("author") or "").strip()
+        if author:
+            eq["author_key" if not author.isdigit() else "author_id"] = (
+                author.lower() if not author.isdigit() else author
+            )
+        if eq:
+            rule["eq"] = eq
+        since = parse_date(args.get("since"))
+        until = parse_date(args.get("until"))
+        if since is not None:
+            rule["since"] = int(since)
+        if until is not None:
+            rule["until"] = int(until) + 86399  # date incluse
+        rule = {k: v for k, v in rule.items() if v is not None}
+        return rule or None
 
     # -- collections -------------------------------------------------------------
 
@@ -1035,6 +1164,15 @@ class WhooshMemoryProvider(MemoryProvider):
                 "maximum": 4096,
             },
             {
+                "key": "recall_scope",
+                "description": (
+                    "auto : en groupe, seuls les souvenirs de ce groupe ; en privé, un "
+                    "non-admin ne voit que les siens. all : aucune restriction."
+                ),
+                "choices": ["auto", "all"],
+                "default": "auto",
+            },
+            {
                 "key": "admin_user_ids",
                 "description": "ID des utilisateurs admin (ex. ID Telegram), séparés par , ",
                 "default": "",
@@ -1159,3 +1297,39 @@ def _csv(value: Any) -> list[str]:
     if isinstance(value, (list, tuple, set)):
         return [str(v).strip() for v in value if str(v).strip()]
     return [v.strip() for v in str(value).split(",") if v.strip()]
+
+
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _iso_date(ts: Any) -> str:
+    try:
+        return time.strftime("%Y-%m-%d", time.gmtime(int(ts)))
+    except (TypeError, ValueError):
+        return ""
+
+
+def _hit_label(meta: dict) -> str:
+    """`` (2026-11-28 · telegram · Marie)`` à partir des métadonnées d'un résultat."""
+    parts = [
+        _iso_date(meta.get("created_at")) if meta.get("created_at") else "",
+        meta.get("chat_name") or meta.get("platform") or "",
+        meta.get("author_name") or "",
+    ]
+    parts = [p for p in parts if p]
+    return f" ({' · '.join(parts)})" if parts else ""
+
+
+def _hit_dict(hit: Any) -> dict:
+    data = asdict(hit)
+    meta = data.pop("meta", {}) or {}
+    data["snippet"] = _TAG_RE.sub("", data.get("snippet") or "")
+    data.update(
+        {
+            "date": _iso_date(meta.get("created_at")) if meta.get("created_at") else "",
+            "platform": meta.get("platform", ""),
+            "chat": meta.get("chat_name", ""),
+            "author": meta.get("author_name") or meta.get("author_id", ""),
+        }
+    )
+    return data
