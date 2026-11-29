@@ -187,3 +187,17 @@ Utilisés par `whoosh_memory/skills_index.py`, avec un repli autonome si l'impor
 - Le cron tourne dans le process du gateway, avec sa propre instance de fournisseur. Deux instances
   peuvent donc écrire dans le même index : les écritures de veille attendent le verrou whoosh
   (`writer(timeout=10, delay=0.1)`) au lieu d'échouer.
+
+## 11. Identité, auteurs et skills fournis (hermes-agent 374a44e1)
+
+- `MemoryProvider.on_turn_start(turn_number, message, **kwargs)` reçoit `author_id`, `author_name` et
+  `author_is_bot`, c'est-à-dire l'auteur de **ce** tour (`agent/memory_provider.py:178`, appelé depuis
+  `agent/turn_context.py:1080`). Une session partagée compte plusieurs participants, et un agent
+  du gateway peut être réutilisé d'un tour à l'autre : les droits se recalculent donc à chaque tour.
+- `initialize(**kwargs)` peut recevoir `user_id` et `user_id_alt`.
+- Plateformes locales observées dans le code : `cli`, `tui`, `desktop`. Celles du gateway : `telegram`,
+  `discord`, `slack`, `whatsapp`, `teams`, `api_server`… Plus `cron` et `subagent`.
+- `register_skill(name, path, description="")` (`hermes_cli/plugins_content.py:32`) : le nom ne contient
+  pas de `:`, et le skill est résolu sous la forme `<plugin>:<nom>` (ici `whoosh-memory:collections`).
+  Le collecteur des fournisseurs de mémoire le transmet seulement pour le fournisseur actif
+  (`register_skills`).
