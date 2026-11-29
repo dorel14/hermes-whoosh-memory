@@ -136,3 +136,42 @@ Utilisés par `whoosh_memory/skills_index.py`, avec un repli autonome si l'impor
   `metadata.hermes.tags` et `metadata.hermes.related_skills`.
 - La liste des skills est déjà dans le prompt système, avec un cache mémoire et
   `.skills_prompt_snapshot.json` (`agent/prompt_builder.py`) : l'index ne l'injecte pas.
+
+## 8. Vision (hermes-agent 374a44e1)
+
+- `PluginContext.register_auxiliary_task(key, *, display_name, description, defaults=None,
+  inherit_from=None)` (`hermes_cli/plugins_context.py:709`) : clé alphanumérique et `_`, qui ne doit pas être
+  une clé intégrée. `inherit_from="vision"` désigne une tâche du sélecteur (`main_provider_setup._AUX_TASKS`).
+  Le collecteur des fournisseurs de mémoire (`plugins/memory/__init__.py:_ProviderCollector`) transmet
+  tous les appels `register_*` à un vrai `PluginContext(PluginManifest(name=key=<nom du fournisseur>))`,
+  mais lève une erreur pour les autres attributs : `ctx.llm` n'y est **pas** accessible.
+- `agent.plugin_llm.PluginLlm(plugin_id=...)` : l'identifiant canonique est `manifest.key or manifest.name`,
+  soit `whoosh-memory`. `complete_structured(*, instructions, input, json_schema=None, json_mode=False,
+  schema_name=None, task=None, timeout=None, purpose=None, ...)` renvoie un résultat avec `.parsed`. Une image
+  se passe sous la forme `PluginLlmImageInput(data=bytes, mime_type=...)`.
+- `_check_task` : une tâche enregistrée par le plugin est acceptée. Hériter d'un réglage **intégré**
+  demande `plugins.entries.<id>.llm.allow_task_override` (`agent/plugin_llm.py:207`).
+- Schéma de configuration (`hermes_cli/web_server_memory.py:_normalize_memory_provider_schema`) :
+  - types de champs : `secret`, `select` (`choices`), `boolean`, `integer`, `number`, `text` ;
+  - `when` compare **une** valeur sous forme de chaîne (pas de liste) ;
+  - `env_var` sur un champ secret, que Hermes lit et écrit dans le `.env`.
+- SDK `mcp` 2.3.0 (extra `mcp` de Hermes) :
+  - SSE : `mcp.client.sse.sse_client(url, headers=, timeout=, sse_read_timeout=)` ;
+  - streamable HTTP : `mcp.client.streamable_http.streamable_http_client(url, http_client=httpx2.AsyncClient)` ;
+  - `mcp.ClientSession(read, write)`, puis `initialize()`, puis `call_tool(name, arguments)`.
+
+  Le SDK 1.x propose à la place `streamablehttp_client(url, headers=, timeout=)`.
+
+## 9. Serveurs MCP déclarés dans Hermes (hermes-agent 374a44e1)
+
+- `tools/mcp_tool_config.py:_load_mcp_config()` (fonction **privée**) renvoie `{nom: config}`, avec les `${VAR}`
+  et `${env:VAR}` résolus depuis la portée de secrets du profil et les serveurs suspects écartés.
+  `whoosh_memory/vision/hermes_mcp.py` s'en sert en priorité. Si elle n'existe pas, le plugin lit
+  `<home>/config.yaml` (`mcp_servers`) et résout les `${VAR}` depuis l'environnement.
+- Clés lues dans une entrée :
+  - `url` : sans `url`, c'est un serveur stdio (`command`), non pris en charge ;
+  - `headers` ;
+  - `transport` : `"sse"` force SSE ; sinon c'est du streamable HTTP avec repli SSE
+    (`tools/mcp_tool_transport.py:639`), comportement reproduit par le plugin ;
+  - `auth` : `"oauth"` n'est pas pris en charge, car le jeton est géré par le gestionnaire OAuth de Hermes ;
+  - `enabled` : vrai par défaut (`tools/mcp_tool_common.py:157`).

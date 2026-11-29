@@ -8,11 +8,12 @@
 #   fastembed>=0.3,<1                (embeddings locaux CPU/ONNX)
 #   sentence-transformers>=2.5,<4    (embeddings PyTorch)
 #   ollama>=0.1,<1                   (embeddings via un serveur Ollama local)
-#   Pillow>=10,<12                   (images)
+#   Pillow>=10,<12                   (images : réduction avant envoi au backend vision)
+#   mcp>=1.24,<3                     (backend vision « mcp » ; fourni par l'extra mcp de Hermes)
 
 [project]
 name = "hermes-whoosh-memory"
-version = "0.5.0"
+version = "0.6.0"
 description = "Mémoire locale hybride (BM25 + vecteurs optionnels) pour Hermes Agent, basée sur whoosh-ng."
 readme = "README.md"
 requires-python = ">=3.11"

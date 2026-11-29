@@ -39,6 +39,8 @@ puis `hermes memory setup` pour régler les options.
 | `whoosh_forget(id \| path)` | Supprime un document |
 | `whoosh_skill_search(query, limit=5, category?)` | Trouve le skill **et la section** pertinents (procédures, commandes, fichiers annexes) |
 | `whoosh_reindex(target="skills", full=false)` | Réindexe les skills à la demande |
+| `whoosh_vision_mcp_list(server?)` | Serveurs MCP déclarés dans Hermes ; avec `server`, ses outils et leurs paramètres |
+| `whoosh_vision_test(path)` | Décrit une image avec le backend vision configuré (pour valider la configuration) |
 | `whoosh_stats()` | Nombre de documents par type, état de l'index des skills |
 
 Chaque outil renvoie du JSON, y compris en cas d'erreur (`{"error": "..."}`).
@@ -56,6 +58,28 @@ et les tags, puis les titres de section, puis le texte, et renvoie un résultat 
   les 5 s) : un skill ajouté, modifié ou supprimé est pris en compte sans redémarrage.
 - Ces résultats ne sont jamais injectés automatiquement : Hermes a déjà la liste des skills dans son
   prompt, et l'outil sert à trouver le bon skill et la bonne section, à charger ensuite avec `skill_view`.
+
+## Backend vision (pour les photos)
+
+Le modèle qui décrit les photos se choisit avec `vision_backend`, dans le formulaire du dashboard
+ou dans `hermes memory setup`. Les champs qui ne concernent pas le backend choisi sont masqués.
+
+| `vision_backend` | Quoi | Réglages |
+|---|---|---|
+| `none` (défaut) | Désactivé : aucune image n'est envoyée nulle part | — |
+| `hermes` | Le modèle vision de Hermes, via la tâche auxiliaire `whoosh_memory_vision` (hérite de `auxiliary.vision`, modifiable dans l'écran des modèles auxiliaires) | Hériter du réglage vision demande `plugins.entries.whoosh-memory.llm.allow_task_override: true` |
+| `mcp` | Un outil d'un serveur MCP (ex. moondream), en SSE ou en streamable HTTP | `vision_mcp_server` : un serveur **déjà déclaré dans Hermes** (URL, transport et en-têtes repris, jeton compris), ou `manuel` avec `vision_mcp_url` et `vision_mcp_transport`. Puis `vision_mcp_tool`, `vision_mcp_image_arg` (vide : détection automatique), `vision_mcp_image_mode` (`base64`, `data_url`, `path`, `url`), `vision_mcp_prompt_arg`, `vision_mcp_extra_args` (JSON), `vision_mcp_path_map` et `vision_mcp_url_base` |
+| `openai` | Une API compatible OpenAI (`/chat/completions` avec images) : Ollama, LM Studio, vLLM, cloud | `vision_openai_base_url`, `vision_openai_model`, `vision_openai_json_mode` |
+
+Avec un serveur MCP déclaré dans Hermes, rien d'autre n'est à saisir : l'outil `whoosh_vision_mcp_list` liste
+les serveurs (avec la raison quand l'un n'est pas utilisable : stdio, OAuth, désactivé), puis les outils
+d'un serveur et leurs paramètres. En mode `manuel` et pour `openai`, l'authentification se règle avec `vision_auth` (`none`, `bearer`,
+`header` avec `vision_auth_header`, ou `basic` avec `vision_auth_username`). Le secret est un champ
+masqué que Hermes range dans le `.env` du profil (`WHOOSH_MEMORY_VISION_TOKEN`) : il n'est jamais
+écrit dans `config.json`.
+
+Les images sont réduites à 1280 px avant l'envoi si Pillow est installé. Le backend `mcp` demande le
+SDK `mcp`, fourni par l'extra `mcp` de Hermes.
 
 ## Configuration
 

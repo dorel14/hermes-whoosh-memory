@@ -1,0 +1,71 @@
+"""Backend ``openai`` : toute API compatible OpenAI ``/chat/completions`` avec images
+(Ollama, LM Studio, vLLM, llama.cpp server, fournisseurs cloud). Bibliothèque
+standard uniquement (``urllib``), aucune dépendance."""
+
+from __future__ import annotations
+
+import json
+import urllib.error
+import urllib.request
+
+from .base import DESCRIBE_PROMPT, VisionError, VisionResult, data_url, result_from_payload
+
+
+class OpenAIVisionBackend:
+    name = "openai"
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        model: str,
+        headers: dict[str, str] | None = None,
+        timeout: float = 120.0,
+        json_mode: bool = True,
+    ) -> None:
+        if not base_url:
+            raise VisionError("backend 'openai' : vision_openai_base_url est vide")
+        if not model:
+            raise VisionError("backend 'openai' : vision_openai_model est vide")
+        self._url = base_url.rstrip("/") + "/chat/completions"
+        self._model = model
+        self._headers = {"Content-Type": "application/json", **(headers or {})}
+        self._timeout = timeout
+        self._json_mode = json_mode
+
+    def describe(self, image: bytes, mime_type: str) -> VisionResult:
+        body: dict = {
+            "model": self._model,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": DESCRIBE_PROMPT},
+                        {"type": "image_url", "image_url": {"url": data_url(image, mime_type)}},
+                    ],
+                }
+            ],
+            "temperature": 0.2,
+        }
+        if self._json_mode:
+            body["response_format"] = {"type": "json_object"}
+        request = urllib.request.Request(
+            self._url, data=json.dumps(body).encode("utf-8"), headers=self._headers, method="POST"
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self._timeout) as response:
+                data = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")[:300]
+            raise VisionError(f"backend 'openai' : HTTP {exc.code} {detail}") from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise VisionError(f"backend 'openai' : {exc}") from exc
+        except ValueError as exc:
+            raise VisionError("backend 'openai' : réponse non JSON") from exc
+        try:
+            content = data["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise VisionError(f"backend 'openai' : réponse inattendue {str(data)[:200]}") from exc
+        if isinstance(content, list):  # certains serveurs renvoient des blocs
+            content = "".join(str(b.get("text", "")) for b in content if isinstance(b, dict))
+        return result_from_payload(content, backend=self.name, model=str(data.get("model") or ""))
