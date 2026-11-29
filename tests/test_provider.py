@@ -160,7 +160,15 @@ def test_tool_errors_are_json(provider):
 
 def test_tool_names_match_schemas(provider):
     names = {s["name"] for s in provider.get_tool_schemas()}
-    assert names == {"whoosh_search", "whoosh_open", "whoosh_add", "whoosh_forget", "whoosh_stats"}
+    assert names == {
+        "whoosh_search",
+        "whoosh_open",
+        "whoosh_add",
+        "whoosh_forget",
+        "whoosh_stats",
+        "whoosh_skill_search",
+        "whoosh_reindex",
+    }
     for schema in provider.get_tool_schemas():
         assert "index_dir" not in schema["parameters"]["properties"]
 
@@ -181,3 +189,51 @@ def test_save_config_merges_flat_json(provider, tmp_path):
     provider.save_config({"index_sessions": False}, str(tmp_path))
     data = json.loads((tmp_path / "whoosh-memory" / "config.json").read_text())
     assert data == {"prefetch_top_k": 5, "index_sessions": False}
+
+
+def _install_skill(home: Path, name: str, body: str) -> Path:
+    path = home / "skills" / "devops" / name / "SKILL.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"---\nname: {name}\ndescription: test\n---\n{body}", encoding="utf-8")
+    return path
+
+
+def test_skill_search_through_provider(plugin, tmp_path):
+    _install_skill(tmp_path, "backup-nas", "## Restauration\nRestaurer castor du snapshot.\n")
+    p = plugin.WhooshMemoryProvider()
+    p.initialize("s", hermes_home=str(tmp_path), platform="cli")
+    p.on_session_end([])  # le scan initial passe par la file d'écriture
+    res = _call(p, "whoosh_skill_search", query="restaurer castor")
+    assert res["results"][0]["skill"] == "backup-nas"
+    assert res["results"][0]["section"] == "Restauration"
+    assert "skill_view" in res["hint"]
+    assert _call(p, "whoosh_stats")["skills_index"]["skills"] == 1
+    p.shutdown()
+
+
+def test_new_skill_is_seen_without_restart(plugin, tmp_path, monkeypatch):
+    plugin_module = sys.modules[plugin.WhooshMemoryProvider.__module__]
+    monkeypatch.setattr(plugin_module, "_SKILLS_CHECK_INTERVAL", 0.0)
+    p = plugin.WhooshMemoryProvider()
+    p.initialize("s", hermes_home=str(tmp_path), platform="cli")
+    p.on_session_end([])
+    assert _call(p, "whoosh_skill_search", query="zigbee")["results"] == []
+    _install_skill(tmp_path, "domotique", "## Appairage\nAppairer un capteur zigbee.\n")
+    assert _call(p, "whoosh_skill_search", query="zigbee")["results"][0]["skill"] == "domotique"
+    p.shutdown()
+
+
+def test_reindex_tool_and_subagent_guard(plugin, tmp_path):
+    _install_skill(tmp_path, "backup-nas", "## A\nTexte.\n")
+    p = plugin.WhooshMemoryProvider()
+    p.initialize("s", hermes_home=str(tmp_path), platform="cli")
+    assert _call(p, "whoosh_reindex", target="skills", full=True)["indexed"] == 1
+    assert "error" in _call(p, "whoosh_reindex", target="photos")
+    p.shutdown()
+
+    sub = plugin.WhooshMemoryProvider()
+    sub.initialize("s", hermes_home=str(tmp_path), platform="cli", agent_context="subagent")
+    assert "error" in _call(sub, "whoosh_reindex", target="skills")
+    # lecture seule : l'index construit par la session principale reste interrogeable
+    assert _call(sub, "whoosh_skill_search", query="texte")["results"][0]["skill"] == "backup-nas"
+    sub.shutdown()
