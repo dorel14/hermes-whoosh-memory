@@ -39,6 +39,7 @@ from .config import load_config
 from .search import whoosh_search
 from .skills_index import SkillsIndex, default_disabled_skills, default_skills_dirs
 from .tools import whoosh_add, whoosh_forget, whoosh_open, whoosh_stats
+from .veille_index import VeilleIndex
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +89,10 @@ class WhooshMemoryProvider(MemoryProvider):
         self._skills: Optional[SkillsIndex] = None
         self._skills_lock = threading.Lock()
         self._skills_checked_at = 0.0
+        # Index dédié à la veille : alimenté par un agent (souvent un cron du même profil).
+        self._veille: Optional[VeilleIndex] = None
+        self._veille_lock = threading.Lock()
+        self._platform = ""
         self._queue: "queue.Queue[Optional[Callable[[], None]]]" = queue.Queue()
         self._worker: Optional[threading.Thread] = None
 
@@ -114,6 +119,7 @@ class WhooshMemoryProvider(MemoryProvider):
         self._config = load_config(self._data_dir / "config.json")
         self._session_id = session_id or ""
         agent_context = kwargs.get("agent_context") or "primary"
+        self._platform = str(kwargs.get("platform") or "")
         self._writes_enabled = agent_context == "primary"
         if self._writes_enabled:
             self._worker = spawn_context_thread(self._drain, name="whoosh-memory-writer")
@@ -131,6 +137,19 @@ class WhooshMemoryProvider(MemoryProvider):
                 self._skills = None
             if self._skills is not None:
                 self._submit(self._refresh_skills, lock=self._skills_lock)
+        if self._config.get("veille_index", True):
+            try:
+                self._veille = VeilleIndex(
+                    self._data_dir / "veille",
+                    half_life_days=float(self._config.get("veille_half_life_days", 30)),
+                )
+            except Exception as exc:
+                logger.warning("whoosh-memory: index de veille indisponible: %s", exc)
+                self._veille = None
+            max_age = float(self._config.get("veille_max_age_days", 180) or 0)
+            if self._veille is not None and max_age > 0:
+                veille = self._veille
+                self._submit(lambda: veille.purge(max_age), lock=self._veille_lock)
         self._initialized = True
         logger.info(
             "whoosh-memory: initialisé (context=%s, index=%s)", agent_context, self._index_dir
@@ -228,17 +247,16 @@ class WhooshMemoryProvider(MemoryProvider):
             return ""
         top_k = int(self._config.get("prefetch_top_k", 3))
         max_chars = int(self._config.get("prefetch_max_chars", 3000))
+        blocks: list[str] = []
+        count = 0
         try:
             with self._index_lock:
                 hits = whoosh_search(str(self._index_dir), query, top_k=top_k)
         except Exception as exc:  # le rappel ne doit jamais bloquer un tour
             logger.debug("whoosh-memory: prefetch échoué: %s", exc)
-            return ""
-        if not hits:
-            return ""
+            hits = []
         lines = ["Contexte retrouvé dans la mémoire locale (whoosh-memory) :"]
         used = len(lines[0])
-        count = 0
         for hit in hits:
             line = f"- [{hit.doc_id}] {hit.title}: {(hit.snippet or '').strip()}"
             if used + len(line) > max_chars:
@@ -246,10 +264,43 @@ class WhooshMemoryProvider(MemoryProvider):
             lines.append(line)
             used += len(line)
             count += 1
+        if len(lines) > 1:
+            blocks.append("\n".join(lines))
+        veille_block, veille_count = self._prefetch_veille(query)
+        if veille_block:
+            blocks.append(veille_block)
+            count += veille_count
         if not count:
             return ""
         self._last_recall_count = count
-        return "\n".join(lines)
+        return "\n\n".join(blocks)
+
+    def _prefetch_veille(self, query: str) -> tuple[str, int]:
+        """Fiches de veille récentes et pertinentes (option, budget de caractères séparé)."""
+        if self._veille is None or not self._config.get("veille_prefetch", False):
+            return "", 0
+        try:
+            with self._veille_lock:
+                items = self._veille.search(
+                    query,
+                    since_days=float(self._config.get("veille_prefetch_days", 30)) or None,
+                    limit=int(self._config.get("veille_prefetch_top_k", 2)),
+                )
+        except Exception as exc:
+            logger.debug("whoosh-memory: prefetch veille échoué: %s", exc)
+            return "", 0
+        budget = int(self._config.get("veille_prefetch_max_chars", 1200))
+        lines = ["Veille récente (whoosh-memory) :"]
+        used = len(lines[0])
+        for item in items:
+            date = item.get("published_at") or item.get("last_seen")
+            line = f"- {item['title']} ({item['source']}, {date}) : {item['summary'][:300]}"
+            if used + len(line) > budget:
+                break
+            lines.append(line)
+            used += len(line)
+        n = len(lines) - 1
+        return ("\n".join(lines), n) if n else ("", 0)
 
     def recall_status(self) -> Optional[RecallStatus]:
         if not self._last_recall_count:
@@ -445,6 +496,52 @@ class WhooshMemoryProvider(MemoryProvider):
                 },
             },
             {
+                "name": "whoosh_veille_add",
+                "description": (
+                    "Enregistre une source de veille (article, annonce, tendance) dans l'index de "
+                    "veille. Une URL = une fiche : la renvoyer met la fiche à jour et augmente son "
+                    "compteur. Résume avec tes propres mots, sans recopier l'article."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "url": {"type": "string"},
+                        "title": {"type": "string"},
+                        "summary": {"type": "string", "description": "2 à 5 phrases."},
+                        "key_points": {"type": "array", "items": {"type": "string"}},
+                        "topics": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Thèmes courts, ex. ia, erp, raspberry.",
+                        },
+                        "published_at": {
+                            "type": "string",
+                            "description": "Date de publication AAAA-MM-JJ si connue.",
+                        },
+                        "lang": {"type": "string"},
+                    },
+                    "required": ["url", "title", "summary"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "whoosh_veille_search",
+                "description": (
+                    "Cherche dans la veille enregistrée (les sources récentes sont favorisées). "
+                    "Sans query : les fiches les plus récentes, filtrables par thème et par date."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string"},
+                        "topics": {"type": "array", "items": {"type": "string"}},
+                        "since_days": {"type": "integer", "minimum": 1},
+                        "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    },
+                    "additionalProperties": False,
+                },
+            },
+            {
                 "name": "whoosh_stats",
                 "description": "Statistiques de la mémoire locale (nombre de documents par type).",
                 "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
@@ -534,6 +631,35 @@ class WhooshMemoryProvider(MemoryProvider):
             with self._skills_lock:
                 return self._refresh_skills(full=bool(args.get("full", False)))
 
+        if tool_name == "whoosh_veille_add":
+            if self._veille is None:
+                return {"error": "index de veille désactivé ou indisponible"}
+            with self._veille_lock:
+                return self._veille.add(
+                    url=str(args.get("url") or ""),
+                    title=str(args.get("title") or ""),
+                    summary=str(args.get("summary") or ""),
+                    key_points=args.get("key_points") or [],
+                    topics=args.get("topics") or [],
+                    published_at=args.get("published_at"),
+                    collected_by=self._platform or "inconnu",
+                    lang=str(args.get("lang") or ""),
+                )
+
+        if tool_name == "whoosh_veille_search":
+            if self._veille is None:
+                return {"error": "index de veille désactivé ou indisponible"}
+            limit = min(max(int(args.get("limit", 5)), 1), 20)
+            since = args.get("since_days")
+            with self._veille_lock:
+                items = self._veille.search(
+                    str(args.get("query") or ""),
+                    topics=args.get("topics") or [],
+                    since_days=float(since) if since else None,
+                    limit=limit,
+                )
+            return {"results": items}
+
         if tool_name == "whoosh_vision_mcp_list":
             return self._vision_mcp_list(str(args.get("server") or "").strip())
 
@@ -546,6 +672,9 @@ class WhooshMemoryProvider(MemoryProvider):
             if self._skills is not None:
                 with self._skills_lock:
                     stats["skills_index"] = self._skills.stats()
+            if self._veille is not None:
+                with self._veille_lock:
+                    stats["veille_index"] = self._veille.stats()
             return stats
 
         return {"error": f"outil inconnu : {tool_name}"}
@@ -624,6 +753,58 @@ class WhooshMemoryProvider(MemoryProvider):
                 "default": 256,
                 "minimum": 8,
                 "maximum": 4096,
+            },
+            {
+                "key": "veille_index",
+                "description": "Index de veille (outils whoosh_veille_add / whoosh_veille_search).",
+                "type": "boolean",
+                "default": True,
+            },
+            {
+                "key": "veille_half_life_days",
+                "description": "Demi-vie de la fraîcheur d'une fiche (jours, 0 : aucune).",
+                "type": "integer",
+                "default": 30,
+                "minimum": 0,
+                "maximum": 3650,
+            },
+            {
+                "key": "veille_max_age_days",
+                "description": "Purger les fiches non revues depuis N jours (0 : jamais).",
+                "type": "integer",
+                "default": 180,
+                "minimum": 0,
+                "maximum": 3650,
+            },
+            {
+                "key": "veille_prefetch",
+                "description": "Injecter la veille récente et pertinente avant chaque tour.",
+                "type": "boolean",
+                "default": False,
+            },
+            {
+                "key": "veille_prefetch_top_k",
+                "description": "Nombre de fiches de veille rappelées (si veille_prefetch).",
+                "type": "integer",
+                "default": 2,
+                "minimum": 1,
+                "maximum": 10,
+            },
+            {
+                "key": "veille_prefetch_days",
+                "description": "Ne rappeler que la veille des N derniers jours.",
+                "type": "integer",
+                "default": 30,
+                "minimum": 1,
+                "maximum": 3650,
+            },
+            {
+                "key": "veille_prefetch_max_chars",
+                "description": "Budget de caractères de la veille rappelée (si veille_prefetch).",
+                "type": "integer",
+                "default": 1200,
+                "minimum": 200,
+                "maximum": 10000,
             },
             *vision.config_schema(self._hermes_home),
         ]

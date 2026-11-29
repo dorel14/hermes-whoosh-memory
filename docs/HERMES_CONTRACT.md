@@ -175,3 +175,15 @@ Utilisés par `whoosh_memory/skills_index.py`, avec un repli autonome si l'impor
     (`tools/mcp_tool_transport.py:639`), comportement reproduit par le plugin ;
   - `auth` : `"oauth"` n'est pas pris en charge, car le jeton est géré par le gestionnaire OAuth de Hermes ;
   - `enabled` : vrai par défaut (`tools/mcp_tool_common.py:157`).
+
+## 10. Tâches cron (hermes-agent 374a44e1)
+
+- `cron/scheduler.py` construit l'agent avec `skip_memory=False` et `platform="cron"` : le fournisseur
+  est bien chargé. `agent/agent_init_memory_provider.py:_memory_provider_init_kwargs` transmet alors
+  `agent_context="cron"`.
+- Les outils d'un fournisseur ne sont proposés que si le toolset `memory` est actif
+  (`agent/memory_manager_tools.py:memory_provider_tools_enabled`). Pour une tâche cron, cela passe
+  par son `enabled_toolsets`, sinon par `platform_toolsets.cron`.
+- Le cron tourne dans le process du gateway, avec sa propre instance de fournisseur. Deux instances
+  peuvent donc écrire dans le même index : les écritures de veille attendent le verrou whoosh
+  (`writer(timeout=10, delay=0.1)`) au lieu d'échouer.

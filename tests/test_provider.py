@@ -174,6 +174,8 @@ def test_tool_names_match_schemas(provider):
         "whoosh_reindex",
         "whoosh_vision_test",
         "whoosh_vision_mcp_list",
+        "whoosh_veille_add",
+        "whoosh_veille_search",
     }
     for schema in provider.get_tool_schemas():
         assert "index_dir" not in schema["parameters"]["properties"]
@@ -330,3 +332,45 @@ def test_vision_mcp_list_reads_hermes_config(provider, tmp_path):
     assert choices == ["manuel", "moondream"]
     err = _call(provider, "whoosh_vision_mcp_list", server="moondream")
     assert "error" in err and "servers" in err  # serveur injoignable : erreur propre
+
+
+def test_veille_written_from_cron_and_read_in_primary(plugin, tmp_path):
+    cron = plugin.WhooshMemoryProvider()
+    cron.initialize("c", hermes_home=str(tmp_path), platform="cron", agent_context="cron")
+    added = _call(
+        cron,
+        "whoosh_veille_add",
+        url="https://ex.com/npu?utm_source=rss",
+        title="Raspberry Pi et NPU",
+        summary="Les NPU arrivent sur les cartes ARM grand public.",
+        topics=["raspberry", "ia"],
+        published_at="2026-11-25",
+    )
+    assert added["created"] and added["url"] == "https://ex.com/npu"
+    cron.sync_turn("tâche cron", "fait")  # le dialogue du cron n'est pas mémorisé
+    cron.shutdown()
+
+    main = plugin.WhooshMemoryProvider()
+    main.initialize("s", hermes_home=str(tmp_path), platform="telegram")
+    res = _call(main, "whoosh_veille_search", query="npu arm")["results"]
+    assert res[0]["collected_by"] == "cron" and res[0]["topics"] == ["raspberry", "ia"]
+    stats = _call(main, "whoosh_stats")
+    assert stats["veille_index"]["documents"] == 1 and stats["documents"] == 0
+    main.shutdown()
+
+
+def test_veille_prefetch_is_opt_in(plugin, tmp_path):
+    p = plugin.WhooshMemoryProvider()
+    p.initialize("s", hermes_home=str(tmp_path), platform="cli")
+    _call(p, "whoosh_veille_add", url="https://ex.com/a", title="Sortie de Proxmox 9",
+          summary="Proxmox 9 apporte un nouveau noyau.", published_at=time.strftime("%Y-%m-%d"))
+    assert "Proxmox" not in p.prefetch("quoi de neuf pour proxmox ?")
+    p.save_config({"veille_prefetch": True}, str(tmp_path))
+    context = p.prefetch("quoi de neuf pour proxmox ?")
+    assert "Veille récente" in context and "Proxmox 9" in context
+    assert p.recall_status().count == 1
+    p.shutdown()
+
+
+def test_veille_errors_are_json(provider):
+    assert "error" in _call(provider, "whoosh_veille_add", url="ftp://x", title="t", summary="s")
