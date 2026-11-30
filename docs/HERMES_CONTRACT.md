@@ -136,3 +136,83 @@ Utilisés par `whoosh_memory/skills_index.py`, avec un repli autonome si l'impor
   `metadata.hermes.tags` et `metadata.hermes.related_skills`.
 - La liste des skills est déjà dans le prompt système, avec un cache mémoire et
   `.skills_prompt_snapshot.json` (`agent/prompt_builder.py`) : l'index ne l'injecte pas.
+
+## 8. Vision (hermes-agent 374a44e1)
+
+- `PluginContext.register_auxiliary_task(key, *, display_name, description, defaults=None,
+  inherit_from=None)` (`hermes_cli/plugins_context.py:709`) : clé alphanumérique et `_`, qui ne doit pas être
+  une clé intégrée. `inherit_from="vision"` désigne une tâche du sélecteur (`main_provider_setup._AUX_TASKS`).
+  Le collecteur des fournisseurs de mémoire (`plugins/memory/__init__.py:_ProviderCollector`) transmet
+  tous les appels `register_*` à un vrai `PluginContext(PluginManifest(name=key=<nom du fournisseur>))`,
+  mais lève une erreur pour les autres attributs : `ctx.llm` n'y est **pas** accessible.
+- `agent.plugin_llm.PluginLlm(plugin_id=...)` : l'identifiant canonique est `manifest.key or manifest.name`,
+  soit `whoosh-memory`. `complete_structured(*, instructions, input, json_schema=None, json_mode=False,
+  schema_name=None, task=None, timeout=None, purpose=None, ...)` renvoie un résultat avec `.parsed`. Une image
+  se passe sous la forme `PluginLlmImageInput(data=bytes, mime_type=...)`.
+- `_check_task` : une tâche enregistrée par le plugin est acceptée. Hériter d'un réglage **intégré**
+  demande `plugins.entries.<id>.llm.allow_task_override` (`agent/plugin_llm.py:207`).
+- Schéma de configuration (`hermes_cli/web_server_memory.py:_normalize_memory_provider_schema`) :
+  - types de champs : `secret`, `select` (`choices`), `boolean`, `integer`, `number`, `text` ;
+  - `when` compare **une** valeur sous forme de chaîne (pas de liste) ;
+  - `env_var` sur un champ secret, que Hermes lit et écrit dans le `.env`.
+- SDK `mcp` 2.3.0 (extra `mcp` de Hermes) :
+  - SSE : `mcp.client.sse.sse_client(url, headers=, timeout=, sse_read_timeout=)` ;
+  - streamable HTTP : `mcp.client.streamable_http.streamable_http_client(url, http_client=httpx2.AsyncClient)` ;
+  - `mcp.ClientSession(read, write)`, puis `initialize()`, puis `call_tool(name, arguments)`.
+
+  Le SDK 1.x propose à la place `streamablehttp_client(url, headers=, timeout=)`.
+
+## 9. Serveurs MCP déclarés dans Hermes (hermes-agent 374a44e1)
+
+- `tools/mcp_tool_config.py:_load_mcp_config()` (fonction **privée**) renvoie `{nom: config}`, avec les `${VAR}`
+  et `${env:VAR}` résolus depuis la portée de secrets du profil et les serveurs suspects écartés.
+  `whoosh_memory/vision/hermes_mcp.py` s'en sert en priorité. Si elle n'existe pas, le plugin lit
+  `<home>/config.yaml` (`mcp_servers`) et résout les `${VAR}` depuis l'environnement.
+- Clés lues dans une entrée :
+  - `url` : sans `url`, c'est un serveur stdio (`command`), non pris en charge ;
+  - `headers` ;
+  - `transport` : `"sse"` force SSE ; sinon c'est du streamable HTTP avec repli SSE
+    (`tools/mcp_tool_transport.py:639`), comportement reproduit par le plugin ;
+  - `auth` : `"oauth"` n'est pas pris en charge, car le jeton est géré par le gestionnaire OAuth de Hermes ;
+  - `enabled` : vrai par défaut (`tools/mcp_tool_common.py:157`).
+
+## 10. Tâches cron (hermes-agent 374a44e1)
+
+- `cron/scheduler.py` construit l'agent avec `skip_memory=False` et `platform="cron"` : le fournisseur
+  est bien chargé. `agent/agent_init_memory_provider.py:_memory_provider_init_kwargs` transmet alors
+  `agent_context="cron"`.
+- Les outils d'un fournisseur ne sont proposés que si le toolset `memory` est actif
+  (`agent/memory_manager_tools.py:memory_provider_tools_enabled`). Pour une tâche cron, cela passe
+  par son `enabled_toolsets`, sinon par `platform_toolsets.cron`.
+- Le cron tourne dans le process du gateway, avec sa propre instance de fournisseur. Deux instances
+  peuvent donc écrire dans le même index : les écritures de veille attendent le verrou whoosh
+  (`writer(timeout=10, delay=0.1)`) au lieu d'échouer.
+
+## 11. Identité, auteurs et skills fournis (hermes-agent 374a44e1)
+
+- `MemoryProvider.on_turn_start(turn_number, message, **kwargs)` reçoit `author_id`, `author_name` et
+  `author_is_bot`, c'est-à-dire l'auteur de **ce** tour (`agent/memory_provider.py:178`, appelé depuis
+  `agent/turn_context.py:1080`). Une session partagée compte plusieurs participants, et un agent
+  du gateway peut être réutilisé d'un tour à l'autre : les droits se recalculent donc à chaque tour.
+- `initialize(**kwargs)` peut recevoir `user_id` et `user_id_alt`.
+- Plateformes locales observées dans le code : `cli`, `tui`, `desktop`. Celles du gateway : `telegram`,
+  `discord`, `slack`, `whatsapp`, `teams`, `api_server`… Plus `cron` et `subagent`.
+- `register_skill(name, path, description="")` (`hermes_cli/plugins_content.py:32`) : le nom ne contient
+  pas de `:`, et le skill est résolu sous la forme `<plugin>:<nom>` (ici `whoosh-memory:collections`).
+  Le collecteur des fournisseurs de mémoire le transmet seulement pour le fournisseur actif
+  (`register_skills`).
+
+## 12. Identité de la conversation (hermes-agent 374a44e1)
+
+- `agent/agent_init_params.py:_GATEWAY_IDENTITY_PARAMS` = `user_id`, `user_id_alt`, `user_name`,
+  `chat_id`, `chat_name`, `chat_type`, `thread_id`, `gateway_session_key`. Ces valeurs sont transmises à
+  `initialize()` quand elles existent (`agent/agent_init_memory_provider.py:145`), avec
+  `session_title` quand la session en a un.
+- `gateway/session.py:build_session_key` construit la clé
+  `<ns>:<plateforme>:<chat_type>[:<scope slack>][:<chat_id>][:<thread_id>][:<user>]`. Elle est stable par
+  conversation, et le plugin s'en sert comme `scope` (repli : `plateforme:chat_id:thread_id`, sinon
+  `plateforme:session_id`). Une conversation privée a `chat_type == "dm"`.
+- `sync_turn(..., turn_author={"id", "name", "is_bot"})` donne l'auteur du côté utilisateur. Le gestionnaire
+  ne le transmet qu'aux signatures qui l'acceptent.
+- whoosh-ng : `writer.add_field(name, type)` ajoute un champ à un index existant, ce qui sert à la
+  migration v0.9. Le paramètre `filter=` de `searcher.search` restreint les résultats sans modifier les scores.

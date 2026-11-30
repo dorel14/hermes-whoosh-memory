@@ -33,15 +33,47 @@ puis `hermes memory setup` pour régler les options.
 
 | Outil | Rôle |
 |-------|------|
-| `whoosh_search(query, limit=5)` | Recherche plein texte (BM25) |
+| `whoosh_search(query, limit=5, platform?, author?, since?, until?, this_chat?)` | Recherche plein texte (BM25) dans les souvenirs, filtrable par plateforme, auteur, date et conversation |
 | `whoosh_open(id \| path, offset, max_chars)` | Lit un document, page par page |
 | `whoosh_add(content, title?)` | Enregistre une note (l'id est généré) |
 | `whoosh_forget(id \| path)` | Supprime un document |
 | `whoosh_skill_search(query, limit=5, category?)` | Trouve le skill **et la section** pertinents (procédures, commandes, fichiers annexes) |
 | `whoosh_reindex(target="skills", full=false)` | Réindexe les skills à la demande |
+| `whoosh_collections(action=list\|create\|update\|index\|drop, …)` | Gère les collections (index dédiés créés à la demande) |
+| `whoosh_collection_add(collection, title, content, tags?, path?)` | Dépose un contenu produit par l'agent dans une collection |
+| `whoosh_collection_search(query, collections?, tags?, limit?)` | Cherche dans une ou plusieurs collections |
+| `whoosh_veille_add(url, title, summary, key_points?, topics?, published_at?)` | Enregistre une source de veille (une URL = une fiche, mise à jour si déjà connue) |
+| `whoosh_veille_search(query?, topics?, since_days?, limit?)` | Cherche dans la veille, les sources récentes en premier ; sans `query`, les plus récentes |
+| `whoosh_vision_mcp_list(server?)` | Serveurs MCP déclarés dans Hermes ; avec `server`, ses outils et leurs paramètres |
+| `whoosh_vision_test(path)` | Décrit une image avec le backend vision configuré (pour valider la configuration) |
 | `whoosh_stats()` | Nombre de documents par type, état de l'index des skills |
 
 Chaque outil renvoie du JSON, y compris en cas d'erreur (`{"error": "..."}`).
+
+## Métadonnées et confidentialité des souvenirs
+
+Chaque souvenir garde **d'où il vient et qui l'a écrit** : plateforme (`telegram`, `cli`…), conversation
+(`chat_id`, nom du groupe, fil), auteur (identifiant et nom, relus à chaque tour), utilisateur et date.
+Ces informations viennent de Hermes : `initialize` reçoit `chat_id`, `chat_name`, `chat_type`, `thread_id`,
+`user_id`, `user_name` et `gateway_session_key`, et `sync_turn` reçoit `turn_author`.
+
+- On peut alors chercher, par exemple, « ce qu'on s'est dit sur Telegram la semaine dernière »
+  (`platform="telegram"`, `since=…`) ou « ce que Paul a demandé » (`author="paul"`).
+- Les résultats et le rappel automatique affichent la date, la conversation et l'auteur.
+- Les index créés avant la v0.9 sont migrés à l'ouverture : les champs manquants sont ajoutés, les
+  anciens souvenirs sont conservés et restent visibles des admins.
+
+Règles de visibilité (`recall_scope = auto`, par défaut), appliquées au rappel automatique comme aux
+outils `whoosh_search`, `whoosh_open` et `whoosh_forget` :
+
+| Contexte | Souvenirs visibles |
+|---|---|
+| Conversation partagée (groupe, canal, fil) | Uniquement ceux de **cette** conversation, même pour un admin : tout le groupe lit la réponse |
+| Conversation privée ou session locale d'un admin | Tous |
+| Conversation privée d'un autre utilisateur | Ses propres échanges, et ce qui a été dit dans cette conversation |
+
+Pour retrouver depuis Telegram ce qui a été dit en CLI, mets ton identifiant Telegram dans
+`admin_user_ids`. `recall_scope = all` désactive ces règles (comportement d'avant la v0.9).
 
 ## Index des skills
 
@@ -57,6 +89,82 @@ et les tags, puis les titres de section, puis le texte, et renvoie un résultat 
 - Ces résultats ne sont jamais injectés automatiquement : Hermes a déjà la liste des skills dans son
   prompt, et l'outil sert à trouver le bon skill et la bonne section, à charger ensuite avec `skill_view`.
 
+## Collections (index créés à la demande)
+
+Un admin, ou un agent à qui l'on a donné les outils du plugin, peut créer à tout moment un index
+dédié à un contenu précis, par exemple « indexe les contrats du dossier /opt/data/docs/acme » :
+
+```
+whoosh_collections(action="create", name="acme",
+                   description="Contrats et comptes rendus du client ACME",
+                   paths=["/opt/data/docs/acme"], extensions=[".pdf", ".docx", ".md"],
+                   exclude=["archives/*"])
+```
+
+- **Le contenu.** Une collection indexe des fichiers (PDF, DOCX, Markdown, texte, code) et des notes
+  déposées par l'agent (`whoosh_collection_add`). L'indexation est incrémentale : seuls les fichiers
+  nouveaux ou modifiés sont retraités, et les fichiers supprimés sont retirés.
+- **La description** est montrée à l'agent dans son prompt : c'est elle qui lui dit où chercher.
+- **Les chemins sont limités** à `HERMES_HOME` et aux racines de `collections_allowed_roots` (symlinks
+  résolus). Les fichiers sensibles (`.env`, clés, `auth.json`, `credentials*`…) ne sont jamais indexés.
+- **Options d'une collection** : `recall` la fait remonter automatiquement avant chaque tour, dans un
+  bloc à part ; `private` la rend visible des seuls admins et agents autorisés.
+- **Le skill fourni** `whoosh-memory:collections` explique à l'agent la procédure complète.
+
+| Qui | Peut |
+|---|---|
+| Admin : session locale (`admin_platforms`, par défaut `cli,tui,desktop`) ou utilisateur listé dans `admin_user_ids` (ex. ton ID Telegram) | Tout, y compris supprimer une collection (`drop`, avec `confirm` égal au nom) |
+| Agent autorisé : contexte listé dans `collections_manager_contexts` (par défaut `cron,subagent`), donc un agent à qui l'on a donné le toolset `memory` | Créer, modifier, indexer, ajouter du contenu |
+| Tout autre utilisateur | Chercher dans les collections non privées |
+
+Dans une session partagée (un groupe Telegram), l'auteur est relu à **chaque tour** (`on_turn_start`) :
+un message d'un non-admin n'hérite pas des droits de l'admin qui a parlé juste avant.
+
+## Index de veille
+
+Un index dédié (`$HERMES_HOME/whoosh-memory/veille/`) reçoit les recherches d'un agent de veille,
+en général une tâche cron du même profil :
+
+- **Une URL donne une fiche.** L'URL est normalisée (paramètres `utm_*` et `fbclid` retirés, `www.`
+  ignoré). Une source revue met sa fiche à jour : thèmes fusionnés, `seen_count` incrémenté, ce qui
+  donne un indice de tendance.
+- **Le classement tient compte de la fraîcheur.** Le score de pertinence est multiplié par
+  `0,5^(âge / demi-vie)` (`veille_half_life_days`, 30 jours par défaut). L'âge se calcule sur la date
+  de publication, ou à défaut sur la date de dernière collecte.
+- **Purge automatique** des fiches non revues depuis `veille_max_age_days` jours (180 par défaut).
+- **Rappel automatique en option** (`veille_prefetch`) : la veille des `veille_prefetch_days`
+  derniers jours vient compléter les souvenirs, dans un budget de caractères séparé.
+
+Le cron charge bien le fournisseur de mémoire (`agent_context="cron"`) : ses propres échanges ne
+sont pas mémorisés, mais l'outil `whoosh_veille_add` reste utilisable. **La tâche cron doit avoir le
+toolset `memory` activé** pour que les outils du plugin lui soient proposés. Exemple de consigne :
+
+> Cherche les nouveautés de la semaine sur l'IA locale, les ERP et le Raspberry Pi. Pour chaque
+> source pertinente, appelle `whoosh_veille_add` avec l'URL, un titre, un résumé de 2 à 5 phrases
+> écrit avec tes mots, 2 à 4 thèmes courts et la date de publication si tu la connais.
+
+## Backend vision (pour les photos)
+
+Le modèle qui décrit les photos se choisit avec `vision_backend`, dans le formulaire du dashboard
+ou dans `hermes memory setup`. Les champs qui ne concernent pas le backend choisi sont masqués.
+
+| `vision_backend` | Quoi | Réglages |
+|---|---|---|
+| `none` (défaut) | Désactivé : aucune image n'est envoyée nulle part | — |
+| `hermes` | Le modèle vision de Hermes, via la tâche auxiliaire `whoosh_memory_vision` (hérite de `auxiliary.vision`, modifiable dans l'écran des modèles auxiliaires) | Hériter du réglage vision demande `plugins.entries.whoosh-memory.llm.allow_task_override: true` |
+| `mcp` | Un outil d'un serveur MCP (ex. moondream), en SSE ou en streamable HTTP | `vision_mcp_server` : un serveur **déjà déclaré dans Hermes** (URL, transport et en-têtes repris, jeton compris), ou `manuel` avec `vision_mcp_url` et `vision_mcp_transport`. Puis `vision_mcp_tool`, `vision_mcp_image_arg` (vide : détection automatique), `vision_mcp_image_mode` (`base64`, `data_url`, `path`, `url`), `vision_mcp_prompt_arg`, `vision_mcp_extra_args` (JSON), `vision_mcp_path_map` et `vision_mcp_url_base` |
+| `openai` | Une API compatible OpenAI (`/chat/completions` avec images) : Ollama, LM Studio, vLLM, cloud | `vision_openai_base_url`, `vision_openai_model`, `vision_openai_json_mode` |
+
+Avec un serveur MCP déclaré dans Hermes, rien d'autre n'est à saisir : l'outil `whoosh_vision_mcp_list` liste
+les serveurs (avec la raison quand l'un n'est pas utilisable : stdio, OAuth, désactivé), puis les outils
+d'un serveur et leurs paramètres. En mode `manuel` et pour `openai`, l'authentification se règle avec `vision_auth` (`none`, `bearer`,
+`header` avec `vision_auth_header`, ou `basic` avec `vision_auth_username`). Le secret est un champ
+masqué que Hermes range dans le `.env` du profil (`WHOOSH_MEMORY_VISION_TOKEN`) : il n'est jamais
+écrit dans `config.json`.
+
+Les images sont réduites à 1280 px avant l'envoi si Pillow est installé. Le backend `mcp` demande le
+SDK `mcp`, fourni par l'extra `mcp` de Hermes.
+
 ## Configuration
 
 Fichier : `$HERMES_HOME/whoosh-memory/config.json`, modifiable via `hermes memory setup` ou le panneau
@@ -69,6 +177,15 @@ mémoire du dashboard.
 | `prefetch_max_chars` | `3000` | Budget de caractères du contexte injecté |
 | `skills_index` | `true` | Indexer le contenu des skills |
 | `skills_max_file_kb` | `256` | Taille maximale d'un fichier annexe indexé |
+| `recall_scope` | `auto` | Règles de visibilité des souvenirs (`auto` ou `all`) |
+| `admin_user_ids` | — | Utilisateurs admin, séparés par des virgules |
+| `admin_platforms` | `cli,tui,desktop` | Plateformes considérées comme admin |
+| `collections_manager_contexts` | `cron,subagent` | Contextes d'agent autorisés à gérer les collections |
+| `collections_allowed_roots` | — | Racines indexables en plus de `HERMES_HOME` |
+| `veille_index` | `true` | Activer l'index de veille |
+| `veille_half_life_days` | `30` | Demi-vie de la fraîcheur (0 : aucune décroissance) |
+| `veille_max_age_days` | `180` | Purge des fiches non revues (0 : jamais) |
+| `veille_prefetch` | `false` | Rappel automatique de la veille récente |
 
 L'index est stocké dans `$HERMES_HOME/whoosh-memory/index/`, un index par profil Hermes.
 

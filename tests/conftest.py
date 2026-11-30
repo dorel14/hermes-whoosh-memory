@@ -19,3 +19,32 @@ sys.path.insert(0, str(ROOT))
 _contract = os.environ.get("HERMES_CONTRACT_DIR") or str(ROOT / ".hermes-contract")
 if Path(_contract, "agent", "memory_provider.py").is_file():
     sys.path.insert(0, _contract)
+
+
+def load_plugin_like_hermes():
+    """Charge la racine du dépôt comme Hermes charge un plugin répertoire : un package au
+    nom synthétique, imports relatifs compris."""
+    import importlib.util
+    import types
+
+    sys.modules.setdefault("hermes_user_plugins", types.ModuleType("hermes_user_plugins"))
+    sys.modules["hermes_user_plugins"].__path__ = []
+    name = "hermes_user_plugins.whoosh_memory__source_conftest"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(
+        name, ROOT / "__init__.py", submodule_search_locations=[str(ROOT)]
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(scope="session")
+def plugin():
+    pytest.importorskip("agent.memory_provider")
+    return load_plugin_like_hermes()

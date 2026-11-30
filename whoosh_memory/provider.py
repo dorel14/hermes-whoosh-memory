@@ -20,6 +20,7 @@ import hashlib
 import json
 import logging
 import queue
+import re
 import threading
 import time
 import uuid
@@ -34,10 +35,13 @@ from agent.memory_provider import (
     spawn_context_thread,
 )
 
+from . import vision
+from .collections import CollectionError, Collections
 from .config import load_config
-from .search import whoosh_search
+from .search import _meta_matches, whoosh_search
 from .skills_index import SkillsIndex, default_disabled_skills, default_skills_dirs
 from .tools import whoosh_add, whoosh_forget, whoosh_open, whoosh_stats
+from .veille_index import VeilleIndex
 
 logger = logging.getLogger(__name__)
 
@@ -53,8 +57,22 @@ _SKILLS_CHECK_INTERVAL = 5.0
 
 
 def register(ctx) -> None:
-    """Point d'entrée appelé par Hermes : enregistre une NOUVELLE instance."""
+    """Point d'entrée appelé par Hermes : enregistre une NOUVELLE instance, et la tâche
+    auxiliaire du backend vision ``hermes`` (si cette version de Hermes la prend en charge)."""
     ctx.register_memory_provider(WhooshMemoryProvider())
+    try:
+        vision.register_aux_task(ctx)
+    except Exception as exc:  # une version de Hermes sans tâches auxiliaires de plugin
+        logger.debug("whoosh-memory: tâche auxiliaire vision non enregistrée: %s", exc)
+    skill_md = Path(__file__).parent / "skills" / "collections" / "SKILL.md"
+    try:  # résolu comme « whoosh-memory:collections » par skill_view
+        ctx.register_skill(
+            "collections",
+            skill_md,
+            description="Créer, alimenter et interroger des index whoosh-memory dédiés.",
+        )
+    except Exception as exc:
+        logger.debug("whoosh-memory: skill 'collections' non enregistré: %s", exc)
 
 
 def _memory_doc_id(target: str, content: str) -> str:
@@ -82,6 +100,20 @@ class WhooshMemoryProvider(MemoryProvider):
         self._skills: Optional[SkillsIndex] = None
         self._skills_lock = threading.Lock()
         self._skills_checked_at = 0.0
+        # Index dédié à la veille : alimenté par un agent (souvent un cron du même profil).
+        self._veille: Optional[VeilleIndex] = None
+        self._veille_lock = threading.Lock()
+        self._platform = ""
+        # Collections : index nommés créés à la demande (admin ou agent autorisé).
+        self._collections: Optional[Collections] = None
+        self._collections_lock = threading.Lock()
+        self._agent_context = "primary"
+        self._user_id = ""
+        self._turn_author_id = ""
+        self._turn_author_name = ""
+        # Conversation (gateway) : fixe pour une instance, l'auteur change à chaque tour.
+        self._chat: dict[str, str] = {}
+        self._scope = ""
         self._queue: "queue.Queue[Optional[Callable[[], None]]]" = queue.Queue()
         self._worker: Optional[threading.Thread] = None
 
@@ -108,6 +140,19 @@ class WhooshMemoryProvider(MemoryProvider):
         self._config = load_config(self._data_dir / "config.json")
         self._session_id = session_id or ""
         agent_context = kwargs.get("agent_context") or "primary"
+        self._platform = str(kwargs.get("platform") or "")
+        self._agent_context = str(agent_context)
+        self._user_id = str(kwargs.get("user_id") or "")
+        self._chat = {
+            key: str(kwargs.get(key) or "")
+            for key in ("chat_id", "chat_name", "chat_type", "thread_id", "user_name")
+        }
+        self._scope = str(kwargs.get("gateway_session_key") or "") or ":".join(
+            part
+            for part in (self._platform or "local", self._chat["chat_id"] or self._session_id,
+                         self._chat["thread_id"])
+            if part
+        )
         self._writes_enabled = agent_context == "primary"
         if self._writes_enabled:
             self._worker = spawn_context_thread(self._drain, name="whoosh-memory-writer")
@@ -125,6 +170,32 @@ class WhooshMemoryProvider(MemoryProvider):
                 self._skills = None
             if self._skills is not None:
                 self._submit(self._refresh_skills, lock=self._skills_lock)
+        roots = [self._hermes_home, *[
+            Path(r).expanduser() for r in _csv(self._config.get("collections_allowed_roots"))
+        ]]
+        try:
+            self._collections = Collections(
+                self._data_dir / "collections",
+                allowed_roots=roots,
+                max_file_mb=float(self._config.get("collections_max_file_mb", 20)),
+                max_files=int(self._config.get("collections_max_files", 20000)),
+            )
+        except Exception as exc:
+            logger.warning("whoosh-memory: collections indisponibles: %s", exc)
+            self._collections = None
+        if self._config.get("veille_index", True):
+            try:
+                self._veille = VeilleIndex(
+                    self._data_dir / "veille",
+                    half_life_days=float(self._config.get("veille_half_life_days", 30)),
+                )
+            except Exception as exc:
+                logger.warning("whoosh-memory: index de veille indisponible: %s", exc)
+                self._veille = None
+            max_age = float(self._config.get("veille_max_age_days", 180) or 0)
+            if self._veille is not None and max_age > 0:
+                veille = self._veille
+                self._submit(lambda: veille.purge(max_age), lock=self._veille_lock)
         self._initialized = True
         logger.info(
             "whoosh-memory: initialisé (context=%s, index=%s)", agent_context, self._index_dir
@@ -152,6 +223,87 @@ class WhooshMemoryProvider(MemoryProvider):
         if reset:
             self._flush()
         self._session_id = new_session_id or ""
+
+    def on_turn_start(self, turn_number: int, message: str, **kwargs) -> None:
+        """Retient l'auteur du tour (sessions partagées : il change d'un tour à l'autre)."""
+        self._turn_author_id = str(kwargs.get("author_id") or "")
+        self._turn_author_name = str(kwargs.get("author_name") or "")
+
+    # -- métadonnées et confidentialité -----------------------------------------
+
+    def _is_shared_chat(self) -> bool:
+        """Groupe, canal ou fil : plusieurs personnes lisent les réponses."""
+        chat_type = self._chat.get("chat_type", "").lower()
+        return chat_type not in ("", "dm", "private", "direct") or bool(self._chat.get("thread_id"))
+
+    def _meta(self, *, author_id: str = "", author_name: str = "", scope: str = "") -> dict:
+        author_id = author_id or self._turn_author_id or self._user_id
+        author_name = author_name or self._turn_author_name or self._chat.get("user_name", "")
+        return {
+            "platform": self._platform,
+            "session_id": self._session_id,
+            "chat_id": self._chat.get("chat_id", ""),
+            "chat_type": self._chat.get("chat_type", ""),
+            "thread_id": self._chat.get("thread_id", ""),
+            "chat_name": self._chat.get("chat_name", ""),
+            "scope": scope or self._scope,
+            "author_id": author_id,
+            "author_name": author_name,
+            "author_key": author_name.strip().lower(),
+            "user_id": self._user_id,
+            "created_at": int(time.time()),
+        }
+
+    def _visibility(self) -> Optional[dict]:
+        """Filtre des souvenirs visibles dans ce contexte (``None`` : tout).
+
+        - conversation partagée (groupe, canal, fil) : uniquement ce qui a été dit **ici** —
+          même pour un admin, puisque tout le groupe lit la réponse ;
+        - conversation privée ou locale : un admin voit tout ; un autre utilisateur ne voit
+          que ses propres échanges et ce qui a été dit dans cette conversation.
+        ``recall_scope = all`` désactive ces règles (comportement d'avant la v0.9).
+        """
+        if str(self._config.get("recall_scope", "auto")).lower() == "all":
+            return None
+        if self._is_shared_chat():
+            return {"eq": {"scope": self._scope}}
+        if self._is_admin():
+            return None
+        ids = {self._turn_author_id, self._user_id} - {""}
+        return {"any": [("scope", self._scope), *[(f, i) for i in ids
+                                                   for f in ("author_id", "user_id")]]}
+
+    def _visible(self, meta: dict) -> bool:
+        rule = self._visibility()
+        return rule is None or _meta_matches(meta or {}, rule)
+
+    # -- droits ------------------------------------------------------------------
+
+    def _is_admin(self) -> bool:
+        """Utilisateur admin : session locale (CLI, TUI, desktop) ou identifiant listé."""
+        if self._platform in _csv(self._config.get("admin_platforms", "cli,tui,desktop")):
+            return True
+        admins = set(_csv(self._config.get("admin_user_ids")))
+        ids = {self._turn_author_id, self._user_id} - {""}
+        return bool(admins & ids)
+
+    def _can_manage_collections(self) -> bool:
+        """Admin, ou agent autorisé (contexte listé, ex. cron) : il a reçu ces outils exprès."""
+        contexts = _csv(self._config.get("collections_manager_contexts", "cron,subagent"))
+        return self._is_admin() or self._agent_context in contexts
+
+    def _visible_collections(self) -> list[str]:
+        if self._collections is None:
+            return []
+        manager = self._can_manage_collections()
+        out = []
+        for name in self._collections.names():
+            try:
+                if manager or not self._collections.get(name).get("private"):
+                    out.append(name)
+            except CollectionError:
+                continue
+        return out
 
     # -- file d'écriture (thread unique) ---------------------------------------
 
@@ -210,11 +362,24 @@ class WhooshMemoryProvider(MemoryProvider):
     # -- prompt / rappel --------------------------------------------------------
 
     def system_prompt_block(self) -> str:
-        return (
+        block = (
             "Une mémoire locale whoosh-memory indexe les conversations passées et les "
             "entrées de mémoire. Utilise whoosh_search pour y retrouver une information "
             "ancienne, puis whoosh_open pour lire un résultat en entier."
         )
+        names = self._visible_collections()
+        if names and self._collections is not None:
+            lines = []
+            for name in names[:12]:
+                try:
+                    lines.append(f"- {name} : {self._collections.get(name)['description'][:160]}")
+                except CollectionError:
+                    continue
+            block += (
+                "\nCollections dédiées (cherche-y avec whoosh_collection_search) :\n"
+                + "\n".join(lines)
+            )
+        return block
 
     def prefetch(self, query: str, *, session_id: str = "") -> str:
         self._last_recall_count = None
@@ -222,28 +387,97 @@ class WhooshMemoryProvider(MemoryProvider):
             return ""
         top_k = int(self._config.get("prefetch_top_k", 3))
         max_chars = int(self._config.get("prefetch_max_chars", 3000))
+        blocks: list[str] = []
+        count = 0
         try:
             with self._index_lock:
-                hits = whoosh_search(str(self._index_dir), query, top_k=top_k)
+                hits = whoosh_search(
+                    str(self._index_dir), query, top_k=top_k, filters=self._visibility()
+                )
         except Exception as exc:  # le rappel ne doit jamais bloquer un tour
             logger.debug("whoosh-memory: prefetch échoué: %s", exc)
-            return ""
-        if not hits:
-            return ""
+            hits = []
         lines = ["Contexte retrouvé dans la mémoire locale (whoosh-memory) :"]
         used = len(lines[0])
-        count = 0
         for hit in hits:
-            line = f"- [{hit.doc_id}] {hit.title}: {(hit.snippet or '').strip()}"
+            label = _hit_label(hit.meta)
+            snippet = _TAG_RE.sub("", hit.snippet or "").strip()
+            line = f"- [{hit.doc_id}]{label} {hit.title}: {snippet}"
             if used + len(line) > max_chars:
                 break
             lines.append(line)
             used += len(line)
             count += 1
+        if len(lines) > 1:
+            blocks.append("\n".join(lines))
+        veille_block, veille_count = self._prefetch_veille(query)
+        if veille_block:
+            blocks.append(veille_block)
+            count += veille_count
+        coll_block, coll_count = self._prefetch_collections(query)
+        if coll_block:
+            blocks.append(coll_block)
+            count += coll_count
         if not count:
             return ""
         self._last_recall_count = count
-        return "\n".join(lines)
+        return "\n\n".join(blocks)
+
+    def _prefetch_collections(self, query: str) -> tuple[str, int]:
+        """Extraits des collections marquées ``recall`` (bloc à part, budget séparé)."""
+        if self._collections is None:
+            return "", 0
+        try:
+            names = [
+                n for n in self._visible_collections() if self._collections.get(n).get("recall")
+            ]
+            if not names:
+                return "", 0
+            with self._collections_lock:
+                hits = self._collections.search(
+                    query, names=names, limit=int(self._config.get("collections_prefetch_top_k", 2))
+                )
+        except Exception as exc:
+            logger.debug("whoosh-memory: prefetch collections échoué: %s", exc)
+            return "", 0
+        budget = int(self._config.get("collections_prefetch_max_chars", 1500))
+        lines = ["Extraits de collections (whoosh-memory) :"]
+        used = len(lines[0])
+        for hit in hits:
+            line = f"- [{hit['collection']}] {hit['title']} : {hit['snippet'][:400]}"
+            if used + len(line) > budget:
+                break
+            lines.append(line)
+            used += len(line)
+        n = len(lines) - 1
+        return ("\n".join(lines), n) if n else ("", 0)
+
+    def _prefetch_veille(self, query: str) -> tuple[str, int]:
+        """Fiches de veille récentes et pertinentes (option, budget de caractères séparé)."""
+        if self._veille is None or not self._config.get("veille_prefetch", False):
+            return "", 0
+        try:
+            with self._veille_lock:
+                items = self._veille.search(
+                    query,
+                    since_days=float(self._config.get("veille_prefetch_days", 30)) or None,
+                    limit=int(self._config.get("veille_prefetch_top_k", 2)),
+                )
+        except Exception as exc:
+            logger.debug("whoosh-memory: prefetch veille échoué: %s", exc)
+            return "", 0
+        budget = int(self._config.get("veille_prefetch_max_chars", 1200))
+        lines = ["Veille récente (whoosh-memory) :"]
+        used = len(lines[0])
+        for item in items:
+            date = item.get("published_at") or item.get("last_seen")
+            line = f"- {item['title']} ({item['source']}, {date}) : {item['summary'][:300]}"
+            if used + len(line) > budget:
+                break
+            lines.append(line)
+            used += len(line)
+        n = len(lines) - 1
+        return ("\n".join(lines), n) if n else ("", 0)
 
     def recall_status(self) -> Optional[RecallStatus]:
         if not self._last_recall_count:
@@ -269,14 +503,22 @@ class WhooshMemoryProvider(MemoryProvider):
         sid = session_id or self._session_id
         doc_id = f"turn:{sid}:{uuid.uuid4().hex[:12]}"
         index_dir = str(self._index_dir)
+        author = turn_author or {}
+        meta = self._meta(
+            author_id=str(author.get("id") or ""), author_name=str(author.get("name") or "")
+        )
+        meta["session_id"] = sid
+        where = meta["chat_name"] or meta["platform"] or "conversation"
+        title = f"{where} — {meta['author_name']}" if meta["author_name"] else where
         self._submit(
             lambda: whoosh_add(
                 index_dir,
                 id=doc_id,
                 path=f"session:{sid}",
-                title=f"Conversation {sid}",
+                title=title,
                 content=text,
                 type="session_turn",
+                meta=meta,
             )
         )
 
@@ -292,6 +534,8 @@ class WhooshMemoryProvider(MemoryProvider):
         index_dir = str(self._index_dir)
         path = f"memory:{target}"
         title = "Profil utilisateur" if target == "user" else "Mémoire"
+        # La mémoire intégrée (MEMORY.md / USER.md) est celle du profil : portée « global ».
+        meta = self._meta(scope="global")
 
         def job() -> None:
             if action in ("replace", "remove"):
@@ -306,6 +550,7 @@ class WhooshMemoryProvider(MemoryProvider):
                     title=title,
                     content=content,
                     type="memory",
+                    meta=meta,
                 )
 
         self._submit(job)
@@ -316,7 +561,10 @@ class WhooshMemoryProvider(MemoryProvider):
         return [
             {
                 "name": "whoosh_search",
-                "description": "Recherche plein texte (BM25) dans la mémoire locale whoosh-memory.",
+                "description": (
+                    "Recherche plein texte (BM25) dans la mémoire locale whoosh-memory "
+                    "(conversations, mémoire, notes), filtrable par plateforme, auteur et date."
+                ),
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -326,6 +574,17 @@ class WhooshMemoryProvider(MemoryProvider):
                             "description": "Nombre de résultats (1 à 20, défaut 5).",
                             "minimum": 1,
                             "maximum": 20,
+                        },
+                        "platform": {
+                            "type": "string",
+                            "description": "telegram, discord, cli… (plateforme d'origine).",
+                        },
+                        "author": {"type": "string", "description": "Identifiant ou nom."},
+                        "since": {"type": "string", "description": "Date AAAA-MM-JJ."},
+                        "until": {"type": "string", "description": "Date AAAA-MM-JJ (incluse)."},
+                        "this_chat": {
+                            "type": "boolean",
+                            "description": "Seulement cette conversation.",
                         },
                     },
                     "required": ["query"],
@@ -411,6 +670,148 @@ class WhooshMemoryProvider(MemoryProvider):
                 },
             },
             {
+                "name": "whoosh_vision_test",
+                "description": (
+                    "Teste le backend vision configuré sur une image locale et renvoie sa "
+                    "description (légende, tags, texte visible). Sert à valider la configuration."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string", "description": "Chemin absolu de l'image."},
+                    },
+                    "required": ["path"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "whoosh_vision_mcp_list",
+                "description": (
+                    "Liste les serveurs MCP déclarés dans Hermes (utilisables ou non par le "
+                    "backend vision) ; avec server, liste aussi les outils de ce serveur et leurs "
+                    "paramètres, pour remplir vision_mcp_tool et vision_mcp_image_arg."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {"server": {"type": "string"}},
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "whoosh_collections",
+                "description": (
+                    "Gère les collections (index dédiés à un contenu précis). action=list : "
+                    "collections et état ; create / update : définir nom, description, dossiers "
+                    "sources, filtres ; index : (ré)indexer les sources ; drop : supprimer "
+                    "(confirm = nom). Voir le skill whoosh-memory:collections."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "action": {
+                            "type": "string",
+                            "enum": ["list", "create", "update", "index", "drop"],
+                        },
+                        "name": {"type": "string"},
+                        "description": {"type": "string"},
+                        "paths": {"type": "array", "items": {"type": "string"}},
+                        "add_paths": {"type": "array", "items": {"type": "string"}},
+                        "remove_paths": {"type": "array", "items": {"type": "string"}},
+                        "extensions": {"type": "array", "items": {"type": "string"}},
+                        "exclude": {"type": "array", "items": {"type": "string"}},
+                        "recall": {"type": "boolean"},
+                        "private": {"type": "boolean"},
+                        "full": {"type": "boolean"},
+                        "confirm": {"type": "string"},
+                    },
+                    "required": ["action"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "whoosh_collection_add",
+                "description": (
+                    "Dépose dans une collection un contenu que tu as produit (synthèse, procédure, "
+                    "compte rendu). Même path = remplacement."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "collection": {"type": "string"},
+                        "title": {"type": "string"},
+                        "content": {"type": "string"},
+                        "tags": {"type": "array", "items": {"type": "string"}},
+                        "path": {"type": "string", "description": "Clé stable optionnelle."},
+                    },
+                    "required": ["collection", "title", "content"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "whoosh_collection_search",
+                "description": (
+                    "Cherche dans une ou plusieurs collections (toutes celles accessibles si "
+                    "collections est omis). Renvoie fichier ou note, extrait et score."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string"},
+                        "collections": {"type": "array", "items": {"type": "string"}},
+                        "tags": {"type": "array", "items": {"type": "string"}},
+                        "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    },
+                    "required": ["query"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "whoosh_veille_add",
+                "description": (
+                    "Enregistre une source de veille (article, annonce, tendance) dans l'index de "
+                    "veille. Une URL = une fiche : la renvoyer met la fiche à jour et augmente son "
+                    "compteur. Résume avec tes propres mots, sans recopier l'article."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "url": {"type": "string"},
+                        "title": {"type": "string"},
+                        "summary": {"type": "string", "description": "2 à 5 phrases."},
+                        "key_points": {"type": "array", "items": {"type": "string"}},
+                        "topics": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Thèmes courts, ex. ia, erp, raspberry.",
+                        },
+                        "published_at": {
+                            "type": "string",
+                            "description": "Date de publication AAAA-MM-JJ si connue.",
+                        },
+                        "lang": {"type": "string"},
+                    },
+                    "required": ["url", "title", "summary"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "whoosh_veille_search",
+                "description": (
+                    "Cherche dans la veille enregistrée (les sources récentes sont favorisées). "
+                    "Sans query : les fiches les plus récentes, filtrables par thème et par date."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string"},
+                        "topics": {"type": "array", "items": {"type": "string"}},
+                        "since_days": {"type": "integer", "minimum": 1},
+                        "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    },
+                    "additionalProperties": False,
+                },
+            },
+            {
                 "name": "whoosh_stats",
                 "description": "Statistiques de la mémoire locale (nombre de documents par type).",
                 "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
@@ -435,9 +836,10 @@ class WhooshMemoryProvider(MemoryProvider):
             if not query:
                 return {"error": "query est obligatoire"}
             limit = min(max(int(args.get("limit", 5)), 1), 20)
+            filters = self._search_filters(args)
             with self._index_lock:
-                hits = whoosh_search(index_dir, query, top_k=limit)
-            return {"results": [asdict(h) for h in hits]}
+                hits = whoosh_search(index_dir, query, top_k=limit, filters=filters)
+            return {"results": [_hit_dict(h) for h in hits]}
 
         if tool_name == "whoosh_open":
             if not (args.get("id") or args.get("path")):
@@ -450,7 +852,9 @@ class WhooshMemoryProvider(MemoryProvider):
                     offset=int(args.get("offset", 0)),
                     max_chars=min(int(args.get("max_chars", 4000)), 20000),
                 )
-            return doc if doc is not None else {"error": "document introuvable"}
+            if doc is None or not self._visible(doc.get("meta") or {}):
+                return {"error": "document introuvable"}
+            return doc
 
         if tool_name == "whoosh_add":
             content = str(args.get("content") or "").strip()
@@ -466,14 +870,21 @@ class WhooshMemoryProvider(MemoryProvider):
                     title=str(args.get("title") or "Note"),
                     content=content,
                     type="explicit",
+                    meta=self._meta(),
                 )
             return {"ok": True, "id": doc_id}
 
         if tool_name == "whoosh_forget":
             if not (args.get("id") or args.get("path")):
                 return {"error": "id ou path est obligatoire"}
+            if args.get("path") and (self._visibility() is not None or not self._is_admin()):
+                return {"error": "suppression par path réservée à un admin, hors groupe"}
             self._flush()
             with self._index_lock:
+                if args.get("id"):
+                    doc = whoosh_open(index_dir, id=args.get("id"), max_chars=1)
+                    if doc is None or not self._visible(doc.get("meta") or {}):
+                        return {"error": "document introuvable"}
                 removed = whoosh_forget(index_dir, id=args.get("id"), path=args.get("path"))
             return {"removed": removed}
 
@@ -500,15 +911,217 @@ class WhooshMemoryProvider(MemoryProvider):
             with self._skills_lock:
                 return self._refresh_skills(full=bool(args.get("full", False)))
 
+        if tool_name in ("whoosh_collections", "whoosh_collection_add", "whoosh_collection_search"):
+            if self._collections is None:
+                return {"error": "collections indisponibles"}
+            try:
+                return self._collections_tool(tool_name, args)
+            except CollectionError as exc:
+                return {"error": str(exc)}
+
+        if tool_name == "whoosh_veille_add":
+            if self._veille is None:
+                return {"error": "index de veille désactivé ou indisponible"}
+            with self._veille_lock:
+                return self._veille.add(
+                    url=str(args.get("url") or ""),
+                    title=str(args.get("title") or ""),
+                    summary=str(args.get("summary") or ""),
+                    key_points=args.get("key_points") or [],
+                    topics=args.get("topics") or [],
+                    published_at=args.get("published_at"),
+                    collected_by=self._platform or "inconnu",
+                    lang=str(args.get("lang") or ""),
+                )
+
+        if tool_name == "whoosh_veille_search":
+            if self._veille is None:
+                return {"error": "index de veille désactivé ou indisponible"}
+            limit = min(max(int(args.get("limit", 5)), 1), 20)
+            since = args.get("since_days")
+            with self._veille_lock:
+                items = self._veille.search(
+                    str(args.get("query") or ""),
+                    topics=args.get("topics") or [],
+                    since_days=float(since) if since else None,
+                    limit=limit,
+                )
+            return {"results": items}
+
+        if tool_name == "whoosh_vision_mcp_list":
+            return self._vision_mcp_list(str(args.get("server") or "").strip())
+
+        if tool_name == "whoosh_vision_test":
+            return self._vision_test(str(args.get("path") or ""))
+
         if tool_name == "whoosh_stats":
             with self._index_lock:
                 stats = whoosh_stats(index_dir)
             if self._skills is not None:
                 with self._skills_lock:
                     stats["skills_index"] = self._skills.stats()
+            if self._veille is not None:
+                with self._veille_lock:
+                    stats["veille_index"] = self._veille.stats()
             return stats
 
         return {"error": f"outil inconnu : {tool_name}"}
+
+    def _search_filters(self, args: dict[str, Any]) -> Optional[dict]:
+        """Filtres demandés par l'agent, combinés aux règles de visibilité."""
+        from .veille_index import parse_date
+
+        rule = dict(self._visibility() or {})
+        eq = dict(rule.get("eq") or {})
+        if args.get("platform"):
+            eq["platform"] = str(args["platform"]).strip().lower()
+        if args.get("this_chat"):
+            eq["scope"] = self._scope
+        author = str(args.get("author") or "").strip()
+        if author:
+            eq["author_key" if not author.isdigit() else "author_id"] = (
+                author.lower() if not author.isdigit() else author
+            )
+        if eq:
+            rule["eq"] = eq
+        since = parse_date(args.get("since"))
+        until = parse_date(args.get("until"))
+        if since is not None:
+            rule["since"] = int(since)
+        if until is not None:
+            rule["until"] = int(until) + 86399  # date incluse
+        rule = {k: v for k, v in rule.items() if v is not None}
+        return rule or None
+
+    # -- collections -------------------------------------------------------------
+
+    def _collections_tool(self, tool_name: str, args: dict[str, Any]) -> Any:
+        assert self._collections is not None
+        colls = self._collections
+        denied = {
+            "error": "réservé à un admin ou à un agent autorisé "
+            "(réglages admin_user_ids, admin_platforms, collections_manager_contexts)"
+        }
+
+        if tool_name == "whoosh_collection_search":
+            visible = self._visible_collections()
+            wanted = [str(n) for n in (args.get("collections") or [])]
+            unknown = [n for n in wanted if n not in visible]
+            if unknown:
+                return {"error": f"collection inconnue ou inaccessible : {', '.join(unknown)}"}
+            limit = min(max(int(args.get("limit", 5)), 1), 20)
+            with self._collections_lock:
+                results = colls.search(
+                    str(args.get("query") or ""),
+                    names=wanted or visible,
+                    tags=args.get("tags") or [],
+                    limit=limit,
+                )
+            return {"results": results}
+
+        if tool_name == "whoosh_collection_add":
+            if not self._can_manage_collections():
+                return denied
+            with self._collections_lock:
+                return colls.add(
+                    str(args.get("collection") or ""),
+                    title=str(args.get("title") or ""),
+                    content=str(args.get("content") or ""),
+                    tags=args.get("tags") or [],
+                    path=str(args.get("path") or ""),
+                    added_by=self._turn_author_id or self._platform,
+                )
+
+        action = str(args.get("action") or "")
+        name = str(args.get("name") or "").strip().lower()
+        if action == "list":
+            with self._collections_lock:
+                return {"collections": [colls.summary(n) for n in self._visible_collections()]}
+        if action == "drop":
+            if not self._is_admin():
+                return {"error": "suppression réservée à un admin"}
+            if str(args.get("confirm") or "") != name:
+                return {"error": "confirmation requise : confirm doit être égal au nom"}
+            with self._collections_lock:
+                return colls.drop(name)
+        if not self._can_manage_collections():
+            return denied
+        if action == "create":
+            with self._collections_lock:
+                created = colls.create(
+                    name,
+                    description=str(args.get("description") or ""),
+                    paths=args.get("paths") or [],
+                    extensions=args.get("extensions"),
+                    exclude=args.get("exclude"),
+                    recall=bool(args.get("recall", False)),
+                    private=bool(args.get("private", False)),
+                    created_by=self._turn_author_id or self._platform,
+                )
+            if created["sources"]:
+                created["scan"] = self._scan_collection(name, full=False)
+            return created
+        if action == "update":
+            with self._collections_lock:
+                return colls.update(
+                    name,
+                    description=args.get("description"),
+                    add_paths=args.get("add_paths") or [],
+                    remove_paths=args.get("remove_paths") or [],
+                    extensions=args.get("extensions"),
+                    exclude=args.get("exclude"),
+                    recall=args.get("recall"),
+                    private=args.get("private"),
+                )
+        if action == "index":
+            colls.get(name)  # erreur claire si inconnue
+            return self._scan_collection(name, full=bool(args.get("full", False)))
+        return {"error": f"action inconnue : {action!r}"}
+
+    def _scan_collection(self, name: str, *, full: bool) -> dict[str, Any]:
+        """Session principale : scan en arrière-plan ; cron / sous-agent : scan immédiat."""
+        assert self._collections is not None
+        colls = self._collections
+        if self._writes_enabled and self._worker is not None:
+            self._submit(lambda: colls.scan(name, full=full), lock=self._collections_lock)
+            return {"queued": True, "hint": "suivre l'avancement avec action=list (last_scan)"}
+        with self._collections_lock:
+            return colls.scan(name, full=full)
+
+    # -- vision --------------------------------------------------------------------
+
+    def _vision_test(self, path: str) -> dict[str, Any]:
+        if not path:
+            return {"error": "path est obligatoire"}
+        try:
+            backend = vision.build_backend(self._config, self._hermes_home)
+            if backend is None:
+                return {"error": "aucun backend vision configuré (vision_backend = none)"}
+            image_path = Path(path).expanduser()
+            if image_path.is_file() and image_path.stat().st_size > 25 * 1024 * 1024:
+                return {"error": "image trop lourde (> 25 Mo)"}
+            image, mime = vision.load_image(image_path)
+            start = time.perf_counter()
+            if backend.name == "mcp":
+                result = backend.describe(image, mime, path=str(image_path.resolve()))
+            else:
+                result = backend.describe(image, mime)
+            elapsed = round((time.perf_counter() - start) * 1000)
+        except vision.VisionError as exc:
+            return {"error": str(exc), "backend": self._config.get("vision_backend", "none")}
+        return {"ok": True, "elapsed_ms": elapsed, **result.to_dict()}
+
+    def _vision_mcp_list(self, server: str) -> dict[str, Any]:
+        out: dict[str, Any] = {"servers": vision.hermes_mcp.describe_servers(self._hermes_home)}
+        if not server:
+            return out
+        try:
+            config = {**self._config, "vision_backend": "mcp", "vision_mcp_server": server}
+            backend = vision.build_backend(config, self._hermes_home)
+            out["tools"] = backend.list_tools()
+        except vision.VisionError as exc:
+            out["error"] = str(exc)
+        return out
 
     # -- configuration -------------------------------------------------------------
 
@@ -550,6 +1163,111 @@ class WhooshMemoryProvider(MemoryProvider):
                 "minimum": 8,
                 "maximum": 4096,
             },
+            {
+                "key": "recall_scope",
+                "description": (
+                    "auto : en groupe, seuls les souvenirs de ce groupe ; en privé, un "
+                    "non-admin ne voit que les siens. all : aucune restriction."
+                ),
+                "choices": ["auto", "all"],
+                "default": "auto",
+            },
+            {
+                "key": "admin_user_ids",
+                "description": "ID des utilisateurs admin (ex. ID Telegram), séparés par , ",
+                "default": "",
+            },
+            {
+                "key": "admin_platforms",
+                "description": "Plateformes considérées comme admin (sessions locales).",
+                "default": "cli,tui,desktop",
+            },
+            {
+                "key": "collections_manager_contexts",
+                "description": "Contextes d'agent qui gèrent les collections (hors suppression).",
+                "default": "cron,subagent",
+            },
+            {
+                "key": "collections_allowed_roots",
+                "description": "Dossiers indexables en plus de HERMES_HOME, séparés par , ",
+                "placeholder": "/mnt/documents,/srv/partage",
+                "default": "",
+            },
+            {
+                "key": "collections_max_file_mb",
+                "type": "integer",
+                "default": 20,
+                "minimum": 1,
+                "maximum": 500,
+            },
+            {
+                "key": "collections_max_files",
+                "type": "integer",
+                "default": 20000,
+                "minimum": 10,
+                "maximum": 1000000,
+            },
+            {
+                "key": "collections_prefetch_max_chars",
+                "description": "Budget du rappel des collections marquées recall.",
+                "type": "integer",
+                "default": 1500,
+                "minimum": 200,
+                "maximum": 10000,
+            },
+            {
+                "key": "veille_index",
+                "description": "Index de veille (outils whoosh_veille_add / whoosh_veille_search).",
+                "type": "boolean",
+                "default": True,
+            },
+            {
+                "key": "veille_half_life_days",
+                "description": "Demi-vie de la fraîcheur d'une fiche (jours, 0 : aucune).",
+                "type": "integer",
+                "default": 30,
+                "minimum": 0,
+                "maximum": 3650,
+            },
+            {
+                "key": "veille_max_age_days",
+                "description": "Purger les fiches non revues depuis N jours (0 : jamais).",
+                "type": "integer",
+                "default": 180,
+                "minimum": 0,
+                "maximum": 3650,
+            },
+            {
+                "key": "veille_prefetch",
+                "description": "Injecter la veille récente et pertinente avant chaque tour.",
+                "type": "boolean",
+                "default": False,
+            },
+            {
+                "key": "veille_prefetch_top_k",
+                "description": "Nombre de fiches de veille rappelées (si veille_prefetch).",
+                "type": "integer",
+                "default": 2,
+                "minimum": 1,
+                "maximum": 10,
+            },
+            {
+                "key": "veille_prefetch_days",
+                "description": "Ne rappeler que la veille des N derniers jours.",
+                "type": "integer",
+                "default": 30,
+                "minimum": 1,
+                "maximum": 3650,
+            },
+            {
+                "key": "veille_prefetch_max_chars",
+                "description": "Budget de caractères de la veille rappelée (si veille_prefetch).",
+                "type": "integer",
+                "default": 1200,
+                "minimum": 200,
+                "maximum": 10000,
+            },
+            *vision.config_schema(self._hermes_home),
         ]
 
     def save_config(self, values: dict[str, Any], hermes_home: str) -> None:
@@ -561,9 +1279,57 @@ class WhooshMemoryProvider(MemoryProvider):
                 current = {}
         except (OSError, ValueError):
             current = {}
-        current.update(values or {})
+        # Les secrets vont dans le .env du profil (géré par Hermes), jamais dans config.json.
+        secret_keys = {f["key"] for f in self.get_config_schema() if f.get("secret")}
+        values = {k: v for k, v in (values or {}).items() if k not in secret_keys}
+        current.update(values)
         tmp = path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(path)
         if self._hermes_home is not None and Path(hermes_home) == self._hermes_home:
             self._config.update(values or {})
+
+
+def _csv(value: Any) -> list[str]:
+    """``"a, b,c"`` ou liste → ``["a", "b", "c"]``."""
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple, set)):
+        return [str(v).strip() for v in value if str(v).strip()]
+    return [v.strip() for v in str(value).split(",") if v.strip()]
+
+
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _iso_date(ts: Any) -> str:
+    try:
+        return time.strftime("%Y-%m-%d", time.gmtime(int(ts)))
+    except (TypeError, ValueError):
+        return ""
+
+
+def _hit_label(meta: dict) -> str:
+    """`` (2026-11-28 · telegram · Marie)`` à partir des métadonnées d'un résultat."""
+    parts = [
+        _iso_date(meta.get("created_at")) if meta.get("created_at") else "",
+        meta.get("chat_name") or meta.get("platform") or "",
+        meta.get("author_name") or "",
+    ]
+    parts = [p for p in parts if p]
+    return f" ({' · '.join(parts)})" if parts else ""
+
+
+def _hit_dict(hit: Any) -> dict:
+    data = asdict(hit)
+    meta = data.pop("meta", {}) or {}
+    data["snippet"] = _TAG_RE.sub("", data.get("snippet") or "")
+    data.update(
+        {
+            "date": _iso_date(meta.get("created_at")) if meta.get("created_at") else "",
+            "platform": meta.get("platform", ""),
+            "chat": meta.get("chat_name", ""),
+            "author": meta.get("author_name") or meta.get("author_id", ""),
+        }
+    )
+    return data
