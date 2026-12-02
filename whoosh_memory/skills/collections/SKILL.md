@@ -49,6 +49,8 @@ quand y chercher), des sources (dossiers ou fichiers) et des filtres.
    Une fiche d'exemple suffit : `"soft / suggestif / nsfw"` devient une liste de choix, une liste
    devient des mots-clés, un autre texte devient un champ libre (le texte guide le modèle ; ajouter
    « etc. » garde la liste ouverte).
+   Option `prompt` : consigne propre à la collection (qui est sur les photos, langue, style) ;
+   `prompt_mode="replace"` l'envoie seule à un petit modèle qui répond en texte libre.
 2. **Décrire** : `whoosh_collections(action="index", name=..., limit=50)`. Les images sont décrites par
    lots ; `action="list"` montre `described`, `cached`, `pending` et `errors`. Relance `index` tant que
    `pending` n'est pas à 0 (ou laisse une tâche cron le faire).

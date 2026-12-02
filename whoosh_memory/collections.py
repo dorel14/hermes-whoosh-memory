@@ -36,7 +36,14 @@ from typing import Any, Iterable, Optional
 
 from . import photo_index
 from .extractors import SUPPORTED_EXTENSIONS, chunk_text, compile_deny_patterns, extract_file
-from .photo_schema import PhotoField, SchemaError, fold, normalize_schema, schema_hash
+from .photo_schema import (
+    PROMPT_MODES,
+    PhotoField,
+    SchemaError,
+    fold,
+    normalize_schema,
+    schema_hash,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +87,13 @@ def _schema():
 
 def _is_photos(entry: dict[str, Any]) -> bool:
     return entry.get("kind") == "photos"
+
+
+def _prompt_mode(mode: Any) -> str:
+    mode = str(mode or "complete").strip().lower()
+    if mode not in PROMPT_MODES:
+        raise CollectionError(f"prompt_mode inconnu : {mode!r} ({', '.join(PROMPT_MODES)})")
+    return mode
 
 
 def _photo_fields(spec: Any) -> list[PhotoField]:
@@ -206,6 +220,8 @@ class Collections:
         private: bool = False,
         created_by: str = "",
         photo_schema: Any = None,
+        prompt: str = "",
+        prompt_mode: str = "complete",
     ) -> dict[str, Any]:
         name = (name or "").strip().lower()
         if not NAME_RE.match(name):
@@ -238,6 +254,8 @@ class Collections:
                 fields=[f.to_dict() for f in fields],
                 schema_hash=schema_hash(fields),
                 recall=False,  # descriptions d'images : jamais injectées avant les tours
+                prompt=(prompt or "").strip(),
+                prompt_mode=_prompt_mode(prompt_mode),
             )
             if not entry["extensions"]:
                 entry["extensions"] = photo_index.default_extensions()
@@ -257,6 +275,8 @@ class Collections:
         recall: Optional[bool] = None,
         private: Optional[bool] = None,
         photo_schema: Any = None,
+        prompt: Optional[str] = None,
+        prompt_mode: Optional[str] = None,
     ) -> dict[str, Any]:
         registry = self._load()
         entry = registry.get(name)
@@ -265,6 +285,13 @@ class Collections:
         assert entry is not None
         if photo_schema is not None:
             self._update_photo_schema(name, entry, photo_schema)
+        if prompt is not None or prompt_mode is not None:
+            if not _is_photos(entry):
+                raise CollectionError("prompt ne s'applique qu'à une collection de photos")
+            if prompt is not None:
+                entry["prompt"] = prompt.strip()
+            if prompt_mode is not None:
+                entry["prompt_mode"] = _prompt_mode(prompt_mode)
         if description is not None and description.strip():
             entry["description"] = description.strip()
         sources = list(entry.get("sources") or [])
@@ -421,6 +448,7 @@ class Collections:
                 describe,
                 limit=max(0, int(limit)),
                 full=full,
+                variant=f"{entry.get('prompt_mode', '')}\n{entry.get('prompt', '')}",
             )
             self._record_scan(name, stats)
             return stats

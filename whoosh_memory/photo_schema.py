@@ -33,6 +33,7 @@ __all__ = [
     "normalize_schema",
     "schema_hash",
     "build_prompt",
+    "PROMPT_MODES",
     "build_json_schema",
     "validate_values",
     "fold",
@@ -145,7 +146,29 @@ def schema_hash(fields: list[PhotoField]) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
-def build_prompt(fields: list[PhotoField]) -> str:
+PROMPT_MODES = ("complete", "replace")
+
+
+def build_prompt(fields: list[PhotoField], instructions: str = "", mode: str = "complete") -> str:
+    """Consigne envoyée au modèle de vision.
+
+    ``instructions`` : consigne propre à la collection. ``mode="complete"`` (défaut) la place
+    avant les consignes générées pour les champs ; ``mode="replace"`` l'envoie seule (utile pour
+    un petit modèle comme moondream, qui répond en texte libre : la réponse va alors dans le champ
+    « description… »). Le marqueur ``{champs}`` dans la consigne est remplacé par la liste des
+    champs.
+    """
+    instructions = (instructions or "").strip()
+    names = ", ".join(f.name for f in fields)
+    if instructions and mode == "replace":
+        return instructions.replace("{champs}", names)
+    generated = _field_prompt(fields)
+    if not instructions:
+        return generated
+    return instructions.replace("{champs}", names) + "\n\n" + generated
+
+
+def _field_prompt(fields: list[PhotoField]) -> str:
     lines = [
         "Décris cette image pour l'indexer. Réponds UNIQUEMENT par un objet JSON, en français, "
         "avec exactement ces clés :",
@@ -228,6 +251,11 @@ def validate_values(payload: Any, fields: list[PhotoField]) -> tuple[dict[str, A
         values[first_text.name] = text[:MAX_TEXT]
         return values, ["réponse en texte libre : seul le champ " + first_text.name + " est rempli"]
     folded = {fold(k).replace(" ", "_"): v for k, v in data.items()}
+    if not any(f.name in data or f.name in folded for f in fields):
+        # objet sans aucun des champs (ex. {"caption": ...} d'un backend en consigne libre)
+        text = next((str(data[k]) for k in ("description", "caption", "text", "answer")
+                     if data.get(k)), "")
+        return validate_values(text or json.dumps(data, ensure_ascii=False), fields)
     values: dict[str, Any] = {}
     for f in fields:
         raw = data.get(f.name, folded.get(f.name))

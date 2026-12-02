@@ -228,3 +228,17 @@ Utilisés par `whoosh_memory/skills_index.py`, avec un repli autonome si l'impor
   directement au schéma construit à la main.
 - `writer.add_field(name, field)` ajoute un champ à un index existant (ajout de champ d'un schéma de
   photos) ; `update_document` remplace la fiche selon le champ `unique` `doc_id`.
+
+## 14. Onglet du dashboard (hermes-agent 374a44e1)
+
+- Découverte : `<plugin>/dashboard/manifest.json` (`hermes_cli/web_server_dashboard.py:_dashboard_plugin_entry`) :
+  `name`, `label`, `icon` (nom Lucide, ex. `Database`), `tab.path`, `tab.position` (`after:skills`),
+  `entry` (bundle JS IIFE), `api` (fichier Python relatif au dossier `dashboard/`). Le `name` doit être
+  celui du plugin, sinon l'onglet n'est pas enregistré.
+- Servi seulement si le plugin est activé pour le profil (`plugins.enabled`).
+- `api` : un `router` FastAPI monté sous `/api/plugins/<name>/`, derrière l'authentification du dashboard ;
+  le fichier est importé seul (`plugin_isolation.import_user_code`), d'où le chargement explicite du
+  sous-package `whoosh_memory` dans `dashboard/plugin_api.py`. Profil de la requête :
+  `hermes_constants.get_hermes_home()`. Une route `def` s'exécute hors de la boucle d'évènements.
+- SDK côté navigateur : `window.__HERMES_PLUGIN_SDK__` (`React`, `hooks`, `components`, `fetchJSON`,
+  `authedFetch`) et `window.__HERMES_PLUGINS__.register(name, Component)`.

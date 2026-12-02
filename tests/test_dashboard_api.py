@@ -1,0 +1,128 @@
+"""Routes de l'onglet dashboard : parcours des dossiers, collections, indexation."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import time
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+
+from fastapi import FastAPI  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    photos = home / "photos" / "lina"
+    photos.mkdir(parents=True)
+    (photos / "plage.jpg").write_bytes(b"\xff\xd8plage")
+    (photos / "neige.jpg").write_bytes(b"\xff\xd8neige")
+    (home / "photos" / ".cache").mkdir()
+    (tmp_path / "outside").mkdir()
+    monkeypatch.setenv("WHOOSH_MEMORY_DASHBOARD_HOME", str(home))
+    spec = importlib.util.spec_from_file_location(
+        "whoosh_dash_api", ROOT / "dashboard" / "plugin_api.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    app = FastAPI()
+    app.include_router(module.router, prefix="/api/plugins/whoosh-memory")
+    c = TestClient(app)
+    c.module = module
+    c.home = home
+    c.outside = tmp_path / "outside"
+    return c
+
+
+def _wait(client, name):
+    for _ in range(100):
+        listing = client.get("/api/plugins/whoosh-memory/collections").json()["collections"]
+        entry = next(c for c in listing if c["name"] == name)
+        if not entry["running"] and entry.get("last_scan"):
+            return entry
+        time.sleep(0.05)
+    raise AssertionError("scan non terminé")
+
+
+def test_manifest_points_to_existing_files():
+    manifest = json.loads((ROOT / "dashboard" / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["name"] == "whoosh-memory"
+    assert (ROOT / "dashboard" / manifest["entry"]).is_file()
+    assert (ROOT / "dashboard" / manifest["api"]).is_file()
+
+
+def test_browse_lists_roots_dirs_and_images(client):
+    base = "/api/plugins/whoosh-memory/browse"
+    roots = client.get(base).json()
+    assert roots["dirs"][0]["path"] == str(client.home.resolve())
+    top = client.get(base, params={"path": str(client.home / "photos")}).json()
+    assert [d["name"] for d in top["dirs"]] == ["lina"]  # dossiers cachés ignorés
+    lina = client.get(base, params={"path": str(client.home / "photos" / "lina")}).json()
+    assert lina["images"] == 2 and lina["sample"] == ["neige.jpg", "plage.jpg"]
+    assert lina["parent"] == str((client.home / "photos").resolve())
+    assert client.get(base, params={"path": str(client.outside)}).status_code == 403
+    thumb = client.get("/api/plugins/whoosh-memory/thumb",
+                       params={"path": str(client.home / "photos" / "lina" / "plage.jpg")})
+    assert thumb.status_code == 200 and thumb.content.startswith(b"\xff\xd8")
+    secret = client.home / "secret.txt"
+    secret.write_text("x")
+    assert client.get("/api/plugins/whoosh-memory/thumb",
+                      params={"path": str(secret)}).status_code == 404
+
+
+def test_create_index_update_drop_photo_collection(client, monkeypatch):
+    calls = []
+
+    def fake_describer(config, home, entry):
+        def describe(path, fields):
+            calls.append((path, entry.get("prompt")))
+            return {"niveau": "soft", "description_courte": Path(path).stem}, "fake"
+        return describe, []
+
+    _collections, _config, photo_jobs, _index = client.module._engine()
+    monkeypatch.setattr(photo_jobs, "make_describer", fake_describer)
+    api = "/api/plugins/whoosh-memory/collections"
+    res = client.post(api, json={
+        "name": "lina", "description": "Photos de Lina", "kind": "photos",
+        "paths": [str(client.home / "photos" / "lina")],
+        "photo_schema": {"niveau": "soft / nsfw", "description_courte": "phrase"},
+        "prompt": "Lina est un agent IA.", "prompt_mode": "complete",
+    })
+    assert res.status_code == 200, res.text
+    assert res.json()["prompt"] == "Lina est un agent IA."
+    assert client.post(f"{api}/lina/index", json={"limit": 1}).json()["queued"]
+    entry = _wait(client, "lina")
+    assert entry["last_scan"]["described"] == 1 and entry["last_scan"]["pending"] == 1
+    client.post(f"{api}/lina/index", json={})
+    entry = _wait(client, "lina")
+    assert entry["documents"] == 2 and len(calls) == 2
+    # changer la consigne relance les descriptions
+    upd = client.patch(f"{api}/lina", json={"prompt": "Autre consigne"})
+    assert upd.status_code == 200 and upd.json()["prompt"] == "Autre consigne"
+    client.post(f"{api}/lina/index", json={})
+    entry = _wait(client, "lina")
+    assert len(calls) == 4 and calls[-1][1] == "Autre consigne"
+    bad = client.patch(f"{api}/lina", json={"photo_schema": {"niveau": "texte libre"}})
+    assert bad.status_code == 400 and "changement de type" in bad.json()["detail"]
+    assert client.delete(f"{api}/lina").status_code == 400  # confirmation manquante
+    assert client.delete(f"{api}/lina", params={"confirm": "lina"}).json() == {"dropped": "lina"}
+
+
+def test_create_errors_are_400(client):
+    api = "/api/plugins/whoosh-memory/collections"
+    res = client.post(api, json={"name": "x y", "description": "d"})
+    assert res.status_code == 400 and "nom invalide" in res.json()["detail"]
+    res = client.post(api, json={"name": "lina", "description": "d", "kind": "photos"})
+    assert res.status_code == 400
+    res = client.post(
+        api, json={"name": "docs", "description": "d", "paths": [str(client.outside)]}
+    )
+    assert res.status_code == 400 and "hors des racines" in res.json()["detail"]

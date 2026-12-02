@@ -54,6 +54,7 @@ class MCPVisionBackend:
         url_base: str = "",
         timeout: float = 120.0,
         sse_fallback: bool = False,
+        default_prompt: str = "",
     ) -> None:
         if not url:
             raise VisionError("backend 'mcp' : vision_mcp_url est vide")
@@ -74,6 +75,7 @@ class MCPVisionBackend:
         self._path_map = _parse_path_map(path_map)
         self._url_base = url_base.rstrip("/")
         self._timeout = timeout
+        self._default_prompt = default_prompt.strip() or DESCRIBE_PROMPT
         self._sse_fallback = sse_fallback and transport != "sse"
 
     # -- arguments --
@@ -105,7 +107,9 @@ class MCPVisionBackend:
     # -- appel --
 
     def describe(self, image: bytes, mime_type: str, *, path: str = "") -> VisionResult:
-        payload, model = self.describe_raw(image, mime_type, prompt=DESCRIBE_PROMPT, path=path)
+        payload, model = self.describe_raw(
+            image, mime_type, prompt=self._default_prompt, path=path
+        )
         return result_from_payload(payload, backend=self.name, model=model)
 
     @property

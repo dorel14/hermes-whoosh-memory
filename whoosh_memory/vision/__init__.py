@@ -96,6 +96,7 @@ def build_backend(config: dict[str, Any], hermes_home: Optional[Path] = None) ->
             image_arg=str(config.get("vision_mcp_image_arg") or ""),
             image_mode=str(config.get("vision_mcp_image_mode") or "base64"),
             prompt_arg=str(config.get("vision_mcp_prompt_arg") or ""),
+            default_prompt=str(config.get("vision_mcp_prompt") or ""),
             extra_args=extra,
             path_map=str(config.get("vision_mcp_path_map") or ""),
             url_base=str(config.get("vision_mcp_url_base") or ""),
@@ -238,6 +239,18 @@ def config_schema(hermes_home: Optional[Path] = None) -> list[dict[str, Any]]:
         {
             "key": "vision_mcp_prompt_arg",
             "label": "Argument consigne (vide si l'outil n'en prend pas)",
+            "description": "Nom du paramètre de l'outil qui reçoit la consigne (ex. question, "
+            "prompt). Sans lui, aucune consigne n'est envoyée.",
+            "default": "",
+            "when": mcp,
+        },
+        {
+            "key": "vision_mcp_prompt",
+            "label": "Consigne envoyée à l'outil (vide : consigne par défaut)",
+            "description": "Texte passé dans l'argument consigne pour décrire une image "
+            "(whoosh_vision_test, index d'images). Une collection de photos peut avoir sa "
+            "propre consigne.",
+            "placeholder": "Describe this photo in detail: setting, outfit, pose.",
             "default": "",
             "when": mcp,
         },

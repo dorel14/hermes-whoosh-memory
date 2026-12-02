@@ -229,13 +229,17 @@ def scan_photos(
     *,
     limit: int = 200,
     full: bool = False,
+    variant: str = "",
 ) -> dict[str, Any]:
     """Indexe les photos ; ``describe(path, fields) -> (réponse brute, modèle)``.
 
     ``describe`` à ``None`` (aucun backend vision) : seules les descriptions en cache sont
-    indexées, le reste est compté ``pending``.
+    indexées, le reste est compté ``pending``. ``variant`` (consigne de la collection) entre dans
+    l'empreinte des descriptions : la changer relance les descriptions.
     """
     shash = schema_hash(fields)
+    if variant.strip():
+        shash += ":" + hashlib.sha256(variant.encode("utf-8")).hexdigest()[:8]
     manifest_path = folder / "manifest.json"
     cache_path = folder / "descriptions.json"
     manifest = {} if full else _read_json(manifest_path)

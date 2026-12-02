@@ -38,7 +38,7 @@ from agent.memory_provider import (
 from . import vision
 from .collections import CollectionError, Collections
 from .config import load_config
-from .photo_schema import build_json_schema, build_prompt
+from .photo_jobs import make_describer
 from .search import _meta_matches, whoosh_search
 from .skills_index import SkillsIndex, default_disabled_skills, default_skills_dirs
 from .tools import whoosh_add, whoosh_forget, whoosh_open, whoosh_stats
@@ -743,6 +743,21 @@ class WhooshMemoryProvider(MemoryProvider):
                                 "{nom: {type: text|choice|keywords|number, values, description}}."
                             ),
                         },
+                        "prompt": {
+                            "type": "string",
+                            "description": (
+                                "Photos : consigne propre à la collection (contexte, style). "
+                                "{champs} est remplacé par la liste des champs."
+                            ),
+                        },
+                        "prompt_mode": {
+                            "type": "string",
+                            "enum": ["complete", "replace"],
+                            "description": (
+                                "complete : consigne + consignes des champs (défaut) ; replace : "
+                                "consigne seule (petit modèle en texte libre)."
+                            ),
+                        },
                         "limit": {
                             "type": "integer",
                             "minimum": 0,
@@ -1101,6 +1116,8 @@ class WhooshMemoryProvider(MemoryProvider):
                     private=bool(args.get("private", False)),
                     created_by=self._turn_author_id or self._platform,
                     photo_schema=args.get("photo_schema"),
+                    prompt=str(args.get("prompt") or ""),
+                    prompt_mode=str(args.get("prompt_mode") or "complete"),
                 )
             if created["sources"]:
                 created["scan"] = self._scan_collection(
@@ -1119,6 +1136,8 @@ class WhooshMemoryProvider(MemoryProvider):
                     recall=args.get("recall"),
                     private=args.get("private"),
                     photo_schema=args.get("photo_schema"),
+                    prompt=args.get("prompt"),
+                    prompt_mode=args.get("prompt_mode"),
                 )
         if action == "index":
             colls.get(name)  # erreur claire si inconnue
@@ -1139,29 +1158,6 @@ class WhooshMemoryProvider(MemoryProvider):
         with self._collections_lock:
             return colls.scan(name, full=full)
 
-    def _photo_describer(self) -> tuple[Any, list[str]]:
-        """Fonction ``describe(path, fields)`` du backend vision configuré (ou ``None``)."""
-        notes: list[str] = []
-        try:
-            backend = vision.build_backend(self._config, self._hermes_home)
-        except vision.VisionError as exc:
-            return None, [f"backend vision inutilisable : {exc}"]
-        if backend is None:
-            return None, ["aucun backend vision configuré (vision_backend = none) : seules les "
-                          "descriptions déjà en cache sont indexées"]
-        if getattr(backend, "accepts_prompt", True) is False:
-            notes.append("l'outil MCP ne reçoit pas de consigne (vision_mcp_prompt_arg vide) : "
-                         "seul le premier champ texte sera rempli")
-
-        def describe(path: str, fields: list[Any]) -> tuple[Any, str]:
-            image, mime = vision.load_image(path)
-            return backend.describe_raw(
-                image, mime, prompt=build_prompt(fields),
-                json_schema=build_json_schema(fields), path=path,
-            )
-
-        return describe, notes
-
     def _scan_photos(self, name: str, *, full: bool, limit: Any) -> dict[str, Any]:
         """Description des photos : thread dédié en session principale (hors file d'écriture,
         car un lot peut durer longtemps), immédiat en cron / sous-agent."""
@@ -1169,7 +1165,7 @@ class WhooshMemoryProvider(MemoryProvider):
         colls = self._collections
         default = int(self._config.get("photos_batch_size", 200))
         batch = default if limit is None else max(0, int(limit))
-        describe, notes = self._photo_describer()
+        describe, notes = make_describer(self._config, self._hermes_home, colls.get(name))
 
         def run() -> dict[str, Any]:
             try:

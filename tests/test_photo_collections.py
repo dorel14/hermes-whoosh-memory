@@ -355,3 +355,32 @@ def test_explicit_form_and_validation():
         normalize_schema({"x": {"type": "choice", "values": ["seul"]}})
     with pytest.raises(SchemaError, match="type inconnu"):
         normalize_schema({"x": {"type": "date"}})
+
+
+def test_prompt_modes():
+    from whoosh_memory.photo_schema import build_prompt, validate_values
+
+    fields = normalize_schema(LINA)
+    complete = build_prompt(fields, "Lina est un agent IA ({champs}).")
+    assert complete.startswith("Lina est un agent IA (contexte, tenue")
+    assert '"niveau"' in complete
+    replaced = build_prompt(fields, "Describe the photo.", "replace")
+    assert replaced == "Describe the photo."
+    assert build_prompt(fields, "", "replace") == build_prompt(fields)
+    # backend qui renvoie {caption: ...} en consigne libre : légende rangée en description
+    values, problems = validate_values({"caption": "Une femme en robe"}, fields)
+    assert values["description_courte"] == "Une femme en robe" and problems
+
+
+def test_prompt_change_redescribes(colls, photos):
+    _create(colls, photos, prompt="Consigne A")
+    describe = FakeDescriber()
+    colls.scan("lina", describe=describe)
+    assert colls.scan("lina", describe=describe)["described"] == 0
+    colls.update("lina", prompt="Consigne B")
+    assert colls.scan("lina", describe=describe)["described"] == 3
+    with pytest.raises(CollectionError, match="prompt_mode"):
+        colls.update("lina", prompt_mode="autre")
+    colls.create("docs", description="d")
+    with pytest.raises(CollectionError, match="photos"):
+        colls.update("docs", prompt="x")
