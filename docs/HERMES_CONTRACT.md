@@ -216,3 +216,15 @@ Utilisés par `whoosh_memory/skills_index.py`, avec un repli autonome si l'impor
   ne le transmet qu'aux signatures qui l'acceptent.
 - whoosh-ng : `writer.add_field(name, type)` ajoute un champ à un index existant, ce qui sert à la
   migration v0.9. Le paramètre `filter=` de `searcher.search` restreint les résultats sans modifier les scores.
+
+## 13. Collections de photos (whoosh-ng)
+
+- `whoosh_modern.schema_discovery.SchemaDiscovery.from_sample(documents, sample_size=5)` : types
+  déduits des valeurs (liste → `KEYWORD`, nombre → `NUMERIC`, texte → `TEXT`), champs non stockés.
+  Les options `overrides` / `exclude` et les options de champ `stored`, `text_analyzer`,
+  `keyword_options` n'existent qu'à partir de whoosh-ng 5.5 (PR dorel14/whoosh-ng#464) : le plugin
+  essaie la signature complète, puis l'ancienne, puis construit le schéma lui-même.
+- En 5.4.0, `import whoosh_modern` charge `numpy` (fournisseur hnswlib) : sans numpy, le plugin passe
+  directement au schéma construit à la main.
+- `writer.add_field(name, field)` ajoute un champ à un index existant (ajout de champ d'un schéma de
+  photos) ; `update_document` remplace la fiche selon le champ `unique` `doc_id`.

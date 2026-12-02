@@ -14,6 +14,11 @@ une entrée dans ``registry.json`` :
 L'indexation est incrémentale (``manifest.json`` : ``mtime_ns`` et taille par fichier) et
 réutilise ``extractors.py`` (PDF, DOCX, Markdown, texte, code). L'agent peut aussi y déposer
 du contenu qu'il a produit lui-même (``add``).
+
+Collections de photos (``kind: photos``) : créées avec un ``photo_schema`` (champs choisis par
+l'utilisateur, voir :mod:`photo_schema`) ; chaque image est décrite par le backend vision selon
+ces champs puis indexée (voir :mod:`photo_index`). Elles ne participent jamais au rappel
+automatique.
 """
 
 from __future__ import annotations
@@ -29,7 +34,9 @@ import time
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+from . import photo_index
 from .extractors import SUPPORTED_EXTENSIONS, chunk_text, compile_deny_patterns, extract_file
+from .photo_schema import PhotoField, SchemaError, fold, normalize_schema, schema_hash
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +76,47 @@ def _schema():
         chunk=NUMERIC(int, stored=True),
         meta=STORED(),
     )
+
+
+def _is_photos(entry: dict[str, Any]) -> bool:
+    return entry.get("kind") == "photos"
+
+
+def _photo_fields(spec: Any) -> list[PhotoField]:
+    try:
+        return normalize_schema(spec)
+    except SchemaError as exc:
+        raise CollectionError(f"photo_schema invalide : {exc}") from exc
+
+
+def _photo_filter(schema: Any, f: PhotoField, value: Any) -> Any:
+    """Filtre ``where`` d'un champ : choix exact, mots-clés tous présents, intervalle, texte."""
+    from whoosh.qparser import QueryParser
+    from whoosh.query import And, NullQuery, NumericRange, Or, Term
+
+    key = photo_index.FIELD_PREFIX + f.name
+    if key not in schema:
+        return NullQuery
+    items = value if isinstance(value, list) else [value]
+    if f.type == "choice":
+        lookup = {fold(v): v for v in f.values}
+        chosen = [lookup.get(fold(str(v))) for v in items]
+        bad = [str(v) for v, c in zip(items, chosen) if c is None]
+        if bad:
+            raise CollectionError(
+                f"{f.name} : valeur(s) {', '.join(bad)} hors liste ({' | '.join(f.values)})"
+            )
+        return Or([Term(key, c) for c in chosen])
+    if f.type == "keywords":
+        return And([Term(key, fold(str(v)).strip()) for v in items if str(v).strip()])
+    if f.type == "number":
+        if isinstance(value, dict):
+            low, high = value.get("min"), value.get("max")
+            return NumericRange(key, None if low is None else float(low),
+                                None if high is None else float(high))
+        return Or([NumericRange(key, float(v), float(v)) for v in items])
+    parser = QueryParser(key, schema)
+    return parser.parse(" ".join(str(v) for v in items))
 
 
 def _as_list(value: Any) -> list[str]:
@@ -157,6 +205,7 @@ class Collections:
         recall: bool = False,
         private: bool = False,
         created_by: str = "",
+        photo_schema: Any = None,
     ) -> dict[str, Any]:
         name = (name or "").strip().lower()
         if not NAME_RE.match(name):
@@ -170,7 +219,8 @@ class Collections:
         registry = self._load()
         if name in registry:
             raise CollectionError(f"la collection '{name}' existe déjà (utiliser action=update)")
-        entry = {
+        entry: dict[str, Any] = {
+            "kind": "files",
             "description": description.strip(),
             "sources": [self._check_path(p) for p in _as_list(paths)],
             "extensions": sorted({_norm_ext(e) for e in _as_list(extensions)}),
@@ -181,6 +231,16 @@ class Collections:
             "created_at": int(time.time()),
             "last_scan": None,
         }
+        if photo_schema is not None:
+            fields = _photo_fields(photo_schema)
+            entry.update(
+                kind="photos",
+                fields=[f.to_dict() for f in fields],
+                schema_hash=schema_hash(fields),
+                recall=False,  # descriptions d'images : jamais injectées avant les tours
+            )
+            if not entry["extensions"]:
+                entry["extensions"] = photo_index.default_extensions()
         registry[name] = entry
         self._save(registry)
         return {"name": name, **entry}
@@ -196,12 +256,15 @@ class Collections:
         exclude: Iterable[str] | str | None = None,
         recall: Optional[bool] = None,
         private: Optional[bool] = None,
+        photo_schema: Any = None,
     ) -> dict[str, Any]:
         registry = self._load()
         entry = registry.get(name)
         if entry is None:
             self.get(name)  # message d'erreur standard
         assert entry is not None
+        if photo_schema is not None:
+            self._update_photo_schema(name, entry, photo_schema)
         if description is not None and description.strip():
             entry["description"] = description.strip()
         sources = list(entry.get("sources") or [])
@@ -217,12 +280,41 @@ class Collections:
         if exclude is not None:
             entry["exclude"] = _as_list(exclude)
         if recall is not None:
-            entry["recall"] = bool(recall)
+            entry["recall"] = bool(recall) and not _is_photos(entry)
         if private is not None:
             entry["private"] = bool(private)
         registry[name] = entry
         self._save(registry)
         return {"name": name, **entry}
+
+    def _update_photo_schema(self, name: str, entry: dict[str, Any], spec: Any) -> None:
+        """Nouveau jeu de champs : ajout possible, changement de type refusé."""
+        if not _is_photos(entry):
+            raise CollectionError("photo_schema ne s'applique qu'à une collection de photos")
+        old = {f.name: f for f in photo_index.fields_from_entry(entry)}
+        new = _photo_fields(spec)
+        changed = [f.name for f in new if f.name in old and old[f.name].type != f.type]
+        if changed:
+            raise CollectionError(
+                "changement de type refusé pour : " + ", ".join(changed)
+                + " (créer un nouveau champ, ou recréer la collection)"
+            )
+        added = [f for f in new if f.name not in old]
+        if added:
+            ix = self._index(name)
+            writer = ix.writer(timeout=_LOCK_TIMEOUT, delay=0.1)
+            try:
+                for f in added:
+                    key = photo_index.FIELD_PREFIX + f.name
+                    if key not in ix.schema:
+                        writer.add_field(key, photo_index.field_for(f))
+                writer.commit()
+            except Exception:
+                writer.cancel()
+                raise
+            self._indexes.pop(name, None)
+        entry["fields"] = [f.to_dict() for f in new]
+        entry["schema_hash"] = schema_hash(new)
 
     def drop(self, name: str) -> dict[str, Any]:
         registry = self._load()
@@ -243,7 +335,15 @@ class Collections:
         if ix is None:
             d = self.base_dir / name
             d.mkdir(parents=True, exist_ok=True)
-            ix = open_dir(str(d)) if exists_in(str(d)) else create_in(str(d), _schema())
+            if exists_in(str(d)):
+                ix = open_dir(str(d))
+            else:
+                entry = self._load().get(name) or {}
+                schema = (
+                    photo_index.build_index_schema(photo_index.fields_from_entry(entry))
+                    if _is_photos(entry) else _schema()
+                )
+                ix = create_in(str(d), schema)
             self._indexes[name] = ix
         return ix
 
@@ -298,9 +398,32 @@ class Collections:
             for p in excludes
         )
 
-    def scan(self, name: str, *, full: bool = False) -> dict[str, Any]:
-        """Indexe les fichiers nouveaux ou modifiés des sources, retire les disparus."""
+    def scan(
+        self,
+        name: str,
+        *,
+        full: bool = False,
+        describe: Optional[photo_index.Describer] = None,
+        limit: int = 200,
+    ) -> dict[str, Any]:
+        """Indexe les fichiers nouveaux ou modifiés des sources, retire les disparus.
+
+        Collection de photos : ``describe(path, fields)`` décrit une image (backend vision),
+        ``limit`` borne le nombre d'appels au modèle pour ce passage.
+        """
         entry = self.get(name)
+        if _is_photos(entry):
+            stats = photo_index.scan_photos(
+                self._index(name),
+                self.base_dir / name,
+                self._iter_files(entry),
+                photo_index.fields_from_entry(entry),
+                describe,
+                limit=max(0, int(limit)),
+                full=full,
+            )
+            self._record_scan(name, stats)
+            return stats
         ix = self._index(name)
         manifest_path = self._manifest_path(name)
         try:
@@ -352,11 +475,14 @@ class Collections:
                 raise
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
         stats["seconds"] = round(time.time() - start, 2)
+        self._record_scan(name, stats)
+        return stats
+
+    def _record_scan(self, name: str, stats: dict[str, Any]) -> None:
         registry = self._load()
         if name in registry:
             registry[name]["last_scan"] = {**stats, "at": int(time.time())}
             self._save(registry)
-        return stats
 
     def add(
         self,
@@ -369,7 +495,8 @@ class Collections:
         added_by: str = "",
     ) -> dict[str, Any]:
         """Dépose un contenu produit par l'agent (note) ; même ``path`` = remplacement."""
-        self.get(name)
+        if _is_photos(self.get(name)):
+            raise CollectionError("collection de photos : le contenu vient du scan (action=index)")
         content = (content or "").strip()
         if not content:
             raise CollectionError("content est obligatoire")
@@ -406,41 +533,132 @@ class Collections:
         names: Iterable[str],
         tags: Iterable[str] | str = (),
         limit: int = 5,
+        where: Optional[dict[str, Any]] = None,
+        explicit: bool = False,
     ) -> list[dict[str, Any]]:
-        from whoosh.qparser import MultifieldParser, OrGroup
-        from whoosh.query import And, Or, Term
+        """Recherche plein texte ; ``where`` filtre les champs d'une collection de photos.
 
+        Sans ``query``, ``where`` seul suffit (résultats par date décroissante). Les collections
+        sans les champs demandés sont ignorées, sauf si elles sont nommées explicitement
+        (``explicit``) : erreur.
+        """
         query = (query or "").strip()
-        if not query:
+        where = dict(where or {})
+        if not query and not where:
             return []
         tag_list = [t.lower() for t in _as_list(tags)]
         scored: list[tuple[float, dict[str, Any]]] = []
         for name in names:
-            ix = self._index(name)
-            parser = MultifieldParser(["title", "content", "tags"], ix.schema,
-                                      group=OrGroup.factory(0.9))
-            q = parser.parse(query)
-            if tag_list:
-                q = And([q, Or([Term("tags", t) for t in tag_list])])
-            seen: set[str] = set()
-            with ix.searcher() as searcher:
-                for hit in searcher.search(q, limit=max(limit * 6, 30)):
-                    stored = hit.fields()
-                    if stored["path"] in seen:
-                        continue  # meilleur extrait seulement, une entrée par fichier / note
-                    seen.add(stored["path"])
-                    snippet = _TAG_RE.sub("", hit.highlights("content", top=2) or "").strip()
-                    scored.append((float(hit.score), {
-                        "collection": name,
-                        "kind": stored.get("kind"),
-                        "path": stored.get("path"),
-                        "title": stored.get("title"),
-                        "snippet": snippet or stored.get("content", "")[:300],
-                        "tags": [t for t in (stored.get("tags") or "").split(",") if t],
-                        "score": round(float(hit.score), 3),
-                    }))
+            entry = self.get(name)
+            if _is_photos(entry):
+                fields = photo_index.fields_from_entry(entry)
+                missing = sorted(set(where) - {f.name for f in fields})
+                if missing:
+                    if explicit:
+                        known = ", ".join(f.name for f in fields)
+                        raise CollectionError(
+                            f"{name} : champ(s) inconnu(s) {', '.join(missing)} (champs : {known})"
+                        )
+                    continue
+                scored.extend(self._search_photos(name, fields, query, where, tag_list, limit))
+                continue
+            if where:
+                if explicit:
+                    raise CollectionError(
+                        f"{name} : where ne s'applique qu'aux collections de photos"
+                    )
+                continue
+            scored.extend(self._search_files(name, query, tag_list, limit))
         scored.sort(key=lambda s: s[0], reverse=True)
         return [item for _score, item in scored[:limit]]
+
+    def _search_files(
+        self, name: str, query: str, tag_list: list[str], limit: int
+    ) -> list[tuple[float, dict[str, Any]]]:
+        from whoosh.qparser import MultifieldParser, OrGroup
+        from whoosh.query import And, Or, Term
+
+        ix = self._index(name)
+        parser = MultifieldParser(["title", "content", "tags"], ix.schema,
+                                  group=OrGroup.factory(0.9))
+        q = parser.parse(query)
+        if tag_list:
+            q = And([q, Or([Term("tags", t) for t in tag_list])])
+        out: list[tuple[float, dict[str, Any]]] = []
+        seen: set[str] = set()
+        with ix.searcher() as searcher:
+            for hit in searcher.search(q, limit=max(limit * 6, 30)):
+                stored = hit.fields()
+                if stored["path"] in seen:
+                    continue  # meilleur extrait seulement, une entrée par fichier / note
+                seen.add(stored["path"])
+                snippet = _TAG_RE.sub("", hit.highlights("content", top=2) or "").strip()
+                out.append((float(hit.score), {
+                    "collection": name,
+                    "kind": stored.get("kind"),
+                    "path": stored.get("path"),
+                    "title": stored.get("title"),
+                    "snippet": snippet or stored.get("content", "")[:300],
+                    "tags": [t for t in (stored.get("tags") or "").split(",") if t],
+                    "score": round(float(hit.score), 3),
+                }))
+        return out
+
+    def _search_photos(
+        self,
+        name: str,
+        fields: list[PhotoField],
+        query: str,
+        where: dict[str, Any],
+        tag_list: list[str],
+        limit: int,
+    ) -> list[tuple[float, dict[str, Any]]]:
+        from whoosh.qparser import MultifieldParser, OrGroup
+        from whoosh.query import And, Every, Or, Term
+
+        ix = self._index(name)
+        prefix = photo_index.FIELD_PREFIX
+        by_name = {f.name: f for f in fields}
+        parts: list[Any] = []
+        if query:
+            searchable = ["content", "filename"] + [
+                prefix + f.name for f in fields
+                if f.type in ("text", "keywords") and prefix + f.name in ix.schema
+            ]
+            parser = MultifieldParser(searchable, ix.schema, group=OrGroup.factory(0.9))
+            parts.append(parser.parse(query))
+        for key, value in where.items():
+            parts.append(_photo_filter(ix.schema, by_name[key], value))
+        keyword_fields = [prefix + f.name for f in fields if f.type == "keywords"]
+        if tag_list and keyword_fields:
+            parts.append(Or([Term(k, fold(t)) for k in keyword_fields for t in tag_list]))
+        q = parts[0] if len(parts) == 1 else And(parts) if parts else Every()
+        out: list[tuple[float, dict[str, Any]]] = []
+        with ix.searcher() as searcher:
+            kwargs: dict[str, Any] = {"limit": limit}
+            if not query:
+                kwargs.update(sortedby="mtime", reverse=True)
+            for hit in searcher.search(q, **kwargs):
+                stored = hit.fields()
+                values: dict[str, Any] = {}
+                for f in fields:
+                    raw = stored.get(prefix + f.name)
+                    if f.type == "keywords":
+                        values[f.name] = [t for t in (raw or "").split(",") if t]
+                    elif raw is None:
+                        values[f.name] = None if f.type == "number" else ""
+                    else:
+                        values[f.name] = raw
+                score = float(hit.score) if query else 0.0
+                out.append((score, {
+                    "collection": name,
+                    "kind": "photo",
+                    "path": stored.get("path"),
+                    "filename": stored.get("filename"),
+                    "fields": values,
+                    "score": round(score, 3),
+                }))
+        return out
 
     def summary(self, name: str) -> dict[str, Any]:
         entry = self.get(name)

@@ -1,7 +1,7 @@
 ---
 name: collections
 description: "Créer et alimenter des index whoosh-memory dédiés à un contenu précis (dossiers de fichiers, notes produites par l'agent) puis y chercher."
-version: 0.8.0
+version: 0.10.0
 author: David Orel (dorel14)
 license: MIT
 metadata:
@@ -42,6 +42,19 @@ quand y chercher), des sources (dossiers ou fichiers) et des filtres.
    scan (fichiers indexés, erreurs, fichiers vides).
 5. **Chercher** : `whoosh_collection_search(query="pénalités de retard", collections=["clients-acme"])`.
    Sans `collections`, la recherche porte sur toutes les collections accessibles.
+
+## Collections de photos
+
+1. **Créer** avec `photo_schema` : les champs que le modèle de vision doit remplir pour chaque image.
+   Une fiche d'exemple suffit : `"soft / suggestif / nsfw"` devient une liste de choix, une liste
+   devient des mots-clés, un autre texte devient un champ libre (le texte guide le modèle ; ajouter
+   « etc. » garde la liste ouverte).
+2. **Décrire** : `whoosh_collections(action="index", name=..., limit=50)`. Les images sont décrites par
+   lots ; `action="list"` montre `described`, `cached`, `pending` et `errors`. Relance `index` tant que
+   `pending` n'est pas à 0 (ou laisse une tâche cron le faire).
+3. **Chercher** : `whoosh_collection_search(collections=["lina"], where={"niveau": "soft",
+   "mots_cles": ["plage"]})`, avec ou sans `query`. Le résultat donne le chemin de l'image et ses
+   champs : n'invente pas de valeur qui n'y figure pas.
 
 ## Règles
 

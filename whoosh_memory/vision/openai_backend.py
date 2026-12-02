@@ -34,13 +34,24 @@ class OpenAIVisionBackend:
         self._json_mode = json_mode
 
     def describe(self, image: bytes, mime_type: str) -> VisionResult:
+        content, model = self._complete(image, mime_type, DESCRIBE_PROMPT)
+        return result_from_payload(content, backend=self.name, model=model)
+
+    def describe_raw(
+        self, image: bytes, mime_type: str, *, prompt: str, json_schema: dict | None = None,
+        path: str = "",
+    ) -> tuple[str, str]:
+        """Réponse brute (texte, modèle) à une consigne libre — pour les schémas de photos."""
+        return self._complete(image, mime_type, prompt)
+
+    def _complete(self, image: bytes, mime_type: str, prompt: str) -> tuple[str, str]:
         body: dict = {
             "model": self._model,
             "messages": [
                 {
                     "role": "user",
                     "content": [
-                        {"type": "text", "text": DESCRIBE_PROMPT},
+                        {"type": "text", "text": prompt},
                         {"type": "image_url", "image_url": {"url": data_url(image, mime_type)}},
                     ],
                 }
@@ -68,4 +79,4 @@ class OpenAIVisionBackend:
             raise VisionError(f"backend 'openai' : réponse inattendue {str(data)[:200]}") from exc
         if isinstance(content, list):  # certains serveurs renvoient des blocs
             content = "".join(str(b.get("text", "")) for b in content if isinstance(b, dict))
-        return result_from_payload(content, backend=self.name, model=str(data.get("model") or ""))
+        return content, str(data.get("model") or "")

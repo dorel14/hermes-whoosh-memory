@@ -79,7 +79,8 @@ class MCPVisionBackend:
     # -- arguments --
 
     def build_arguments(
-        self, image: bytes, mime_type: str, path: str = "", *, image_arg: str = ""
+        self, image: bytes, mime_type: str, path: str = "", *, image_arg: str = "",
+        prompt: str = DESCRIBE_PROMPT,
     ) -> dict[str, Any]:
         image_arg = image_arg or self._image_arg or "image"
         args: dict[str, Any] = dict(self._extra)
@@ -98,12 +99,25 @@ class MCPVisionBackend:
                     raise VisionError("mode d'image 'url' : vision_mcp_url_base est vide")
                 args[image_arg] = f"{self._url_base}/{remote.lstrip('/')}"
         if self._prompt_arg:
-            args[self._prompt_arg] = DESCRIBE_PROMPT
+            args[self._prompt_arg] = prompt
         return args
 
     # -- appel --
 
     def describe(self, image: bytes, mime_type: str, *, path: str = "") -> VisionResult:
+        payload, model = self.describe_raw(image, mime_type, prompt=DESCRIBE_PROMPT, path=path)
+        return result_from_payload(payload, backend=self.name, model=model)
+
+    @property
+    def accepts_prompt(self) -> bool:
+        """Faux si l'outil ne prend pas de consigne : seule une légende libre est possible."""
+        return bool(self._prompt_arg)
+
+    def describe_raw(
+        self, image: bytes, mime_type: str, *, prompt: str, json_schema: dict | None = None,
+        path: str = "",
+    ) -> tuple[Any, str]:
+        """Réponse brute (dict, texte) de l'outil MCP à une consigne libre."""
         if not self._image_arg:
             self.build_arguments(image, mime_type, path)  # valide le mode avant tout appel réseau
 
@@ -111,11 +125,12 @@ class MCPVisionBackend:
             image_arg = self._image_arg or _detect_image_arg(
                 await _tool_schema(session, self._tool), self._tool
             )
-            arguments = self.build_arguments(image, mime_type, path, image_arg=image_arg)
+            arguments = self.build_arguments(
+                image, mime_type, path, image_arg=image_arg, prompt=prompt
+            )
             return _result_payload(await session.call_tool(self._tool, arguments))
 
-        payload = self._run(work)
-        return result_from_payload(payload, backend=self.name, model=self._tool)
+        return self._run(work), self._tool
 
     def list_tools(self) -> list[dict[str, Any]]:
         """Outils du serveur : nom, description, paramètres (nom, type, requis)."""

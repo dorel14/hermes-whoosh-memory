@@ -34,7 +34,7 @@ jobs:
             -o .hermes-contract/agent/memory_provider.py
 
       - name: Lint
-        run: ruff check __init__.py whoosh_memory/__init__.py whoosh_memory/provider.py whoosh_memory/tools.py whoosh_memory/skills_index.py whoosh_memory/veille_index.py whoosh_memory/collections.py whoosh_memory/vision tests/
+        run: ruff check __init__.py whoosh_memory/__init__.py whoosh_memory/provider.py whoosh_memory/tools.py whoosh_memory/skills_index.py whoosh_memory/veille_index.py whoosh_memory/collections.py whoosh_memory/photo_schema.py whoosh_memory/photo_index.py whoosh_memory/vision tests/
 
       - name: Tests
         run: pytest -v -rs

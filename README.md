@@ -120,6 +120,48 @@ whoosh_collections(action="create", name="acme",
 Dans une session partagée (un groupe Telegram), l'auteur est relu à **chaque tour** (`on_turn_start`) :
 un message d'un non-admin n'hérite pas des droits de l'admin qui a parlé juste avant.
 
+### Collections de photos (champs au choix)
+
+Une collection créée avec `photo_schema` indexe des images : le backend vision (voir plus bas) décrit
+chaque photo **selon les champs que tu as choisis**, puis la fiche est indexée. Le plus simple est de
+donner une fiche d'exemple :
+
+```
+whoosh_collections(action="create", name="lina", description="Photos de Lina (agent IA)",
+                   paths=["/opt/data/photos/lina"],
+                   photo_schema={"filename": "lina_001.jpg",
+                                 "contexte": "cabine / extérieur / lit / etc.",
+                                 "tenue": "description de la tenue",
+                                 "niveau": "soft / suggestif / sensuel / nsfw",
+                                 "pose": "...", "details": "...",
+                                 "mots_cles": ["hiver", "selfie"],
+                                 "description_courte": "..."})
+```
+
+| Valeur d'exemple | Type déduit | Indexé comme | Filtre `where` |
+|---|---|---|---|
+| `"a / b / c"` (sans « etc. ») | `choice` | valeur exacte | une valeur ou une liste (l'une d'elles) |
+| liste | `keywords` | mots-clés sans accents | un mot ou une liste (tous présents) |
+| nombre | `number` | nombre | valeur ou `{"min": , "max": }` |
+| tout autre texte | `text` (le texte sert d'indication au modèle) | plein texte sans accents | mots cherchés dans le champ |
+
+La forme explicite `{"niveau": {"type": "choice", "values": [...], "description": "..."}}` est aussi
+acceptée. `filename` et `path` sont remplis par le plugin.
+
+- **Description par lots.** `action="index"` décrit au plus `limit` images (réglage `photos_batch_size`,
+  200 par défaut) ; le reste est compté `pending` et traité au passage suivant. En session principale le
+  lot tourne sur un fil dédié (suivi avec `action="list"`) ; une tâche cron le fait directement.
+- **Cache.** Les descriptions sont gardées par empreinte sha256 : une photo renommée ou déplacée n'est pas
+  renvoyée au modèle. Changer de champs (`action="update"`, `photo_schema=...`) relance les descriptions ;
+  ajouter un champ est possible, changer son type est refusé.
+- **Recherche.** `whoosh_collection_search(where={"niveau": "sensuel", "mots_cles": ["hiver"]})`
+  (`query` facultatif) renvoie le chemin et les valeurs des champs. Les collections de photos ne
+  sont jamais injectées avant les tours.
+- Un outil MCP sans paramètre de consigne (`vision_mcp_prompt_arg` vide) renvoie une légende libre : elle
+  va dans le champ texte dont le nom contient « description » et les autres champs restent vides.
+- Le schéma de l'index est déduit avec `SchemaDiscovery` de whoosh-ng quand il est disponible (options de
+  champ natives à partir de whoosh-ng 5.5), sinon construit directement.
+
 ## Index de veille
 
 Un index dédié (`$HERMES_HOME/whoosh-memory/veille/`) reçoit les recherches d'un agent de veille,
