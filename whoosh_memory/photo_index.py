@@ -1,0 +1,355 @@
+"""Index des collections de photos : schéma whoosh dérivé des champs choisis et scan décrit.
+
+Le schéma de l'index est construit à partir des champs définis par l'utilisateur
+(:mod:`photo_schema`) :
+
+- quand ``whoosh_modern`` est importable, on laisse ``SchemaDiscovery.from_sample`` déduire les
+  types d'une fiche d'exemple ; avec whoosh-ng ≥ 5.5 les options ``stored`` /
+  ``text_analyzer`` / ``keyword_options`` sont passées directement, sinon les champs sont
+  reconstruits après coup (même résultat) ;
+- sinon (``whoosh_modern`` absent, ou numpy manquant en 5.4.0), correspondance directe.
+
+Champs dynamiques préfixés ``f_`` : ``choice`` → ``ID`` (filtre exact), ``keywords`` →
+``KEYWORD`` (virgules, minuscules), ``text`` → ``TEXT`` sans accents, ``number`` →
+``NUMERIC(float)``. Tous stockés, pour renvoyer les valeurs dans les résultats.
+
+Le scan ne décrit que les images nouvelles ou dont le schéma a changé ; les descriptions sont
+mises en cache par empreinte sha256 (``descriptions.json``) : un fichier renommé ou déplacé n'est
+pas renvoyé au modèle. ``limit`` borne le nombre d'appels au modèle par passage ; le reste est
+signalé ``pending`` et traité au passage suivant.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import time
+from pathlib import Path
+from typing import Any, Callable, Iterable, Optional
+
+from .photo_schema import PhotoField, schema_hash, validate_values
+
+logger = logging.getLogger(__name__)
+
+__all__ = [
+    "PHOTO_EXTENSIONS",
+    "FIELD_PREFIX",
+    "build_index_schema",
+    "fields_from_entry",
+    "photo_document",
+    "scan_photos",
+]
+
+PHOTO_EXTENSIONS = (
+    ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".heic",
+)
+FIELD_PREFIX = "f_"
+_COMMIT_EVERY = 10
+_LOCK_TIMEOUT = 10.0
+
+
+def _analyzer():
+    from whoosh.analysis import CharsetFilter, StandardAnalyzer
+    from whoosh.support.charset import accent_map
+
+    return StandardAnalyzer() | CharsetFilter(accent_map)
+
+
+def _fixed_fields() -> dict[str, Any]:
+    from whoosh.fields import ID, NUMERIC, TEXT
+
+    return {
+        "doc_id": ID(stored=True, unique=True),
+        "path": ID(stored=True),
+        "filename": TEXT(stored=True, analyzer=_analyzer(), field_boost=1.5),
+        "sha256": ID(stored=True),
+        "mtime": NUMERIC(int, bits=64, stored=True, sortable=True),
+        "kind": ID(stored=True),
+        "content": TEXT(stored=True, analyzer=_analyzer()),
+        "described_by": ID(stored=True),
+    }
+
+
+_KEYWORD_OPTIONS = {"commas": True, "lowercase": True, "scorable": True}
+
+
+def _sample_value(f: PhotoField) -> Any:
+    return {"keywords": ["exemple"], "number": 1.5}.get(f.type, "exemple de texte")
+
+
+def _direct_field(f: PhotoField) -> Any:
+    from whoosh.fields import ID, KEYWORD, NUMERIC, TEXT
+
+    if f.type == "choice":
+        return ID(stored=True)
+    if f.type == "keywords":
+        return KEYWORD(stored=True, **_KEYWORD_OPTIONS)
+    if f.type == "number":
+        return NUMERIC(float, stored=True)
+    return TEXT(stored=True, analyzer=_analyzer())
+
+
+def _finish(field: Any) -> Any:
+    """Champ déduit par whoosh-ng 5.4.0 (options par défaut) → champ prêt à indexer."""
+    from whoosh.fields import KEYWORD, NUMERIC, TEXT
+
+    if isinstance(field, type):
+        field = field()
+    if isinstance(field, TEXT):
+        return TEXT(stored=True, analyzer=_analyzer())
+    if isinstance(field, KEYWORD):
+        return KEYWORD(stored=True, **_KEYWORD_OPTIONS)
+    if isinstance(field, NUMERIC):
+        return NUMERIC(float, stored=True)  # 5.4.0 déduit NUMERIC() entier pour 1.5
+    return field
+
+
+def _discovered_fields(fields: list[PhotoField]) -> Optional[dict[str, Any]]:
+    """Types déduits par ``SchemaDiscovery`` ; ``None`` si ``whoosh_modern`` est inutilisable."""
+    try:
+        from whoosh_modern.schema_discovery import SchemaDiscovery
+    except Exception as exc:  # absent, ou dépendance manquante (numpy en 5.4.0)
+        logger.debug("whoosh-memory: SchemaDiscovery indisponible (%s), schéma direct", exc)
+        return None
+    sample = {FIELD_PREFIX + f.name: _sample_value(f) for f in fields}
+    overrides = {FIELD_PREFIX + f.name: _direct_field(f) for f in fields if f.type == "choice"}
+    try:
+        schema = SchemaDiscovery.from_sample(
+            [sample],
+            overrides=overrides,
+            stored=True,
+            text_analyzer=_analyzer(),
+            keyword_options=_KEYWORD_OPTIONS,
+        )
+        return {name: schema[name] for name in schema.names()}
+    except TypeError:  # whoosh-ng ≤ 5.4 : ni options de champ ni ``overrides``
+        pass
+    except Exception as exc:
+        logger.debug("whoosh-memory: SchemaDiscovery a échoué (%s), schéma direct", exc)
+        return None
+    try:
+        schema = SchemaDiscovery.from_sample([sample])
+        found = {name: _finish(schema[name]) for name in schema.names()}
+        found.update(overrides)
+        return found
+    except Exception as exc:
+        logger.debug("whoosh-memory: SchemaDiscovery a échoué (%s), schéma direct", exc)
+        return None
+
+
+def build_index_schema(fields: list[PhotoField]) -> Any:
+    """Schéma whoosh d'une collection de photos (champs fixes + ``f_<nom>``)."""
+    from whoosh.fields import Schema
+
+    dynamic = _discovered_fields(fields)
+    if dynamic is None:
+        dynamic = {FIELD_PREFIX + f.name: _direct_field(f) for f in fields}
+    return Schema(**_fixed_fields(), **dynamic)
+
+
+def field_for(f: PhotoField) -> Any:
+    """Champ whoosh d'un champ ajouté après coup (``writer.add_field``)."""
+    built = build_index_schema([f])
+    return built[FIELD_PREFIX + f.name]
+
+
+def fields_from_entry(entry: dict[str, Any]) -> list[PhotoField]:
+    return [
+        PhotoField(
+            name=d["name"], type=d["type"], description=d.get("description", ""),
+            values=list(d.get("values") or []),
+        )
+        for d in entry.get("fields") or []
+    ]
+
+
+def photo_document(
+    path: str, sha: str, mtime: int, values: dict[str, Any], fields: list[PhotoField],
+    described_by: str,
+) -> dict[str, Any]:
+    doc: dict[str, Any] = {
+        "doc_id": "photo:" + hashlib.sha256(path.encode()).hexdigest()[:16],
+        "path": path,
+        "filename": Path(path).name,
+        "sha256": sha,
+        "mtime": int(mtime),
+        "kind": "photo",
+        "described_by": described_by,
+    }
+    parts = [Path(path).stem.replace("_", " ").replace("-", " ")]
+    for f in fields:
+        value = values.get(f.name)
+        key = FIELD_PREFIX + f.name
+        if f.type == "keywords":
+            if value:
+                doc[key] = ",".join(value)
+                parts.append(" ".join(value))
+        elif f.type == "number":
+            if isinstance(value, (int, float)):
+                doc[key] = float(value)
+        elif value:
+            doc[key] = str(value)
+            parts.append(str(value))
+    doc["content"] = "\n".join(p for p in parts if p)
+    return doc
+
+
+def _sha256(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_json(path: Path, data: dict[str, Any]) -> None:
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
+Describer = Callable[[str, list[PhotoField]], tuple[Any, str]]
+
+
+def scan_photos(
+    ix: Any,
+    folder: Path,
+    files: Iterable[tuple[str, list[int]]],
+    fields: list[PhotoField],
+    describe: Optional[Describer],
+    *,
+    limit: int = 200,
+    full: bool = False,
+    variant: str = "",
+    progress: Any = None,
+) -> dict[str, Any]:
+    """Indexe les photos ; ``describe(path, fields) -> (réponse brute, modèle)``.
+
+    ``describe`` à ``None`` (aucun backend vision) : seules les descriptions en cache sont
+    indexées, le reste est compté ``pending``. ``variant`` (consigne de la collection) entre dans
+    l'empreinte des descriptions : la changer relance les descriptions.
+    """
+    shash = schema_hash(fields)
+    if variant.strip():
+        shash += ":" + hashlib.sha256(variant.encode("utf-8")).hexdigest()[:8]
+    manifest_path = folder / "manifest.json"
+    cache_path = folder / "descriptions.json"
+    manifest = {} if full else _read_json(manifest_path)
+    cache = _read_json(cache_path)
+    current = dict(files)
+    removed = [p for p in manifest if p not in current]
+    todo = [
+        p for p, stamp in current.items()
+        if not isinstance(manifest.get(p), dict)
+        or manifest[p].get("stamp") != stamp
+        or manifest[p].get("schema") != shash
+    ]
+    stats = {
+        "files": len(current), "indexed": 0, "described": 0, "cached": 0, "errors": 0,
+        "removed": 0, "pending": 0, "warnings": [],
+    }
+    start = time.time()
+    if not (todo or removed or full):
+        stats["seconds"] = 0.0
+        return stats
+
+    calls = 0
+    writer = None
+    if progress is not None:
+        progress.start(len(todo), unit="photos")
+
+    def open_writer():
+        return ix.writer(timeout=_LOCK_TIMEOUT, delay=0.1)
+
+    def checkpoint() -> None:
+        nonlocal writer
+        if writer is not None:
+            writer.commit()
+            writer = None
+        _write_json(manifest_path, manifest)
+        _write_json(cache_path, cache)
+
+    try:
+        writer = open_writer()
+        if full:
+            from whoosh.query import Term
+
+            writer.delete_by_query(Term("kind", "photo"))
+        for path in removed:
+            writer.delete_by_term("path", path)
+            manifest.pop(path, None)
+            stats["removed"] += 1
+        pending_since_commit = 0
+        for path in todo:
+            if progress is not None:
+                progress.step(current=Path(path).name)
+            stamp = current[path]
+            previous = manifest.get(path) if isinstance(manifest.get(path), dict) else {}
+            try:
+                if previous.get("stamp") == stamp and previous.get("sha"):
+                    sha = str(previous["sha"])
+                else:
+                    sha = _sha256(path)
+            except OSError:
+                stats["errors"] += 1
+                continue
+            cached = cache.get(sha)
+            if isinstance(cached, dict) and cached.get("schema") == shash:
+                values, model = cached.get("values") or {}, str(cached.get("model") or "")
+                stats["cached"] += 1
+            else:
+                if describe is None or calls >= limit:
+                    stats["pending"] += 1
+                    continue
+                calls += 1
+                try:
+                    raw, model = describe(path, fields)
+                except Exception as exc:  # erreur réseau / modèle : on réessaiera au prochain scan
+                    stats["errors"] += 1
+                    if len(stats["warnings"]) < 5:
+                        stats["warnings"].append(f"{Path(path).name} : {exc}")
+                    continue
+                values, problems = validate_values(raw, fields)
+                if problems and len(stats["warnings"]) < 5:
+                    stats["warnings"].append(f"{Path(path).name} : {'; '.join(problems)}")
+                cache[sha] = {"schema": shash, "values": values, "model": model,
+                              "at": int(time.time())}
+                stats["described"] += 1
+            if writer is None:
+                writer = open_writer()
+            writer.update_document(
+                **photo_document(path, sha, stamp[0] // 1_000_000_000, values, fields, model)
+            )
+            manifest[path] = {"stamp": stamp, "sha": sha, "schema": shash}
+            stats["indexed"] += 1
+            pending_since_commit += 1
+            if pending_since_commit >= _COMMIT_EVERY:
+                checkpoint()
+                pending_since_commit = 0
+        checkpoint()
+    except Exception:
+        if writer is not None:
+            writer.cancel()
+        _write_json(cache_path, cache)  # les descriptions payées ne sont pas perdues
+        if progress is not None:
+            progress.fail("interrompu par une erreur")
+        raise
+    stats["seconds"] = round(time.time() - start, 2)
+    if not stats["warnings"]:
+        stats.pop("warnings")
+    if progress is not None:
+        progress.finish({k: v for k, v in stats.items() if k != "warnings"})
+    return stats
+
+
+def default_extensions() -> list[str]:
+    return sorted(PHOTO_EXTENSIONS)

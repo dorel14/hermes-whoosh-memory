@@ -38,6 +38,8 @@ from agent.memory_provider import (
 from . import vision
 from .collections import CollectionError, Collections
 from .config import load_config
+from .photo_jobs import make_describer
+from .progress import Progress
 from .search import _meta_matches, whoosh_search
 from .skills_index import SkillsIndex, default_disabled_skills, default_skills_dirs
 from .tools import whoosh_add, whoosh_forget, whoosh_open, whoosh_stats
@@ -107,6 +109,8 @@ class WhooshMemoryProvider(MemoryProvider):
         # Collections : index nommés créés à la demande (admin ou agent autorisé).
         self._collections: Optional[Collections] = None
         self._collections_lock = threading.Lock()
+        self._photo_jobs: dict[str, threading.Thread] = {}
+        self._photo_jobs_lock = threading.Lock()
         self._agent_context = "primary"
         self._user_id = ""
         self._turn_author_id = ""
@@ -342,7 +346,9 @@ class WhooshMemoryProvider(MemoryProvider):
     def _refresh_skills(self, *, full: bool = False) -> dict[str, int]:
         """Scan incrémental (appelant : tient ``_skills_lock``)."""
         assert self._skills is not None
-        stats = self._skills.scan(full=full)
+        stats = self._skills.scan(
+            full=full, progress=Progress(self._data_dir, "skills", "Index des skills")
+        )
         self._skills_checked_at = time.monotonic()
         if stats.get("indexed") or stats.get("removed"):
             logger.info("whoosh-memory: skills réindexés %s", stats)
@@ -372,7 +378,12 @@ class WhooshMemoryProvider(MemoryProvider):
             lines = []
             for name in names[:12]:
                 try:
-                    lines.append(f"- {name} : {self._collections.get(name)['description'][:160]}")
+                    entry = self._collections.get(name)
+                    line = f"- {name} : {entry['description'][:160]}"
+                    if entry.get("kind") == "photos":
+                        champs = ", ".join(f["name"] for f in entry.get("fields") or [])
+                        line += f" (photos ; filtres where : {champs})"
+                    lines.append(line)
                 except CollectionError:
                     continue
             block += (
@@ -429,7 +440,9 @@ class WhooshMemoryProvider(MemoryProvider):
             return "", 0
         try:
             names = [
-                n for n in self._visible_collections() if self._collections.get(n).get("recall")
+                n for n in self._visible_collections()
+                if self._collections.get(n).get("recall")
+                and self._collections.get(n).get("kind") != "photos"
             ]
             if not names:
                 return "", 0
@@ -703,7 +716,9 @@ class WhooshMemoryProvider(MemoryProvider):
                     "Gère les collections (index dédiés à un contenu précis). action=list : "
                     "collections et état ; create / update : définir nom, description, dossiers "
                     "sources, filtres ; index : (ré)indexer les sources ; drop : supprimer "
-                    "(confirm = nom). Voir le skill whoosh-memory:collections."
+                    "(confirm = nom). Collection de photos : donner photo_schema (champs à "
+                    "remplir par le modèle de vision) ; index décrit les images par lots. "
+                    "Voir le skill whoosh-memory:collections."
                 ),
                 "parameters": {
                     "type": "object",
@@ -722,6 +737,35 @@ class WhooshMemoryProvider(MemoryProvider):
                         "recall": {"type": "boolean"},
                         "private": {"type": "boolean"},
                         "full": {"type": "boolean"},
+                        "photo_schema": {
+                            "type": "object",
+                            "description": (
+                                "Champs d'une collection de photos : fiche d'exemple "
+                                "({\"niveau\": \"soft / suggestif / nsfw\", \"mots_cles\": [], "
+                                "\"description_courte\": \"...\"}) ou forme explicite "
+                                "{nom: {type: text|choice|keywords|number, values, description}}."
+                            ),
+                        },
+                        "prompt": {
+                            "type": "string",
+                            "description": (
+                                "Photos : consigne propre à la collection (contexte, style). "
+                                "{champs} est remplacé par la liste des champs."
+                            ),
+                        },
+                        "prompt_mode": {
+                            "type": "string",
+                            "enum": ["complete", "replace"],
+                            "description": (
+                                "complete : consigne + consignes des champs (défaut) ; replace : "
+                                "consigne seule (petit modèle en texte libre)."
+                            ),
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "index (photos) : nombre maximal d'images à décrire.",
+                        },
                         "confirm": {"type": "string"},
                     },
                     "required": ["action"],
@@ -751,7 +795,9 @@ class WhooshMemoryProvider(MemoryProvider):
                 "name": "whoosh_collection_search",
                 "description": (
                     "Cherche dans une ou plusieurs collections (toutes celles accessibles si "
-                    "collections est omis). Renvoie fichier ou note, extrait et score."
+                    "collections est omis). Renvoie fichier ou note, extrait et score ; pour une "
+                    "collection de photos, chemin et valeurs des champs. where filtre les champs "
+                    "des photos (query alors facultatif)."
                 ),
                 "parameters": {
                     "type": "object",
@@ -759,9 +805,17 @@ class WhooshMemoryProvider(MemoryProvider):
                         "query": {"type": "string"},
                         "collections": {"type": "array", "items": {"type": "string"}},
                         "tags": {"type": "array", "items": {"type": "string"}},
+                        "where": {
+                            "type": "object",
+                            "description": (
+                                "Photos : {champ: valeur}. choice : valeur exacte ou liste (l'une "
+                                "d'elles) ; keywords : mot ou liste (tous) ; number : nombre ou "
+                                "{min, max} ; text : mots cherchés dans ce champ."
+                            ),
+                        },
                         "limit": {"type": "integer", "minimum": 1, "maximum": 20},
                     },
-                    "required": ["query"],
+                    "required": [],
                     "additionalProperties": False,
                 },
             },
@@ -1010,12 +1064,19 @@ class WhooshMemoryProvider(MemoryProvider):
             if unknown:
                 return {"error": f"collection inconnue ou inaccessible : {', '.join(unknown)}"}
             limit = min(max(int(args.get("limit", 5)), 1), 20)
+            where = args.get("where") or {}
+            if not isinstance(where, dict):
+                return {"error": "where doit être un objet {champ: valeur}"}
+            if not str(args.get("query") or "").strip() and not where:
+                return {"error": "query ou where est obligatoire"}
             with self._collections_lock:
                 results = colls.search(
                     str(args.get("query") or ""),
                     names=wanted or visible,
                     tags=args.get("tags") or [],
                     limit=limit,
+                    where=where,
+                    explicit=bool(wanted),
                 )
             return {"results": results}
 
@@ -1057,9 +1118,14 @@ class WhooshMemoryProvider(MemoryProvider):
                     recall=bool(args.get("recall", False)),
                     private=bool(args.get("private", False)),
                     created_by=self._turn_author_id or self._platform,
+                    photo_schema=args.get("photo_schema"),
+                    prompt=str(args.get("prompt") or ""),
+                    prompt_mode=str(args.get("prompt_mode") or "complete"),
                 )
             if created["sources"]:
-                created["scan"] = self._scan_collection(name, full=False)
+                created["scan"] = self._scan_collection(
+                    name, full=False, limit=args.get("limit")
+                )
             return created
         if action == "update":
             with self._collections_lock:
@@ -1072,21 +1138,71 @@ class WhooshMemoryProvider(MemoryProvider):
                     exclude=args.get("exclude"),
                     recall=args.get("recall"),
                     private=args.get("private"),
+                    photo_schema=args.get("photo_schema"),
+                    prompt=args.get("prompt"),
+                    prompt_mode=args.get("prompt_mode"),
                 )
         if action == "index":
             colls.get(name)  # erreur claire si inconnue
-            return self._scan_collection(name, full=bool(args.get("full", False)))
+            return self._scan_collection(
+                name, full=bool(args.get("full", False)), limit=args.get("limit")
+            )
         return {"error": f"action inconnue : {action!r}"}
 
-    def _scan_collection(self, name: str, *, full: bool) -> dict[str, Any]:
+    def _scan_collection(self, name: str, *, full: bool, limit: Any = None) -> dict[str, Any]:
         """Session principale : scan en arrière-plan ; cron / sous-agent : scan immédiat."""
         assert self._collections is not None
         colls = self._collections
+        if colls.get(name).get("kind") == "photos":
+            return self._scan_photos(name, full=full, limit=limit)
+        progress = self._collection_progress(name)
         if self._writes_enabled and self._worker is not None:
-            self._submit(lambda: colls.scan(name, full=full), lock=self._collections_lock)
+            self._submit(
+                lambda: colls.scan(name, full=full, progress=progress), lock=self._collections_lock
+            )
             return {"queued": True, "hint": "suivre l'avancement avec action=list (last_scan)"}
         with self._collections_lock:
-            return colls.scan(name, full=full)
+            return colls.scan(name, full=full, progress=progress)
+
+    def _collection_progress(self, name: str) -> Progress:
+        return Progress(self._data_dir, f"collection-{name}", f"Collection {name}")
+
+    def _scan_photos(self, name: str, *, full: bool, limit: Any) -> dict[str, Any]:
+        """Description des photos : thread dédié en session principale (hors file d'écriture,
+        car un lot peut durer longtemps), immédiat en cron / sous-agent."""
+        assert self._collections is not None
+        colls = self._collections
+        default = int(self._config.get("photos_batch_size", 200))
+        batch = default if limit is None else max(0, int(limit))
+        describe, notes = make_describer(self._config, self._hermes_home, colls.get(name))
+
+        def run() -> dict[str, Any]:
+            try:
+                return colls.scan(
+                    name, full=full, describe=describe, limit=batch,
+                    progress=self._collection_progress(name),
+                )
+            except Exception as exc:
+                logger.warning("whoosh-memory: scan photos %s échoué: %s", name, exc)
+                return {"error": str(exc)}
+
+        if not (self._writes_enabled and self._worker is not None):
+            out = run()
+            return {**out, "notes": notes} if notes else out
+        with self._photo_jobs_lock:
+            running = self._photo_jobs.get(name)
+            if running is not None and running.is_alive():
+                return {"running": True, "hint": "un lot est déjà en cours (action=list)"}
+            job = spawn_context_thread(run, name=f"whoosh-memory-photos-{name}")
+            self._photo_jobs[name] = job
+            job.start()
+        out: dict[str, Any] = {
+            "queued": True, "limit": batch,
+            "hint": "suivre l'avancement avec action=list (last_scan : described, pending)",
+        }
+        if notes:
+            out["notes"] = notes
+        return out
 
     # -- vision --------------------------------------------------------------------
 
@@ -1214,6 +1330,14 @@ class WhooshMemoryProvider(MemoryProvider):
                 "default": 1500,
                 "minimum": 200,
                 "maximum": 10000,
+            },
+            {
+                "key": "photos_batch_size",
+                "description": "Collections de photos : images décrites au plus par passage.",
+                "type": "integer",
+                "default": 200,
+                "minimum": 1,
+                "maximum": 100000,
             },
             {
                 "key": "veille_index",

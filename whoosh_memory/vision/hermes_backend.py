@@ -60,6 +60,16 @@ class HermesVisionBackend:
         return self._llm
 
     def describe(self, image: bytes, mime_type: str) -> VisionResult:
+        payload, model = self.describe_raw(
+            image, mime_type, prompt=DESCRIBE_PROMPT, json_schema=RESULT_SCHEMA
+        )
+        return result_from_payload(payload, backend=self.name, model=model)
+
+    def describe_raw(
+        self, image: bytes, mime_type: str, *, prompt: str, json_schema: dict | None = None,
+        path: str = "",
+    ) -> tuple[Any, str]:
+        """Réponse brute (dict validé ou texte, modèle) à une consigne et un schéma libres."""
         try:
             from agent.plugin_llm import PluginLlmImageInput
 
@@ -68,9 +78,9 @@ class HermesVisionBackend:
             image_block = {"type": "image", "data": image, "mime_type": mime_type}
         try:
             result = self._client().complete_structured(
-                instructions=DESCRIBE_PROMPT,
+                instructions=prompt,
                 input=[image_block],
-                json_schema=RESULT_SCHEMA,
+                json_schema=json_schema or RESULT_SCHEMA,
                 schema_name="photo_description",
                 task=AUX_TASK_KEY,
                 timeout=self._timeout,
@@ -83,5 +93,4 @@ class HermesVisionBackend:
         payload = getattr(result, "parsed", None)
         if payload is None:
             payload = getattr(result, "text", None) or getattr(result, "raw_text", None)
-        model = str(getattr(result, "model", "") or "")
-        return result_from_payload(payload, backend=self.name, model=model)
+        return payload, str(getattr(result, "model", "") or "")

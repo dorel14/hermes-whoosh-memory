@@ -360,8 +360,11 @@ class SkillsIndex:
 
     # -- scan --
 
-    def scan(self, *, full: bool = False) -> dict[str, int]:
-        """Réindexe les skills nouveaux ou modifiés, retire les disparus."""
+    def scan(self, *, full: bool = False, progress: Any = None) -> dict[str, int]:
+        """Réindexe les skills nouveaux ou modifiés, retire les disparus.
+
+        ``progress`` (:class:`progress.Progress`) reçoit l'avancement skill par skill.
+        """
         current = self._discover()
         previous = {} if full else self._manifest
         changed = [k for k, v in current.items() if previous.get(k, {}).get("files") != v["files"]]
@@ -370,6 +373,8 @@ class SkillsIndex:
         if not changed and not removed and not full:
             return stats
 
+        if progress is not None:
+            progress.start(len(changed), unit="skills")
         writer = self._ix.writer()
         try:
             if full:
@@ -384,6 +389,8 @@ class SkillsIndex:
                     stats["removed"] += 1
             for key in changed:
                 entry = current[key]
+                if progress is not None:
+                    progress.step(current=Path(entry["skill_md"]).parent.name)
                 old_name = self._manifest.get(key, {}).get("name")
                 if old_name:
                     writer.delete_by_term("skill", old_name)
@@ -420,10 +427,14 @@ class SkillsIndex:
             if full:
                 self._manifest = {k: v for k, v in self._manifest.items() if k in current}
             writer.commit()
-        except Exception:
+        except Exception as exc:
             writer.cancel()
+            if progress is not None:
+                progress.fail(str(exc))
             raise
         self._save_manifest()
+        if progress is not None:
+            progress.finish(stats)
         return stats
 
     # -- recherche --

@@ -120,6 +120,52 @@ whoosh_collections(action="create", name="acme",
 Dans une session partagée (un groupe Telegram), l'auteur est relu à **chaque tour** (`on_turn_start`) :
 un message d'un non-admin n'hérite pas des droits de l'admin qui a parlé juste avant.
 
+### Collections de photos (champs au choix)
+
+Une collection créée avec `photo_schema` indexe des images : le backend vision (voir plus bas) décrit
+chaque photo **selon les champs que tu as choisis**, puis la fiche est indexée. Le plus simple est de
+donner une fiche d'exemple :
+
+```
+whoosh_collections(action="create", name="lina", description="Photos de Lina (agent IA)",
+                   paths=["/opt/data/photos/lina"],
+                   photo_schema={"filename": "lina_001.jpg",
+                                 "contexte": "cabine / extérieur / lit / etc.",
+                                 "tenue": "description de la tenue",
+                                 "niveau": "soft / suggestif / sensuel / nsfw",
+                                 "pose": "...", "details": "...",
+                                 "mots_cles": ["hiver", "selfie"],
+                                 "description_courte": "..."})
+```
+
+| Valeur d'exemple | Type déduit | Indexé comme | Filtre `where` |
+|---|---|---|---|
+| `"a / b / c"` (sans « etc. ») | `choice` | valeur exacte | une valeur ou une liste (l'une d'elles) |
+| liste | `keywords` | mots-clés sans accents | un mot ou une liste (tous présents) |
+| nombre | `number` | nombre | valeur ou `{"min": , "max": }` |
+| tout autre texte | `text` (le texte sert d'indication au modèle) | plein texte sans accents | mots cherchés dans le champ |
+
+La forme explicite `{"niveau": {"type": "choice", "values": [...], "description": "..."}}` est aussi
+acceptée. `filename` et `path` sont remplis par le plugin.
+
+- **Description par lots.** `action="index"` décrit au plus `limit` images (réglage `photos_batch_size`,
+  200 par défaut) ; le reste est compté `pending` et traité au passage suivant. En session principale le
+  lot tourne sur un fil dédié (suivi avec `action="list"`) ; une tâche cron le fait directement.
+- **Cache.** Les descriptions sont gardées par empreinte sha256 : une photo renommée ou déplacée n'est pas
+  renvoyée au modèle. Changer de champs (`action="update"`, `photo_schema=...`) relance les descriptions ;
+  ajouter un champ est possible, changer son type est refusé.
+- **Recherche.** `whoosh_collection_search(where={"niveau": "sensuel", "mots_cles": ["hiver"]})`
+  (`query` facultatif) renvoie le chemin et les valeurs des champs. Les collections de photos ne
+  sont jamais injectées avant les tours.
+- Un outil MCP sans paramètre de consigne (`vision_mcp_prompt_arg` vide) renvoie une légende libre : elle
+  va dans le champ texte dont le nom contient « description » et les autres champs restent vides.
+- **Consigne de la collection** (`prompt`) : contexte ou style donné au modèle (« Lina est un agent IA,
+  décris en français »). `prompt_mode="complete"` (défaut) la place avant les consignes des champs ;
+  `"replace"` l'envoie seule, pour un petit modèle comme moondream qui répond en texte libre.
+  `{champs}` est remplacé par la liste des champs. Changer la consigne relance les descriptions.
+- Le schéma de l'index est déduit avec `SchemaDiscovery` de whoosh-ng quand il est disponible (options de
+  champ natives à partir de whoosh-ng 5.5), sinon construit directement.
+
 ## Index de veille
 
 Un index dédié (`$HERMES_HOME/whoosh-memory/veille/`) reçoit les recherches d'un agent de veille,
@@ -143,6 +189,30 @@ toolset `memory` activé** pour que les outils du plugin lui soient proposés. E
 > source pertinente, appelle `whoosh_veille_add` avec l'URL, un titre, un résumé de 2 à 5 phrases
 > écrit avec tes mots, 2 à 4 thèmes courts et la date de publication si tu la connais.
 
+## Onglet du dashboard
+
+Le plugin ajoute une entrée **Whoosh Memory** dans la section « Plugins » du menu du dashboard
+(comme Kanban ou Achievements) :
+
+- **Indexations** : nombre de documents des index mémoire, skills et veille, et une barre d'avancement
+  par tâche en cours (index des skills, scan d'une collection, description de photos), avec l'élément en
+  cours et le temps restant estimé, que la tâche ait été lancée depuis l'onglet, par l'agent ou par cron ;
+
+- liste des collections, avec le dernier passage (images décrites, en cache, en attente, erreurs),
+  boutons **Indexer**, **Tout reconstruire**, **Modifier**, **Supprimer** ;
+- création et modification d'une collection : type (photos ou fichiers), description, champs (JSON),
+  consigne et mode de consigne, visibilité ;
+- **navigateur de dossiers du serveur** : on parcourt les racines autorisées (`HERMES_HOME` et
+  `collections_allowed_roots`), on voit le nombre d'images de chaque dossier et un aperçu, puis
+  « Choisir ce dossier » ;
+- une bulle d'aide (« ? » ou survol) sur chaque champ et chaque bouton.
+
+L'onglet apparaît quand le plugin est activé pour le profil affiché par le dashboard
+(`hermes plugins enable whoosh-memory`). Après une installation ou une mise à jour, recharger la liste
+avec `curl http://127.0.0.1:9119/api/dashboard/plugins/rescan` ou redémarrer le dashboard. Les routes
+(`/api/plugins/whoosh-memory/...`) sont protégées par l'authentification du dashboard et ne lisent rien
+en dehors des racines autorisées.
+
 ## Backend vision (pour les photos)
 
 Le modèle qui décrit les photos se choisit avec `vision_backend`, dans le formulaire du dashboard
@@ -152,7 +222,7 @@ ou dans `hermes memory setup`. Les champs qui ne concernent pas le backend chois
 |---|---|---|
 | `none` (défaut) | Désactivé : aucune image n'est envoyée nulle part | — |
 | `hermes` | Le modèle vision de Hermes, via la tâche auxiliaire `whoosh_memory_vision` (hérite de `auxiliary.vision`, modifiable dans l'écran des modèles auxiliaires) | Hériter du réglage vision demande `plugins.entries.whoosh-memory.llm.allow_task_override: true` |
-| `mcp` | Un outil d'un serveur MCP (ex. moondream), en SSE ou en streamable HTTP | `vision_mcp_server` : un serveur **déjà déclaré dans Hermes** (URL, transport et en-têtes repris, jeton compris), ou `manuel` avec `vision_mcp_url` et `vision_mcp_transport`. Puis `vision_mcp_tool`, `vision_mcp_image_arg` (vide : détection automatique), `vision_mcp_image_mode` (`base64`, `data_url`, `path`, `url`), `vision_mcp_prompt_arg`, `vision_mcp_extra_args` (JSON), `vision_mcp_path_map` et `vision_mcp_url_base` |
+| `mcp` | Un outil d'un serveur MCP (ex. moondream), en SSE ou en streamable HTTP | `vision_mcp_server` : un serveur **déjà déclaré dans Hermes** (URL, transport et en-têtes repris, jeton compris), ou `manuel` avec `vision_mcp_url` et `vision_mcp_transport`. Puis `vision_mcp_tool`, `vision_mcp_image_arg` (vide : détection automatique), `vision_mcp_image_mode` (`base64`, `data_url`, `path`, `url`), `vision_mcp_prompt_arg` (nom du paramètre qui reçoit la consigne), `vision_mcp_prompt` (texte de la consigne par défaut), `vision_mcp_extra_args` (JSON), `vision_mcp_path_map` et `vision_mcp_url_base` |
 | `openai` | Une API compatible OpenAI (`/chat/completions` avec images) : Ollama, LM Studio, vLLM, cloud | `vision_openai_base_url`, `vision_openai_model`, `vision_openai_json_mode` |
 
 Avec un serveur MCP déclaré dans Hermes, rien d'autre n'est à saisir : l'outil `whoosh_vision_mcp_list` liste
