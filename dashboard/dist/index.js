@@ -108,6 +108,11 @@
     lot: "Nombre d'images à décrire pour le prochain passage (vide : réglage photos_batch_size).",
     create: "Créer la collection puis lancer un premier passage en arrière-plan ; suis l'avancement dans la liste.",
     save: "Enregistrer les modifications. Pense à relancer « Indexer » ensuite.",
+    indexing: "Avancement des indexations en arrière-plan : index des skills (au démarrage et quand un skill change), scans des collections et descriptions de photos, qu'ils soient lancés ici, par l'agent ou par une tâche cron. Mise à jour toutes les 1,5 s pendant un travail.",
+    progress_row: "Barre : éléments traités sur le total de ce passage. « reste ≈ » est une estimation d'après la vitesse actuelle. « interrompu » : la tâche ne donne plus de nouvelles (redémarrage de la passerelle…) ; relance l'indexation, le travail déjà fait est conservé.",
+    idx_memory: "Conversations et entrées MEMORY.md / USER.md indexées (morceaux de texte).",
+    idx_skills: "Morceaux de skills indexés (SKILL.md et annexes), utilisés par whoosh_skill_search.",
+    idx_veille: "Articles de veille enregistrés par l'agent (whoosh_veille_add).",
     backend: "Le modèle de vision se règle dans Configuration › Mémoire (vision_backend) : Hermes, serveur MCP (ex. moondream) ou API compatible OpenAI."
   };
 
@@ -326,6 +331,89 @@
             busy ? "…" : edit ? "Enregistrer" : "Créer et indexer"))));
   }
 
+  // -- avancement des indexations -------------------------------------------
+
+  function duration(sec) {
+    sec = Math.max(0, Math.round(sec));
+    if (sec < 60) return sec + " s";
+    if (sec < 3600) return Math.floor(sec / 60) + " min " + (sec % 60) + " s";
+    return Math.floor(sec / 3600) + " h " + Math.floor((sec % 3600) / 60) + " min";
+  }
+
+  function resultText(job) {
+    var r = job.result || {};
+    var parts = [];
+    ["indexed", "described", "cached", "pending", "removed", "errors"].forEach(function (k) {
+      if (r[k]) parts.push(r[k] + " " + ({ indexed: "indexé(s)", described: "décrite(s)", cached: "en cache",
+        pending: "en attente", removed: "retiré(s)", errors: "erreur(s)" })[k]);
+    });
+    return parts.length ? parts.join(", ") : "rien à faire";
+  }
+
+  function ProgressRow(props) {
+    var j = props.job;
+    var now = Date.now() / 1000;
+    var total = j.total || 0, done = Math.min(j.done || 0, total || j.done || 0);
+    var pct = total ? Math.round((done / total) * 100) : (j.state === "done" ? 100 : 0);
+    var elapsed = (j.updated_at || now) - (j.started_at || now);
+    var eta = j.state === "running" && done > 0 && total > done ? (elapsed / done) * (total - done) : null;
+    var color = j.state === "error" || j.state === "stale" ? "bg-destructive"
+      : j.state === "done" ? "bg-emerald-500" : "bg-primary";
+    var status = j.state === "running" ? done + " / " + total + " " + (j.unit || "") +
+        (eta !== null ? " · reste ≈ " + duration(eta) : "") +
+        (j.current ? " · " + j.current : "")
+      : j.state === "done" ? "terminé il y a " + duration(now - (j.updated_at || now)) + " · " + resultText(j) +
+        " · durée " + duration(elapsed)
+      : j.state === "stale" ? "interrompu (plus de nouvelles depuis " + duration(now - (j.updated_at || now)) + ") à " + done + " / " + total
+      : "erreur : " + (j.error || "inconnue");
+    return h("div", { className: "flex flex-col gap-1", title: HELP.progress_row },
+      h("div", { className: "flex items-center justify-between gap-2 text-sm" },
+        h("span", { className: "font-medium" }, j.label || j.job),
+        h("span", { className: "text-xs text-muted-foreground" }, j.state === "running" ? pct + " %" : "")),
+      h("div", {
+        className: "h-2 w-full overflow-hidden rounded-full bg-muted", role: "progressbar",
+        "aria-valuemin": 0, "aria-valuemax": total || 100, "aria-valuenow": total ? done : pct,
+        "aria-label": j.label || j.job
+      }, h("div", {
+        className: color + " h-full transition-all duration-500" + (j.state === "running" && !total ? " animate-pulse w-1/3" : ""),
+        style: total || j.state !== "running" ? { width: pct + "%" } : undefined
+      })),
+      h("div", { className: "truncate text-xs text-muted-foreground" }, status));
+  }
+
+  function IndexingPanel() {
+    var _s = useState(null), data = _s[0], setData = _s[1];
+    var _e = useState(""), error = _e[0], setError = _e[1];
+    var load = useCallback(function () {
+      return api("/status").then(function (d) { setData(d); setError(""); })
+        .catch(function (e) { setError(errText(e)); });
+    }, []);
+    var active = data && data.jobs.some(function (j) { return j.state === "running"; });
+    useEffect(function () {
+      load();
+      var t = setInterval(load, active ? 1500 : 10000);
+      return function () { clearInterval(t); };
+    }, [load, active]);
+    var recent = data ? data.jobs.filter(function (j) {
+      return j.state !== "done" || Date.now() / 1000 - (j.updated_at || 0) < 86400;
+    }) : [];
+    function count(v) { return v === null || v === undefined ? "—" : String(v); }
+    return h(Card, null,
+      h(CardHeader, null, h(CardTitle, { className: "flex items-center" }, "Indexations",
+        h(Help, { text: HELP.indexing }))),
+      h(CardContent, { className: "flex flex-col gap-4" },
+        error ? h("div", { className: "text-sm text-destructive" }, error) : null,
+        data ? h("div", { className: "grid grid-cols-3 gap-2 text-center" },
+          [["Mémoire", data.indexes.memory, HELP.idx_memory], ["Skills", data.indexes.skills, HELP.idx_skills],
+            ["Veille", data.indexes.veille, HELP.idx_veille]].map(function (x) {
+            return h("div", { key: x[0], className: "rounded-md border border-border p-2", title: x[2] },
+              h("div", { className: "text-lg font-semibold" }, count(x[1])),
+              h("div", { className: "text-xs text-muted-foreground" }, x[0] + " (documents)"));
+          })) : h("div", { className: "text-sm" }, "Chargement…"),
+        recent.length ? recent.map(function (j) { return h(ProgressRow, { key: j.job, job: j }); })
+          : data ? h("div", { className: "text-xs text-muted-foreground" }, "Aucune indexation récente.") : null));
+  }
+
   // -- page -------------------------------------------------------------------
 
   function WhooshMemoryPage() {
@@ -379,6 +467,7 @@
 
     var list = data ? data.collections : [];
     return h("div", { className: "flex flex-col gap-4" },
+      h(IndexingPanel, null),
       h(Card, null,
         h(CardHeader, null, h(CardTitle, null, "Collections whoosh-memory")),
         h(CardContent, { className: "flex flex-col gap-3" },

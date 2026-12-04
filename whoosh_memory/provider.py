@@ -39,6 +39,7 @@ from . import vision
 from .collections import CollectionError, Collections
 from .config import load_config
 from .photo_jobs import make_describer
+from .progress import Progress
 from .search import _meta_matches, whoosh_search
 from .skills_index import SkillsIndex, default_disabled_skills, default_skills_dirs
 from .tools import whoosh_add, whoosh_forget, whoosh_open, whoosh_stats
@@ -345,7 +346,9 @@ class WhooshMemoryProvider(MemoryProvider):
     def _refresh_skills(self, *, full: bool = False) -> dict[str, int]:
         """Scan incrémental (appelant : tient ``_skills_lock``)."""
         assert self._skills is not None
-        stats = self._skills.scan(full=full)
+        stats = self._skills.scan(
+            full=full, progress=Progress(self._data_dir, "skills", "Index des skills")
+        )
         self._skills_checked_at = time.monotonic()
         if stats.get("indexed") or stats.get("removed"):
             logger.info("whoosh-memory: skills réindexés %s", stats)
@@ -1152,11 +1155,17 @@ class WhooshMemoryProvider(MemoryProvider):
         colls = self._collections
         if colls.get(name).get("kind") == "photos":
             return self._scan_photos(name, full=full, limit=limit)
+        progress = self._collection_progress(name)
         if self._writes_enabled and self._worker is not None:
-            self._submit(lambda: colls.scan(name, full=full), lock=self._collections_lock)
+            self._submit(
+                lambda: colls.scan(name, full=full, progress=progress), lock=self._collections_lock
+            )
             return {"queued": True, "hint": "suivre l'avancement avec action=list (last_scan)"}
         with self._collections_lock:
-            return colls.scan(name, full=full)
+            return colls.scan(name, full=full, progress=progress)
+
+    def _collection_progress(self, name: str) -> Progress:
+        return Progress(self._data_dir, f"collection-{name}", f"Collection {name}")
 
     def _scan_photos(self, name: str, *, full: bool, limit: Any) -> dict[str, Any]:
         """Description des photos : thread dédié en session principale (hors file d'écriture,
@@ -1169,7 +1178,10 @@ class WhooshMemoryProvider(MemoryProvider):
 
         def run() -> dict[str, Any]:
             try:
-                return colls.scan(name, full=full, describe=describe, limit=batch)
+                return colls.scan(
+                    name, full=full, describe=describe, limit=batch,
+                    progress=self._collection_progress(name),
+                )
             except Exception as exc:
                 logger.warning("whoosh-memory: scan photos %s échoué: %s", name, exc)
                 return {"error": str(exc)}

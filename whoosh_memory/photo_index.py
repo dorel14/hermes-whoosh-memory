@@ -230,6 +230,7 @@ def scan_photos(
     limit: int = 200,
     full: bool = False,
     variant: str = "",
+    progress: Any = None,
 ) -> dict[str, Any]:
     """Indexe les photos ; ``describe(path, fields) -> (réponse brute, modèle)``.
 
@@ -263,6 +264,8 @@ def scan_photos(
 
     calls = 0
     writer = None
+    if progress is not None:
+        progress.start(len(todo), unit="photos")
 
     def open_writer():
         return ix.writer(timeout=_LOCK_TIMEOUT, delay=0.1)
@@ -287,6 +290,8 @@ def scan_photos(
             stats["removed"] += 1
         pending_since_commit = 0
         for path in todo:
+            if progress is not None:
+                progress.step(current=Path(path).name)
             stamp = current[path]
             previous = manifest.get(path) if isinstance(manifest.get(path), dict) else {}
             try:
@@ -335,10 +340,14 @@ def scan_photos(
         if writer is not None:
             writer.cancel()
         _write_json(cache_path, cache)  # les descriptions payées ne sont pas perdues
+        if progress is not None:
+            progress.fail("interrompu par une erreur")
         raise
     stats["seconds"] = round(time.time() - start, 2)
     if not stats["warnings"]:
         stats.pop("warnings")
+    if progress is not None:
+        progress.finish({k: v for k, v in stats.items() if k != "warnings"})
     return stats
 
 

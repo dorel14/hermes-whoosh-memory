@@ -432,6 +432,7 @@ class Collections:
         full: bool = False,
         describe: Optional[photo_index.Describer] = None,
         limit: int = 200,
+        progress: Any = None,
     ) -> dict[str, Any]:
         """Indexe les fichiers nouveaux ou modifiés des sources, retire les disparus.
 
@@ -449,6 +450,7 @@ class Collections:
                 limit=max(0, int(limit)),
                 full=full,
                 variant=f"{entry.get('prompt_mode', '')}\n{entry.get('prompt', '')}",
+                progress=progress,
             )
             self._record_scan(name, stats)
             return stats
@@ -463,6 +465,8 @@ class Collections:
         removed = [p for p in manifest if p not in current]
         stats = {"files": len(current), "indexed": 0, "removed": 0, "errors": 0, "empty": 0}
         start = time.time()
+        if (changed or removed or full) and progress is not None:
+            progress.start(len(changed), unit="fichiers")
         if changed or removed or full:
             writer = ix.writer(timeout=_LOCK_TIMEOUT, delay=0.1)
             try:
@@ -475,6 +479,8 @@ class Collections:
                     manifest.pop(path, None)
                     stats["removed"] += 1
                 for path in changed:
+                    if progress is not None:
+                        progress.step(current=Path(path).name)
                     writer.delete_by_term("path", path)
                     doc = extract_file(path)
                     if doc.error:
@@ -498,12 +504,16 @@ class Collections:
                     manifest[path] = current[path]
                     stats["indexed"] += 1
                 writer.commit()
-            except Exception:
+            except Exception as exc:
                 writer.cancel()
+                if progress is not None:
+                    progress.fail(str(exc))
                 raise
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
         stats["seconds"] = round(time.time() - start, 2)
         self._record_scan(name, stats)
+        if progress is not None and progress.state.get("state") == "running":
+            progress.finish(stats)
         return stats
 
     def _record_scan(self, name: str, stats: dict[str, Any]) -> None:

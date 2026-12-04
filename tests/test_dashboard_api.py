@@ -126,3 +126,11 @@ def test_create_errors_are_400(client):
         api, json={"name": "docs", "description": "d", "paths": [str(client.outside)]}
     )
     assert res.status_code == 400 and "hors des racines" in res.json()["detail"]
+
+
+def test_status_reports_indexes_and_jobs(client):
+    progress = client.module._progress_mod()
+    progress.Progress(client.home / "whoosh-memory", "skills", "Index des skills").start(5)
+    data = client.get("/api/plugins/whoosh-memory/status").json()
+    assert set(data["indexes"]) == {"memory", "skills", "veille"}
+    assert data["jobs"][0]["job"] == "skills" and data["jobs"][0]["state"] == "running"

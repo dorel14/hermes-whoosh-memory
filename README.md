@@ -191,7 +191,12 @@ toolset `memory` activé** pour que les outils du plugin lui soient proposés. E
 
 ## Onglet du dashboard
 
-Le plugin ajoute un onglet **Whoosh Memory** au dashboard Hermes (après « Skills ») :
+Le plugin ajoute une entrée **Whoosh Memory** dans la section « Plugins » du menu du dashboard
+(comme Kanban ou Achievements) :
+
+- **Indexations** : nombre de documents des index mémoire, skills et veille, et une barre d'avancement
+  par tâche en cours (index des skills, scan d'une collection, description de photos), avec l'élément en
+  cours et le temps restant estimé, que la tâche ait été lancée depuis l'onglet, par l'agent ou par cron ;
 
 - liste des collections, avec le dernier passage (images décrites, en cache, en attente, erreurs),
   boutons **Indexer**, **Tout reconstruire**, **Modifier**, **Supprimer** ;

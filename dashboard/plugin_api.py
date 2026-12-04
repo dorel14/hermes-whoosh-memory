@@ -5,6 +5,7 @@ Montées sous ``/api/plugins/whoosh-memory/`` :
 - ``GET /browse?path=`` : parcours des dossiers du serveur, limité aux racines autorisées
   (``HERMES_HOME`` + ``collections_allowed_roots``), avec le nombre d'images de chaque dossier ;
 - ``GET /thumb?path=`` : une image (aperçu), sous les mêmes racines ;
+- ``GET /status`` : taille des index (mémoire, skills, veille) et avancement des indexations ;
 - ``GET/POST /collections``, ``PATCH/DELETE /collections/{nom}``, ``POST /collections/{nom}/index``.
 
 Le dashboard est réservé à l'administrateur (même authentification que le reste du dashboard).
@@ -51,6 +52,30 @@ def _engine():
         importlib.import_module(f"{_PKG}.photo_jobs"),
         importlib.import_module(f"{_PKG}.photo_index"),
     )
+
+
+def _progress_mod():
+    _engine()
+    return importlib.import_module(f"{_PKG}.progress")
+
+
+def _data_dir() -> Path:
+    return _home() / "whoosh-memory"
+
+
+def _doc_count(index_dir: Path) -> Optional[int]:
+    try:
+        from whoosh.index import exists_in, open_dir
+
+        if not exists_in(str(index_dir)):
+            return None
+        ix = open_dir(str(index_dir))
+        try:
+            return int(ix.doc_count())
+        finally:
+            ix.close()
+    except Exception:
+        return None
 
 
 def _home() -> Path:
@@ -152,6 +177,24 @@ def browse(path: str = Query(default="")) -> dict[str, Any]:
     }
 
 
+@router.get("/status")
+def status() -> dict[str, Any]:
+    data = _data_dir()
+    jobs = _progress_mod().read_all(data)
+    for job in jobs:
+        key = f"{_home()}:{job.get('job', '').removeprefix('collection-')}"
+        if job.get("state") == "stale" and key in _jobs and _jobs[key].is_alive():
+            job["state"] = "running"
+    return {
+        "indexes": {
+            "memory": _doc_count(data / "index"),
+            "skills": _doc_count(data / "skills"),
+            "veille": _doc_count(data / "veille"),
+        },
+        "jobs": jobs,
+    }
+
+
 @router.get("/thumb")
 def thumb(path: str = Query(...)) -> FileResponse:
     _c, _cfg, _j, photo_index = _engine()
@@ -245,11 +288,12 @@ def _run_scan(name: str, full: bool, limit: Optional[int]) -> dict[str, Any]:
     colls, config = _collections()
     _c, _cfg, photo_jobs, _i = _engine()
     entry = colls.get(name)
+    progress = _progress_mod().Progress(_data_dir(), f"collection-{name}", f"Collection {name}")
     if entry.get("kind") != "photos":
-        return colls.scan(name, full=full)
+        return colls.scan(name, full=full, progress=progress)
     describe, _notes = photo_jobs.make_describer(config, _home(), entry)
     batch = int(config.get("photos_batch_size", 200)) if limit is None else max(0, int(limit))
-    return colls.scan(name, full=full, describe=describe, limit=batch)
+    return colls.scan(name, full=full, describe=describe, limit=batch, progress=progress)
 
 
 @router.post("/collections/{name}/index")
