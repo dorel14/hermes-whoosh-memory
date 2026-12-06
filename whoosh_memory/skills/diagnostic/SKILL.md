@@ -30,7 +30,8 @@ metadata:
   session locale (CLI, TUI, desktop) et `whoosh_veille_add` qu'en cron, sous-agent ou session locale.
   `diagnostic_tools = always` ou `tools_profile = full` les rend visibles partout.
 
-- `whoosh_stats` contient `codemode` : `enabled`, outils manquants (`missing`) et, si codemode est
+- `whoosh_stats` contient `codemode` : `enabled`, `restart_required` (codemode activé mais pas encore
+  chargé : il faut redémarrer Hermes), outils manquants (`missing`) et, si codemode est
   absent, ce que son installation apporterait (`hint`) — à transmettre à l'admin, pas à installer
   toi-même.
 

@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -50,7 +51,10 @@ CODEMODE_BENEFIT = (
     "coûtent un seul tour, et les gros résultats intermédiaires n'entrent pas dans le contexte."
 )
 
+RUNTIME_FILE = "runtime.json"
+
 _lock = threading.Lock()
+_registered: list[str] = []  # outils enregistrés par CE processus (register)
 _cache: dict[str, dict[str, Any]] = {}
 
 
@@ -241,8 +245,37 @@ def _raw_config() -> dict[str, Any]:
         return {}
 
 
+def write_runtime(home: Optional[Path] = None) -> None:
+    """Note, pour le dashboard (qui peut tourner dans un autre processus), si la passerelle a
+    chargé les outils codemode à son démarrage."""
+    try:
+        home = _home() if home is None else Path(home)
+        folder = home / "whoosh-memory"
+        folder.mkdir(parents=True, exist_ok=True)
+        tmp = folder / (RUNTIME_FILE + ".tmp")
+        tmp.write_text(json.dumps({"codemode_tools": list(_registered), "at": time.time()}),
+                       encoding="utf-8")
+        tmp.replace(folder / RUNTIME_FILE)
+    except Exception as exc:
+        logger.debug("whoosh-memory: runtime.json non écrit: %s", exc)
+
+
+def _loaded_tools(home: Optional[Path], in_process: bool) -> Optional[list[str]]:
+    """Outils codemode réellement chargés : ceux de ce processus, sinon ceux notés par la
+    passerelle dans runtime.json ; ``None`` si on ne sait pas."""
+    if in_process:
+        return list(_registered)
+    if home is None:
+        return None
+    try:
+        data = json.loads((Path(home) / "whoosh-memory" / RUNTIME_FILE).read_text(encoding="utf-8"))
+        return [str(t) for t in data.get("codemode_tools") or []]
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def codemode_status(raw: Optional[dict[str, Any]] = None,
-                    home: Optional[Path] = None) -> dict[str, Any]:
+                    home: Optional[Path] = None, *, in_process: bool = False) -> dict[str, Any]:
     """État de codemode dans le profil : installé, activé, outils whoosh présents dans
     ``extra_tools`` ; sans codemode, ce que son installation apporterait."""
     raw = _raw_config() if raw is None else raw
@@ -268,6 +301,15 @@ def codemode_status(raw: Optional[dict[str, Any]] = None,
         "missing": [t for t in TOOL_NAMES if t not in current] if enabled else list(TOOL_NAMES),
         "extra_tools": current,
     }
+    if enabled:
+        loaded = _loaded_tools(home, in_process)
+        status["restart_required"] = loaded is not None and not loaded
+        if status["restart_required"]:
+            status["hint"] = (
+                "codemode est activé dans la configuration mais pas encore chargé par la "
+                "passerelle : redémarrer Hermes (hermes gateway restart) pour connecter les "
+                "outils whoosh-memory."
+            )
     if not enabled:
         how = (" Il est installé mais désactivé : hermes plugins enable codemode." if installed
                else f" Installation : {CODEMODE_INSTALL}, puis redémarrer Hermes.")
@@ -278,7 +320,7 @@ def codemode_status(raw: Optional[dict[str, Any]] = None,
 def connect_codemode(status: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """Ajoute les outils whoosh manquants à ``extra_tools`` de codemode (s'il est activé)."""
     status = codemode_status() if status is None else status
-    if not status["enabled"] or not status["missing"]:
+    if not status["enabled"] or not status["missing"] or status.get("restart_required"):
         return {**status, "changed": False}
     value = list(status["extra_tools"]) + list(status["missing"])
     try:
@@ -303,6 +345,8 @@ def register(ctx: Any, *, enabled: Optional[bool] = None) -> list[str]:
     if enabled is None:
         enabled = codemode_status()["enabled"]
     if not enabled:
+        _registered.clear()
+        write_runtime()
         return []
     done = []
     for name in TOOL_NAMES:
@@ -314,9 +358,12 @@ def register(ctx: Any, *, enabled: Optional[bool] = None) -> list[str]:
                 default_platforms=DEFAULT_PLATFORMS,
             )
             done.append(name)
+            if name not in _registered:
+                _registered.append(name)
         except TypeError:  # Hermes sans default_platforms : on n'expose pas en double
             logger.debug("whoosh-memory: register_tool sans default_platforms, %s ignoré", name)
             break
         except Exception as exc:
             logger.debug("whoosh-memory: outil codemode %s non enregistré: %s", name, exc)
+    write_runtime()
     return done

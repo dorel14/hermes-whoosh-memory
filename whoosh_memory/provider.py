@@ -660,14 +660,17 @@ class WhooshMemoryProvider(MemoryProvider):
     def _sync_codemode(self) -> None:
         """codemode activé : ajoute nos outils à son ``extra_tools`` (une fois par profil et par
         processus) ; absent : mode normal, rien à faire (le statut l'explique)."""
-        if str(self._config.get("codemode_integration", "auto")).lower() != "auto":
-            return
         key = str(self._hermes_home)
         if key in _CODEMODE_SYNCED:
             return
         _CODEMODE_SYNCED.add(key)
+        code_tools.write_runtime(self._hermes_home)
+        if str(self._config.get("codemode_integration", "auto")).lower() != "auto":
+            return
         try:
-            result = code_tools.connect_codemode()
+            result = code_tools.connect_codemode(
+                code_tools.codemode_status(home=self._hermes_home, in_process=True)
+            )
         except Exception as exc:
             logger.debug("whoosh-memory: intégration codemode échouée: %s", exc)
             return
@@ -1146,8 +1149,9 @@ class WhooshMemoryProvider(MemoryProvider):
                 with self._veille_lock:
                     stats["veille_index"] = self._veille.stats()
             try:
-                cm = code_tools.codemode_status(home=self._hermes_home)
-                stats["codemode"] = {k: cm[k] for k in ("enabled", "missing", "hint") if k in cm}
+                cm = code_tools.codemode_status(home=self._hermes_home, in_process=True)
+                stats["codemode"] = {k: cm[k] for k in
+                                     ("enabled", "restart_required", "missing", "hint") if k in cm}
             except Exception:
                 pass
             return stats

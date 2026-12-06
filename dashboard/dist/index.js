@@ -426,7 +426,9 @@
         .catch(function (e) { setMsg(errText(e)); });
     }
     var text, action = null;
-    if (s.enabled && (!s.missing || s.missing.length === 0)) {
+    if (s.enabled && s.restart_required) {
+      text = "Code mode : activé dans la configuration, redémarrage nécessaire. " + (s.hint || "");
+    } else if (s.enabled && (!s.missing || s.missing.length === 0)) {
       text = "Code mode : activé, outils whoosh-memory disponibles dans les scripts (" + s.tools.join(", ") + ").";
     } else if (s.enabled) {
       text = "Code mode : activé, mais il manque " + s.missing.join(", ") + " dans extra_tools.";

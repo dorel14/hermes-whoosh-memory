@@ -240,6 +240,13 @@ whoosh-memory regarde si codemode est activé dans le profil :
   dashboard et le message d'après installation expliquent ce que codemode apporterait et comment
   l'installer.
 
+**codemode installé après whoosh-memory** : rien ne change avant le redémarrage de Hermes (codemode
+l'exige). Au redémarrage, whoosh-memory enregistre ses outils, puis les ajoute à `extra_tools` à la
+première conversation ou tâche cron ; codemode relit cette liste à chaque appel. Entre les deux,
+l'onglet du dashboard et `whoosh_stats` indiquent « activé dans la configuration, redémarrage
+nécessaire » (la passerelle note au démarrage, dans `whoosh-memory/runtime.json`, les outils qu'elle a
+réellement chargés).
+
 L'onglet du dashboard affiche l'état (« Économie de tokens ») et propose « Ajouter les outils » si la
 liste a été modifiée à la main. `codemode_integration = off` laisse la configuration de codemode
 intacte ; dans ce cas, ou en installation gérée, ajouter les outils à la main :

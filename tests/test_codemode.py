@@ -182,8 +182,8 @@ def test_provider_syncs_codemode_once(plugin, tmp_path, monkeypatch):
     module = sys.modules[plugin.WhooshMemoryProvider.__module__]
     calls = []
     monkeypatch.setattr(module.code_tools, "connect_codemode",
-                        lambda: calls.append(1) or {"enabled": True, "changed": True,
-                                                    "added": ["wm_skill_search"]})
+                        lambda status=None: calls.append(1) or {"enabled": True, "changed": True,
+                                                                "added": ["wm_skill_search"]})
     module._CODEMODE_SYNCED.clear()
     for n in range(2):
         p = plugin.WhooshMemoryProvider()
@@ -197,3 +197,23 @@ def test_provider_syncs_codemode_once(plugin, tmp_path, monkeypatch):
     off._sync_codemode()
     assert calls == [1]
     off.shutdown()
+
+
+def test_restart_required_until_gateway_loads_codemode(tmp_path, monkeypatch):
+    monkeypatch.setattr(code_tools, "_home", lambda: tmp_path)
+    monkeypatch.setattr(code_tools, "_registered", [])
+    # passerelle démarrée sans codemode : runtime.json note « aucun outil chargé »
+    monkeypatch.setattr(code_tools, "_raw_config", lambda: _cfg(enabled=False))
+    assert code_tools.register(Ctx()) == []
+    # codemode installé et activé ensuite, sans redémarrage
+    after = code_tools.codemode_status(_cfg(), home=tmp_path)
+    assert after["enabled"] and after["restart_required"] and "redémarrer" in after["hint"]
+    assert not code_tools.connect_codemode(after)["changed"]
+    # redémarrage : la passerelle enregistre les outils et le note
+    monkeypatch.setattr(code_tools, "_raw_config", lambda: _cfg())
+    assert code_tools.register(Ctx()) == list(code_tools.TOOL_NAMES)
+    ready = code_tools.codemode_status(_cfg(), home=tmp_path)
+    assert ready["restart_required"] is False and ready["missing"] == list(code_tools.TOOL_NAMES)
+    assert code_tools.codemode_status(_cfg(), in_process=True)["restart_required"] is False
+    # sans runtime.json (ancienne version) : on ne sait pas, pas d'alerte
+    assert code_tools.codemode_status(_cfg(), home=tmp_path / "vide")["restart_required"] is False

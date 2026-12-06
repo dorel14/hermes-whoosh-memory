@@ -215,6 +215,8 @@ def codemode_connect() -> dict[str, Any]:
     status = _codemode_status()
     if not status.get("enabled"):
         raise HTTPException(400, status.get("hint") or "codemode n'est pas activé")
+    if status.get("restart_required"):
+        raise HTTPException(409, status.get("hint") or "redémarrer Hermes")
     result = _code_tools().connect_codemode(status)
     if result.get("error"):
         raise HTTPException(400, result.get("hint") or result["error"])
