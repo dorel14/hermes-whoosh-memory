@@ -478,7 +478,7 @@ def test_recall_collections_in_prefetch(plugin, tmp_path):
     p.shutdown()
 
 
-def test_register_ships_the_bundled_skills(plugin):
+def test_register_ships_the_bundled_skills(plugin, monkeypatch):
     import re
 
     import yaml
@@ -489,6 +489,11 @@ def test_register_ships_the_bundled_skills(plugin):
         def register_skill(self, name, path, description=""):
             seen[name] = (Path(path), description)
 
+        def register_tool(self, name, toolset, schema, handler, **kwargs):
+            pass
+
+    module = sys.modules[plugin.WhooshMemoryProvider.__module__]
+    monkeypatch.setattr(module.code_tools, "codemode_status", lambda *a, **k: {"enabled": True})
     plugin.register(Ctx())
     assert set(seen) == {"memoire", "collections", "photos", "veille", "recherche-skills",
                          "diagnostic", "code-mode"}
@@ -502,3 +507,7 @@ def test_register_ships_the_bundled_skills(plugin):
             assert related.split(":", 1)[1] in seen  # les liens pointent vers des skills livrés
         for other in re.findall(r"whoosh-memory:([a-z-]+)", text):
             assert other in seen, f"{name} cite un skill inconnu : {other}"
+    seen.clear()
+    monkeypatch.setattr(module.code_tools, "codemode_status", lambda *a, **k: {"enabled": False})
+    plugin.register(Ctx())
+    assert "code-mode" not in seen and "photos" in seen  # sans codemode : mode normal

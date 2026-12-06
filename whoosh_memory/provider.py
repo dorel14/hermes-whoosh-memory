@@ -77,17 +77,22 @@ def register(ctx) -> None:
         vision.register_aux_task(ctx)
     except Exception as exc:  # une version de Hermes sans tâches auxiliaires de plugin
         logger.debug("whoosh-memory: tâche auxiliaire vision non enregistrée: %s", exc)
-    try:  # outils sans état pour le plugin codemode (toolset éteint par défaut)
-        code_tools.register(ctx)
+    codemode_on = False
+    try:  # outils sans état pour le plugin codemode, seulement s'il est activé
+        codemode_on = bool(code_tools.register(ctx))
     except Exception as exc:
         logger.debug("whoosh-memory: outils codemode non enregistrés: %s", exc)
     for name, description in BUNDLED_SKILLS.items():
+        if name == "code-mode" and not codemode_on:
+            continue  # sans codemode, ce skill ne servirait à rien
         skill_md = Path(__file__).parent / "skills" / name / "SKILL.md"
         try:  # résolu comme « whoosh-memory:<nom> » par skill_view
             ctx.register_skill(name, skill_md, description=description)
         except Exception as exc:
             logger.debug("whoosh-memory: skill %r non enregistré: %s", name, exc)
 
+
+_CODEMODE_SYNCED: set[str] = set()
 
 _COMPACT_DESCRIPTIONS = {
     "whoosh_search": (
@@ -258,6 +263,8 @@ class WhooshMemoryProvider(MemoryProvider):
                 veille = self._veille
                 self._submit(lambda: veille.purge(max_age), lock=self._veille_lock)
         self._initialized = True
+        if self._writes_enabled:
+            self._sync_codemode()
         logger.info(
             "whoosh-memory: initialisé (context=%s, index=%s)", agent_context, self._index_dir
         )
@@ -649,6 +656,26 @@ class WhooshMemoryProvider(MemoryProvider):
                 continue
             out.append(_compact_schema(schema))
         return out
+
+    def _sync_codemode(self) -> None:
+        """codemode activé : ajoute nos outils à son ``extra_tools`` (une fois par profil et par
+        processus) ; absent : mode normal, rien à faire (le statut l'explique)."""
+        if str(self._config.get("codemode_integration", "auto")).lower() != "auto":
+            return
+        key = str(self._hermes_home)
+        if key in _CODEMODE_SYNCED:
+            return
+        _CODEMODE_SYNCED.add(key)
+        try:
+            result = code_tools.connect_codemode()
+        except Exception as exc:
+            logger.debug("whoosh-memory: intégration codemode échouée: %s", exc)
+            return
+        if result.get("changed"):
+            logger.info("whoosh-memory: codemode détecté, outils %s ajoutés (prochain appel "
+                        "codemode)", ", ".join(result["added"]))
+        elif not result.get("enabled"):
+            logger.info("whoosh-memory: codemode absent, mode normal. %s", result.get("hint", ""))
 
     def _diagnostic_tools_visible(self) -> bool:
         mode = str(self._config.get("diagnostic_tools", "auto")).lower()
@@ -1118,6 +1145,11 @@ class WhooshMemoryProvider(MemoryProvider):
             if self._veille is not None:
                 with self._veille_lock:
                     stats["veille_index"] = self._veille.stats()
+            try:
+                cm = code_tools.codemode_status(home=self._hermes_home)
+                stats["codemode"] = {k: cm[k] for k in ("enabled", "missing", "hint") if k in cm}
+            except Exception:
+                pass
             return stats
 
         return {"error": f"outil inconnu : {tool_name}"}
@@ -1381,6 +1413,14 @@ class WhooshMemoryProvider(MemoryProvider):
                 "auto = sessions locales seulement ; always ; never.",
                 "type": "string",
                 "choices": ["auto", "always", "never"],
+                "default": "auto",
+            },
+            {
+                "key": "codemode_integration",
+                "description": "auto : si le plugin codemode est activé, les outils de recherche "
+                "whoosh-memory lui sont ajoutés (extra_tools) ; off : ne rien toucher.",
+                "type": "string",
+                "choices": ["auto", "off"],
                 "default": "auto",
             },
             {

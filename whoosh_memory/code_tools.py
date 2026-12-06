@@ -15,7 +15,15 @@ de l'auteur du message, que ces appels ne connaissent pas.
 
 Le toolset ``whoosh-memory-code`` est désactivé par défaut (``default_platforms`` ne nomme aucune
 plateforme réelle) : le modèle ne voit pas ces schémas en double, ``codemode`` les appelle via le
-registre. À ajouter dans ``plugins.entries.codemode.settings.extra_tools``.
+registre.
+
+Intégration automatique (réglage ``codemode_integration = auto``) :
+
+- codemode activé dans le profil → les outils sont enregistrés et ajoutés à
+  ``plugins.entries.codemode.settings.extra_tools`` (écrivain officiel de Hermes,
+  ``hermes_cli.plugins_state.save_plugin_setting``, verrouillé et refusé en installation gérée) ;
+- codemode absent → mode normal : rien n'est enregistré, le statut (``whoosh_stats``, dashboard)
+  explique ce que son installation apporterait.
 """
 
 from __future__ import annotations
@@ -32,6 +40,15 @@ TOOLSET = "whoosh-memory-code"
 # Plateforme fictive : toolset éteint partout tant que l'utilisateur ne l'active pas.
 DEFAULT_PLATFORMS = ("codemode",)
 TOOL_NAMES = ("wm_skill_search", "wm_collection_search", "wm_veille_search", "wm_veille_add")
+
+CODEMODE_IDS = ("codemode", "hermes-codemode")
+CODEMODE_DEFAULT_EXTRA = ["web_search", "web_extract"]
+CODEMODE_INSTALL = "hermes plugins install junbo-hh/hermes-codemode --enable"
+CODEMODE_BENEFIT = (
+    "Le plugin codemode permet à l'agent d'écrire un court script qui enchaîne les appels d'outils "
+    "(MCP, recherches whoosh-memory, veille) et ne renvoie que le résultat : une dizaine d'appels "
+    "coûtent un seul tour, et les gros résultats intermédiaires n'entrent pas dans le contexte."
+)
 
 _lock = threading.Lock()
 _cache: dict[str, dict[str, Any]] = {}
@@ -214,9 +231,78 @@ HANDLERS = {
 }
 
 
+def _raw_config() -> dict[str, Any]:
+    try:
+        from hermes_cli.config import load_config_readonly
+
+        cfg = load_config_readonly()
+        return cfg if isinstance(cfg, dict) else {}
+    except Exception:
+        return {}
+
+
+def codemode_status(raw: Optional[dict[str, Any]] = None,
+                    home: Optional[Path] = None) -> dict[str, Any]:
+    """État de codemode dans le profil : installé, activé, outils whoosh présents dans
+    ``extra_tools`` ; sans codemode, ce que son installation apporterait."""
+    raw = _raw_config() if raw is None else raw
+    plugins = raw.get("plugins") if isinstance(raw.get("plugins"), dict) else {}
+    enabled_list = plugins.get("enabled") if isinstance(plugins.get("enabled"), list) else []
+    disabled_list = plugins.get("disabled") if isinstance(plugins.get("disabled"), list) else []
+    plugin_id = next((i for i in CODEMODE_IDS if i in enabled_list), CODEMODE_IDS[0])
+    enabled = plugin_id in enabled_list and plugin_id not in disabled_list
+    installed = enabled
+    if home is not None and not installed:
+        installed = any((Path(home) / "plugins" / i).is_dir() for i in CODEMODE_IDS)
+    entries = plugins.get("entries") if isinstance(plugins.get("entries"), dict) else {}
+    entry = entries.get(plugin_id) if isinstance(entries.get(plugin_id), dict) else {}
+    settings = entry.get("settings") if isinstance(entry.get("settings"), dict) else {}
+    extra = settings.get("extra_tools")
+    extra = list(extra) if isinstance(extra, list) else None
+    current = extra if extra is not None else list(CODEMODE_DEFAULT_EXTRA)
+    status: dict[str, Any] = {
+        "installed": installed,
+        "enabled": enabled,
+        "plugin_id": plugin_id,
+        "tools": list(TOOL_NAMES),
+        "missing": [t for t in TOOL_NAMES if t not in current] if enabled else list(TOOL_NAMES),
+        "extra_tools": current,
+    }
+    if not enabled:
+        how = (" Il est installé mais désactivé : hermes plugins enable codemode." if installed
+               else f" Installation : {CODEMODE_INSTALL}, puis redémarrer Hermes.")
+        status["hint"] = CODEMODE_BENEFIT + how
+    return status
+
+
+def connect_codemode(status: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """Ajoute les outils whoosh manquants à ``extra_tools`` de codemode (s'il est activé)."""
+    status = codemode_status() if status is None else status
+    if not status["enabled"] or not status["missing"]:
+        return {**status, "changed": False}
+    value = list(status["extra_tools"]) + list(status["missing"])
+    try:
+        from hermes_cli.plugins_state import save_plugin_setting
+
+        save_plugin_setting(status["plugin_id"], ("extra_tools",), value)
+    except Exception as exc:  # installation gérée, clé verrouillée par l'admin, Hermes ancien…
+        logger.info("whoosh-memory: extra_tools de codemode non modifié (%s)", exc)
+        return {**status, "changed": False, "error": str(exc),
+                "hint": "Ajouter à la main dans plugins.entries.codemode.settings.extra_tools : "
+                        + ", ".join(status["missing"])}
+    logger.info("whoosh-memory: outils ajoutés à codemode.extra_tools : %s", status["missing"])
+    return {**status, "changed": True, "added": status["missing"], "missing": [],
+            "extra_tools": value}
+
+
 def register(ctx: Any, *, enabled: Optional[bool] = None) -> list[str]:
-    """Enregistre les outils dans le registre de Hermes ; renvoie les noms enregistrés."""
-    if enabled is False:
+    """Enregistre les outils dans le registre de Hermes ; renvoie les noms enregistrés.
+
+    ``enabled=None`` : seulement si codemode est activé dans le profil (sinon mode normal).
+    """
+    if enabled is None:
+        enabled = codemode_status()["enabled"]
+    if not enabled:
         return []
     done = []
     for name in TOOL_NAMES:

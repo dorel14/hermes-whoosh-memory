@@ -134,3 +134,12 @@ def test_status_reports_indexes_and_jobs(client):
     data = client.get("/api/plugins/whoosh-memory/status").json()
     assert set(data["indexes"]) == {"memory", "skills", "veille"}
     assert data["jobs"][0]["job"] == "skills" and data["jobs"][0]["state"] == "running"
+
+
+def test_status_reports_codemode(client, monkeypatch):
+    code_tools = client.module._code_tools()
+    monkeypatch.setattr(code_tools, "_raw_config", lambda: {"plugins": {"enabled": []}})
+    data = client.get("/api/plugins/whoosh-memory/status").json()
+    assert data["codemode"]["enabled"] is False and "codemode" in data["codemode"]["hint"]
+    res = client.post("/api/plugins/whoosh-memory/codemode/connect")
+    assert res.status_code == 400

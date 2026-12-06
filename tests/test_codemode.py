@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 
 import pytest
 
@@ -65,7 +66,7 @@ class Ctx:
 
 def test_code_tools_registered_off_by_default():
     ctx = Ctx()
-    assert code_tools.register(ctx) == list(code_tools.TOOL_NAMES)
+    assert code_tools.register(ctx, enabled=True) == list(code_tools.TOOL_NAMES)
     for entry in ctx.tools.values():
         assert entry["toolset"] == "whoosh-memory-code"
         assert entry["default_platforms"] == ("codemode",)
@@ -76,7 +77,8 @@ def test_code_tools_registered_off_by_default():
                           is_async=False, description="", emoji=""):
             raise AssertionError("ne doit pas être appelé sans default_platforms")
 
-    assert code_tools.register(OldCtx()) == []
+    assert code_tools.register(OldCtx(), enabled=True) == []
+    assert code_tools.register(Ctx(), enabled=False) == []
 
 
 @pytest.fixture
@@ -126,3 +128,72 @@ def test_collection_search_fields_filter(tmp_path):
         {"niveau": "soft", "tenue": "robe", "lieu": "plage"}, "fake"))
     [hit] = colls.search("", names=["pp"], where={"niveau": "soft"}, return_fields=["tenue"])
     assert hit["fields"] == {"tenue": "robe"}
+
+
+def _cfg(enabled=True, extra=None):
+    raw = {"plugins": {"enabled": ["whoosh-memory"] + (["codemode"] if enabled else [])}}
+    if extra is not None:
+        raw["plugins"]["entries"] = {"codemode": {"settings": {"extra_tools": extra}}}
+    return raw
+
+
+def test_codemode_status_variants(tmp_path):
+    absent = code_tools.codemode_status(_cfg(enabled=False), home=tmp_path)
+    assert not absent["enabled"] and not absent["installed"]
+    assert "hermes plugins install junbo-hh/hermes-codemode" in absent["hint"]
+    (tmp_path / "plugins" / "codemode").mkdir(parents=True)
+    disabled = code_tools.codemode_status(_cfg(enabled=False), home=tmp_path)
+    assert disabled["installed"] and "désactivé" in disabled["hint"]
+    fresh = code_tools.codemode_status(_cfg())
+    assert fresh["enabled"] and fresh["extra_tools"] == ["web_search", "web_extract"]
+    assert fresh["missing"] == list(code_tools.TOOL_NAMES) and "hint" not in fresh
+    done = code_tools.codemode_status(_cfg(extra=["web_search", *code_tools.TOOL_NAMES]))
+    assert done["missing"] == []
+
+
+def test_connect_codemode_writes_extra_tools(monkeypatch):
+    import sys
+    import types
+
+    writes = []
+    fake = types.ModuleType("hermes_cli.plugins_state")
+    fake.save_plugin_setting = lambda pid, seg, value: writes.append((pid, seg, value))
+    monkeypatch.setitem(sys.modules, "hermes_cli", types.ModuleType("hermes_cli"))
+    monkeypatch.setitem(sys.modules, "hermes_cli.plugins_state", fake)
+
+    result = code_tools.connect_codemode(code_tools.codemode_status(_cfg(extra=["web_search"])))
+    assert result["changed"] and result["added"] == list(code_tools.TOOL_NAMES)
+    assert writes == [("codemode", ("extra_tools",), ["web_search", *code_tools.TOOL_NAMES])]
+    # déjà connecté ou codemode absent : rien n'est écrit
+    assert not code_tools.connect_codemode(code_tools.codemode_status(
+        _cfg(extra=list(code_tools.TOOL_NAMES))))["changed"]
+    assert not code_tools.connect_codemode(code_tools.codemode_status(_cfg(False)))["changed"]
+    assert len(writes) == 1
+
+    def refuse(*_a):
+        raise PermissionError("administrator-managed")
+
+    fake.save_plugin_setting = refuse
+    failed = code_tools.connect_codemode(code_tools.codemode_status(_cfg()))
+    assert not failed["changed"] and "à la main" in failed["hint"]
+
+
+def test_provider_syncs_codemode_once(plugin, tmp_path, monkeypatch):
+    module = sys.modules[plugin.WhooshMemoryProvider.__module__]
+    calls = []
+    monkeypatch.setattr(module.code_tools, "connect_codemode",
+                        lambda: calls.append(1) or {"enabled": True, "changed": True,
+                                                    "added": ["wm_skill_search"]})
+    module._CODEMODE_SYNCED.clear()
+    for n in range(2):
+        p = plugin.WhooshMemoryProvider()
+        p.initialize(f"s{n}", hermes_home=str(tmp_path), platform="cli")
+        p.shutdown()
+    assert calls == [1]
+    off = plugin.WhooshMemoryProvider()
+    off.initialize("o", hermes_home=str(tmp_path), platform="cli")
+    off._config["codemode_integration"] = "off"
+    module._CODEMODE_SYNCED.clear()
+    off._sync_codemode()
+    assert calls == [1]
+    off.shutdown()

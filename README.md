@@ -230,7 +230,19 @@ le toolset `whoosh-memory-code`, **éteint par défaut** (le modèle ne les voit
 `wm_skill_search`, `wm_collection_search` (collections non privées), `wm_veille_search`, `wm_veille_add`.
 Les conversations n'y sont pas, car leurs règles de confidentialité dépendent de l'auteur du message.
 
-Pour les rendre appelables depuis codemode :
+**Détection automatique** (`codemode_integration = auto`, par défaut). Au démarrage de la passerelle,
+whoosh-memory regarde si codemode est activé dans le profil :
+
+- **activé** : les quatre outils sont enregistrés et ajoutés à sa liste `extra_tools` (sans toucher au
+  reste de la liste, avec l'écrivain de réglages de Hermes) ; le skill `whoosh-memory:code-mode` est
+  proposé à l'agent ;
+- **absent ou désactivé** : mode normal, rien n'est enregistré ni modifié ; `whoosh_stats`, l'onglet du
+  dashboard et le message d'après installation expliquent ce que codemode apporterait et comment
+  l'installer.
+
+L'onglet du dashboard affiche l'état (« Économie de tokens ») et propose « Ajouter les outils » si la
+liste a été modifiée à la main. `codemode_integration = off` laisse la configuration de codemode
+intacte ; dans ce cas, ou en installation gérée, ajouter les outils à la main :
 
 ```yaml
 # config.yaml du profil

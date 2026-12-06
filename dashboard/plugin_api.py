@@ -5,7 +5,8 @@ Montées sous ``/api/plugins/whoosh-memory/`` :
 - ``GET /browse?path=`` : parcours des dossiers du serveur, limité aux racines autorisées
   (``HERMES_HOME`` + ``collections_allowed_roots``), avec le nombre d'images de chaque dossier ;
 - ``GET /thumb?path=`` : une image (aperçu), sous les mêmes racines ;
-- ``GET /status`` : taille des index (mémoire, skills, veille) et avancement des indexations ;
+- ``GET /status`` : taille des index (mémoire, skills, veille), avancement des indexations, état
+  du plugin codemode ; ``POST /codemode/connect`` lui ajoute les outils whoosh-memory ;
 - ``GET/POST /collections``, ``PATCH/DELETE /collections/{nom}``, ``POST /collections/{nom}/index``.
 
 Le dashboard est réservé à l'administrateur (même authentification que le reste du dashboard).
@@ -57,6 +58,18 @@ def _engine():
 def _progress_mod():
     _engine()
     return importlib.import_module(f"{_PKG}.progress")
+
+
+def _code_tools():
+    _engine()
+    return importlib.import_module(f"{_PKG}.code_tools")
+
+
+def _codemode_status() -> dict[str, Any]:
+    try:
+        return _code_tools().codemode_status(home=_home())
+    except Exception as exc:
+        return {"enabled": False, "installed": False, "error": str(exc)}
 
 
 def _data_dir() -> Path:
@@ -192,7 +205,20 @@ def status() -> dict[str, Any]:
             "veille": _doc_count(data / "veille"),
         },
         "jobs": jobs,
+        "codemode": _codemode_status(),
     }
+
+
+@router.post("/codemode/connect")
+def codemode_connect() -> dict[str, Any]:
+    """Ajoute les outils whoosh-memory à ``extra_tools`` de codemode (s'il est activé)."""
+    status = _codemode_status()
+    if not status.get("enabled"):
+        raise HTTPException(400, status.get("hint") or "codemode n'est pas activé")
+    result = _code_tools().connect_codemode(status)
+    if result.get("error"):
+        raise HTTPException(400, result.get("hint") or result["error"])
+    return result
 
 
 @router.get("/thumb")
