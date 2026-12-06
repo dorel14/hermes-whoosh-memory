@@ -478,12 +478,27 @@ def test_recall_collections_in_prefetch(plugin, tmp_path):
     p.shutdown()
 
 
-def test_register_ships_the_collections_skill(plugin):
+def test_register_ships_the_bundled_skills(plugin):
+    import re
+
+    import yaml
+
     seen = {}
 
     class Ctx(FakeCtx):
         def register_skill(self, name, path, description=""):
-            seen[name] = Path(path)
+            seen[name] = (Path(path), description)
 
     plugin.register(Ctx())
-    assert seen["collections"].name == "SKILL.md" and seen["collections"].is_file()
+    assert set(seen) == {"memoire", "collections", "photos", "veille", "recherche-skills",
+                         "diagnostic"}
+    for name, (path, description) in seen.items():
+        assert re.fullmatch(r"[a-zA-Z0-9_-]+", name) and description
+        text = path.read_text(encoding="utf-8")
+        meta = yaml.safe_load(text.split("---")[1])
+        assert meta["name"] == name == path.parent.name
+        assert 20 < len(meta["description"]) <= 1024
+        for related in meta["metadata"]["hermes"]["related_skills"]:
+            assert related.split(":", 1)[1] in seen  # les liens pointent vers des skills livrés
+        for other in re.findall(r"whoosh-memory:([a-z-]+)", text):
+            assert other in seen, f"{name} cite un skill inconnu : {other}"

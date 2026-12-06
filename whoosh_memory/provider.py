@@ -58,6 +58,16 @@ _FLUSH_TIMEOUT = 10.0
 _SKILLS_CHECK_INTERVAL = 5.0
 
 
+BUNDLED_SKILLS = {
+    "memoire": "Retrouver le passé des conversations et mémoriser une information durable.",
+    "collections": "Créer, alimenter et interroger des index dédiés à des dossiers de fichiers.",
+    "photos": "Indexer des photos décrites par un modèle de vision et les retrouver par critères.",
+    "veille": "Enregistrer et retrouver des sources de veille (souvent depuis une tâche cron).",
+    "recherche-skills": "Trouver le bon skill et la bonne section via l'index des skills.",
+    "diagnostic": "Vérifier l'état de whoosh-memory et configurer ou dépanner le modèle de vision.",
+}
+
+
 def register(ctx) -> None:
     """Point d'entrée appelé par Hermes : enregistre une NOUVELLE instance, et la tâche
     auxiliaire du backend vision ``hermes`` (si cette version de Hermes la prend en charge)."""
@@ -66,15 +76,12 @@ def register(ctx) -> None:
         vision.register_aux_task(ctx)
     except Exception as exc:  # une version de Hermes sans tâches auxiliaires de plugin
         logger.debug("whoosh-memory: tâche auxiliaire vision non enregistrée: %s", exc)
-    skill_md = Path(__file__).parent / "skills" / "collections" / "SKILL.md"
-    try:  # résolu comme « whoosh-memory:collections » par skill_view
-        ctx.register_skill(
-            "collections",
-            skill_md,
-            description="Créer, alimenter et interroger des index whoosh-memory dédiés.",
-        )
-    except Exception as exc:
-        logger.debug("whoosh-memory: skill 'collections' non enregistré: %s", exc)
+    for name, description in BUNDLED_SKILLS.items():
+        skill_md = Path(__file__).parent / "skills" / name / "SKILL.md"
+        try:  # résolu comme « whoosh-memory:<nom> » par skill_view
+            ctx.register_skill(name, skill_md, description=description)
+        except Exception as exc:
+            logger.debug("whoosh-memory: skill %r non enregistré: %s", name, exc)
 
 
 def _memory_doc_id(target: str, content: str) -> str:

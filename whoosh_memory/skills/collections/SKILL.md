@@ -1,13 +1,13 @@
 ---
 name: collections
 description: "Créer et alimenter des index whoosh-memory dédiés à un contenu précis (dossiers de fichiers, notes produites par l'agent) puis y chercher."
-version: 0.10.0
+version: 0.11.0
 author: David Orel (dorel14)
 license: MIT
 metadata:
   hermes:
     tags: [Memory, Search, Index, Documents]
-    related_skills: []
+    related_skills: [whoosh-memory:photos, whoosh-memory:memoire]
 ---
 
 # Collections whoosh-memory
@@ -45,18 +45,8 @@ quand y chercher), des sources (dossiers ou fichiers) et des filtres.
 
 ## Collections de photos
 
-1. **Créer** avec `photo_schema` : les champs que le modèle de vision doit remplir pour chaque image.
-   Une fiche d'exemple suffit : `"soft / suggestif / nsfw"` devient une liste de choix, une liste
-   devient des mots-clés, un autre texte devient un champ libre (le texte guide le modèle ; ajouter
-   « etc. » garde la liste ouverte).
-   Option `prompt` : consigne propre à la collection (qui est sur les photos, langue, style) ;
-   `prompt_mode="replace"` l'envoie seule à un petit modèle qui répond en texte libre.
-2. **Décrire** : `whoosh_collections(action="index", name=..., limit=50)`. Les images sont décrites par
-   lots ; `action="list"` montre `described`, `cached`, `pending` et `errors`. Relance `index` tant que
-   `pending` n'est pas à 0 (ou laisse une tâche cron le faire).
-3. **Chercher** : `whoosh_collection_search(collections=["lina"], where={"niveau": "soft",
-   "mots_cles": ["plage"]})`, avec ou sans `query`. Le résultat donne le chemin de l'image et ses
-   champs : n'invente pas de valeur qui n'y figure pas.
+Pour des images décrites par un modèle de vision (champs choisis, description par lots, filtres
+`where`), suis le skill `whoosh-memory:photos`.
 
 ## Règles
 

@@ -109,7 +109,7 @@ whoosh_collections(action="create", name="acme",
   résolus). Les fichiers sensibles (`.env`, clés, `auth.json`, `credentials*`…) ne sont jamais indexés.
 - **Options d'une collection** : `recall` la fait remonter automatiquement avant chaque tour, dans un
   bloc à part ; `private` la rend visible des seuls admins et agents autorisés.
-- **Le skill fourni** `whoosh-memory:collections` explique à l'agent la procédure complète.
+- **Le skill fourni** `whoosh-memory:collections` explique à l'agent la procédure complète (voir « Skills fournis »).
 
 | Qui | Peut |
 |---|---|
@@ -188,6 +188,21 @@ toolset `memory` activé** pour que les outils du plugin lui soient proposés. E
 > Cherche les nouveautés de la semaine sur l'IA locale, les ERP et le Raspberry Pi. Pour chaque
 > source pertinente, appelle `whoosh_veille_add` avec l'URL, un titre, un résumé de 2 à 5 phrases
 > écrit avec tes mots, 2 à 4 thèmes courts et la date de publication si tu la connais.
+
+## Skills fournis
+
+Le plugin livre six skills à l'agent (en lecture seule, non copiés dans `~/.hermes/skills/`). Ils
+apparaissent dans la liste des skills tant que le plugin est actif et se chargent avec
+`skill_view(name="whoosh-memory:<nom>")` :
+
+| Skill | Rôle |
+|---|---|
+| `whoosh-memory:memoire` | quand et comment chercher dans les conversations passées, lire un souvenir, mémoriser, oublier ; règles de confidentialité |
+| `whoosh-memory:collections` | créer, indexer et interroger une collection de fichiers, y déposer des synthèses |
+| `whoosh-memory:photos` | concevoir les champs d'une collection de photos, consigne, description par lots, recherche par critères |
+| `whoosh-memory:veille` | enregistrer des sources de veille (tâche cron) et en faire la synthèse |
+| `whoosh-memory:recherche-skills` | trouver le bon skill via l'index des skills avant de lire les fichiers |
+| `whoosh-memory:diagnostic` | état de la mémoire, mode dégradé, configuration et dépannage du modèle de vision |
 
 ## Onglet du dashboard
 
