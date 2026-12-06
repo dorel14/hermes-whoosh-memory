@@ -491,7 +491,7 @@ def test_register_ships_the_bundled_skills(plugin):
 
     plugin.register(Ctx())
     assert set(seen) == {"memoire", "collections", "photos", "veille", "recherche-skills",
-                         "diagnostic"}
+                         "diagnostic", "code-mode"}
     for name, (path, description) in seen.items():
         assert re.fullmatch(r"[a-zA-Z0-9_-]+", name) and description
         text = path.read_text(encoding="utf-8")

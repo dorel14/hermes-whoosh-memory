@@ -242,3 +242,20 @@ Utilisés par `whoosh_memory/skills_index.py`, avec un repli autonome si l'impor
   `hermes_constants.get_hermes_home()`. Une route `def` s'exécute hors de la boucle d'évènements.
 - SDK côté navigateur : `window.__HERMES_PLUGIN_SDK__` (`React`, `hooks`, `components`, `fetchJSON`,
   `authedFetch`) et `window.__HERMES_PLUGINS__.register(name, Component)`.
+
+## 15. Économie de tokens (hermes-agent 8fcabfdc)
+
+- `MemoryManager.add_provider` lit `get_tool_schemas()` **avant** `initialize()` pour construire la
+  table de routage (`agent/memory_manager.py`), puis `inject_memory_provider_tools` relit
+  `get_all_tool_schemas()` **après** (`agent/memory_manager_tools.py`). Le plugin déclare donc tous ses
+  outils avant `initialize()` et ne montre au modèle, après, que ceux du contexte : la table de routage
+  reste un sur-ensemble.
+- Les outils d'un fournisseur de mémoire ne sont pas dans `tools.registry` : la recherche d'outils
+  (`tools/deferral.py:is_deferrable_tool_name`, toolset `None` → jamais différé) ne les cache pas, et
+  `execute_code` (`SANDBOX_ALLOWED_TOOLS` : 7 outils intégrés) ne les atteint pas.
+- Plugin codemode (junbo-hh/hermes-codemode 461136d) : expose `mcp__*` et `extra_tools` du registre,
+  appelés par `ctx.dispatch_tool` → `registry.dispatch`, qui ne vérifie pas l'activation du toolset.
+- Un fournisseur de mémoire peut enregistrer des outils de registre (`plugins/memory/__init__.py`,
+  `register_tool` relayé avec un gestionnaire lié au profil). `default_platforms` (plateformes où le
+  toolset est actif tant que l'utilisateur n'a rien choisi) nomme ici une plateforme fictive
+  (`codemode`) : toolset éteint partout par défaut.

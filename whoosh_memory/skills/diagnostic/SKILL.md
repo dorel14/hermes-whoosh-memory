@@ -25,6 +25,11 @@ metadata:
 - L'avancement des indexations (skills, collections, photos) et la taille des index sont visibles dans
   l'onglet **Whoosh Memory** du dashboard (section « Plugins » du menu).
 
+- Outils absents en conversation (Telegram…) : par défaut (`tools_profile = compact`), les outils de
+  diagnostic (`whoosh_vision_test`, `whoosh_vision_mcp_list`, `whoosh_reindex`) ne sont proposés qu'en
+  session locale (CLI, TUI, desktop) et `whoosh_veille_add` qu'en cron, sous-agent ou session locale.
+  `diagnostic_tools = always` ou `tools_profile = full` les rend visibles partout.
+
 ## Modèle de vision
 
 Le backend se règle dans la configuration du plugin (`vision_backend`) : `hermes` (modèle vision de

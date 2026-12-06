@@ -35,7 +35,7 @@ from agent.memory_provider import (
     spawn_context_thread,
 )
 
-from . import vision
+from . import code_tools, vision
 from .collections import CollectionError, Collections
 from .config import load_config
 from .photo_jobs import make_describer
@@ -65,6 +65,7 @@ BUNDLED_SKILLS = {
     "veille": "Enregistrer et retrouver des sources de veille (souvent depuis une tâche cron).",
     "recherche-skills": "Trouver le bon skill et la bonne section via l'index des skills.",
     "diagnostic": "Vérifier l'état de whoosh-memory et configurer ou dépanner le modèle de vision.",
+    "code-mode": "Regrouper appels MCP et recherches dans un script codemode pour économiser.",
 }
 
 
@@ -76,12 +77,61 @@ def register(ctx) -> None:
         vision.register_aux_task(ctx)
     except Exception as exc:  # une version de Hermes sans tâches auxiliaires de plugin
         logger.debug("whoosh-memory: tâche auxiliaire vision non enregistrée: %s", exc)
+    try:  # outils sans état pour le plugin codemode (toolset éteint par défaut)
+        code_tools.register(ctx)
+    except Exception as exc:
+        logger.debug("whoosh-memory: outils codemode non enregistrés: %s", exc)
     for name, description in BUNDLED_SKILLS.items():
         skill_md = Path(__file__).parent / "skills" / name / "SKILL.md"
         try:  # résolu comme « whoosh-memory:<nom> » par skill_view
             ctx.register_skill(name, skill_md, description=description)
         except Exception as exc:
             logger.debug("whoosh-memory: skill %r non enregistré: %s", name, exc)
+
+
+_COMPACT_DESCRIPTIONS = {
+    "whoosh_search": (
+        "Cherche dans la mémoire locale (conversations, notes). Skill whoosh-memory:memoire."
+    ),
+    "whoosh_open": "Lit un document de la mémoire par id ou path, page par page.",
+    "whoosh_add": "Mémorise une note.",
+    "whoosh_forget": "Supprime un document par id (ou tous ceux d'un path).",
+    "whoosh_skill_search": "Cherche le skill et la section utiles, puis skill_view.",
+    "whoosh_reindex": "Réindexe les skills (full=true : tout).",
+    "whoosh_vision_test": "Teste le modèle de vision sur une image locale.",
+    "whoosh_vision_mcp_list": "Serveurs MCP de Hermes ; avec server, leurs outils et paramètres.",
+    "whoosh_collections": (
+        "Collections (index dédiés) : list, create, update, index, drop (confirm = nom). "
+        "Skills whoosh-memory:collections et whoosh-memory:photos."
+    ),
+    "whoosh_collection_add": "Dépose un contenu dans une collection (même path : remplace).",
+    "whoosh_collection_search": (
+        "Cherche dans les collections ; where filtre les champs des photos (query facultatif)."
+    ),
+    "whoosh_veille_add": (
+        "Enregistre une source de veille (une URL = une fiche). Skill whoosh-memory:veille."
+    ),
+    "whoosh_veille_search": "Cherche dans la veille (récentes favorisées).",
+    "whoosh_stats": "État et taille de la mémoire locale.",
+}
+_KEEP_PARAM_DESCRIPTIONS = {"where", "photo_schema", "since", "until"}
+
+
+def _compact_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Même outil, texte réduit : description courte, descriptions de paramètres retirées sauf
+    celles qui fixent un format."""
+    out = dict(schema)
+    out["description"] = _COMPACT_DESCRIPTIONS.get(schema["name"], schema["description"])
+    params = dict(schema.get("parameters") or {})
+    props = {}
+    for key, spec in (params.get("properties") or {}).items():
+        spec = dict(spec)
+        if key not in _KEEP_PARAM_DESCRIPTIONS:
+            spec.pop("description", None)
+        props[key] = spec
+    params["properties"] = props
+    out["parameters"] = params
+    return out
 
 
 def _memory_doc_id(target: str, content: str) -> str:
@@ -578,6 +628,45 @@ class WhooshMemoryProvider(MemoryProvider):
     # -- outils -------------------------------------------------------------------
 
     def get_tool_schemas(self) -> list[dict[str, Any]]:
+        """Outils exposés ; profil ``compact`` (défaut) : descriptions courtes, détails dans les
+        skills fournis, outils de diagnostic et d'écriture de veille seulement là où ils servent."""
+        schemas = self._full_tool_schemas()
+        profile = str(self._config.get("tools_profile", "compact")).lower()
+        if profile == "full":
+            return schemas
+        hidden = set()
+        # Avant initialize(), Hermes construit la table de routage (add_provider) : tout déclarer,
+        # puis ne montrer au modèle (après initialize) que les outils utiles à ce contexte.
+        if not self._initialized:
+            return [_compact_schema(schema) for schema in schemas]
+        if not self._diagnostic_tools_visible():
+            hidden |= {"whoosh_vision_test", "whoosh_vision_mcp_list", "whoosh_reindex"}
+        if not self._veille_writer_visible():
+            hidden.add("whoosh_veille_add")
+        out = []
+        for schema in schemas:
+            if schema["name"] in hidden:
+                continue
+            out.append(_compact_schema(schema))
+        return out
+
+    def _diagnostic_tools_visible(self) -> bool:
+        mode = str(self._config.get("diagnostic_tools", "auto")).lower()
+        if mode in ("always", "on", "true"):
+            return True
+        if mode in ("never", "off", "false"):
+            return False
+        admin_platforms = _csv(self._config.get("admin_platforms", "cli,tui,desktop"))
+        return self._platform in admin_platforms or self._agent_context == "subagent"
+
+    def _veille_writer_visible(self) -> bool:
+        if not self._config.get("veille_index", True):
+            return False
+        contexts = _csv(self._config.get("collections_manager_contexts", "cron,subagent"))
+        admin_platforms = _csv(self._config.get("admin_platforms", "cli,tui,desktop"))
+        return self._agent_context in contexts or self._platform in admin_platforms
+
+    def _full_tool_schemas(self) -> list[dict[str, Any]]:
         return [
             {
                 "name": "whoosh_search",
@@ -819,6 +908,11 @@ class WhooshMemoryProvider(MemoryProvider):
                                 "d'elles) ; keywords : mot ou liste (tous) ; number : nombre ou "
                                 "{min, max} ; text : mots cherchés dans ce champ."
                             ),
+                        },
+                        "fields": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Photos : champs à renvoyer (tous par défaut).",
                         },
                         "limit": {"type": "integer", "minimum": 1, "maximum": 20},
                     },
@@ -1084,6 +1178,7 @@ class WhooshMemoryProvider(MemoryProvider):
                     limit=limit,
                     where=where,
                     explicit=bool(wanted),
+                    return_fields=args.get("fields") or None,
                 )
             return {"results": results}
 
@@ -1271,6 +1366,22 @@ class WhooshMemoryProvider(MemoryProvider):
                 "default": 3000,
                 "minimum": 200,
                 "maximum": 20000,
+            },
+            {
+                "key": "tools_profile",
+                "description": "compact : descriptions courtes et outils selon le contexte "
+                "(≈ 45 % de tokens en moins à chaque tour) ; full : tout, descriptions longues.",
+                "type": "string",
+                "choices": ["compact", "full"],
+                "default": "compact",
+            },
+            {
+                "key": "diagnostic_tools",
+                "description": "Outils de diagnostic (test vision, liste MCP, réindexation) : "
+                "auto = sessions locales seulement ; always ; never.",
+                "type": "string",
+                "choices": ["auto", "always", "never"],
+                "default": "auto",
             },
             {
                 "key": "skills_index",

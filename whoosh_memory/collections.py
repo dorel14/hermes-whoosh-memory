@@ -573,6 +573,7 @@ class Collections:
         limit: int = 5,
         where: Optional[dict[str, Any]] = None,
         explicit: bool = False,
+        return_fields: Optional[Iterable[str]] = None,
     ) -> list[dict[str, Any]]:
         """Recherche plein texte ; ``where`` filtre les champs d'une collection de photos.
 
@@ -608,7 +609,13 @@ class Collections:
                 continue
             scored.extend(self._search_files(name, query, tag_list, limit))
         scored.sort(key=lambda s: s[0], reverse=True)
-        return [item for _score, item in scored[:limit]]
+        results = [item for _score, item in scored[:limit]]
+        wanted = set(return_fields or [])
+        if wanted:  # photos : ne renvoyer que les champs demandés (économie de contexte)
+            for item in results:
+                if "fields" in item:
+                    item["fields"] = {k: v for k, v in item["fields"].items() if k in wanted}
+        return results
 
     def _search_files(
         self, name: str, query: str, tag_list: list[str], limit: int

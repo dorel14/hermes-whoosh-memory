@@ -203,6 +203,47 @@ apparaissent dans la liste des skills tant que le plugin est actif et se chargen
 | `whoosh-memory:veille` | enregistrer des sources de veille (tâche cron) et en faire la synthèse |
 | `whoosh-memory:recherche-skills` | trouver le bon skill via l'index des skills avant de lire les fichiers |
 | `whoosh-memory:diagnostic` | état de la mémoire, mode dégradé, configuration et dépannage du modèle de vision |
+| `whoosh-memory:code-mode` | regrouper appels MCP et recherches dans un script codemode pour économiser des tokens |
+
+## Économie de tokens
+
+**Profil d'outils compact** (`tools_profile = compact`, par défaut). Les schémas des outils sont envoyés au
+modèle à chaque tour. En mode compact, les descriptions sont courtes (les détails sont dans les skills,
+chargés seulement quand ils servent) et certains outils ne sont proposés que là où ils servent :
+
+| Contexte | Outils | Tokens par tour (environ) |
+|---|---|---|
+| `full` (avant 0.11) | 14 | 2 060 |
+| Telegram, Discord… | 10 (sans diagnostic ni écriture de veille) | 1 170 |
+| cron | 11 (avec `whoosh_veille_add`) | 1 300 |
+| CLI, TUI, desktop | 14 | 1 490 |
+
+`diagnostic_tools = always` remet les outils de diagnostic partout ; `tools_profile = full` revient au
+comportement d'avant. `whoosh_collection_search` accepte `fields` pour ne renvoyer que certains champs des
+photos.
+
+**Plugin codemode** ([junbo-hh/hermes-codemode](https://github.com/junbo-hh/hermes-codemode)). Il permet à
+l'agent d'écrire un script qui appelle les outils en boucle et ne renvoie que le résultat : une dizaine
+d'appels MCP coûtent un seul tour. Il n'atteint que les outils du registre de Hermes (MCP et `extra_tools`),
+pas ceux d'un fournisseur de mémoire. whoosh-memory enregistre donc quatre outils sans état de session dans
+le toolset `whoosh-memory-code`, **éteint par défaut** (le modèle ne les voit pas en double) :
+`wm_skill_search`, `wm_collection_search` (collections non privées), `wm_veille_search`, `wm_veille_add`.
+Les conversations n'y sont pas, car leurs règles de confidentialité dépendent de l'auteur du message.
+
+Pour les rendre appelables depuis codemode :
+
+```yaml
+# config.yaml du profil
+plugins:
+  entries:
+    codemode:
+      settings:
+        extra_tools: [web_search, web_extract, wm_skill_search, wm_collection_search,
+                      wm_veille_search, wm_veille_add]
+```
+
+Pour faire passer tous les MCP par codemode (leurs schémas ne sont plus envoyés à chaque tour) :
+`agent.disabled_toolsets: ["mcp"]` selon la documentation de codemode.
 
 ## Onglet du dashboard
 

@@ -7,7 +7,7 @@ license: MIT
 metadata:
   hermes:
     tags: [Memory, Research, Trends, Cron]
-    related_skills: [whoosh-memory:memoire]
+    related_skills: [whoosh-memory:memoire, whoosh-memory:code-mode]
 ---
 
 # Veille
@@ -40,6 +40,9 @@ whoosh_veille_add(url="https://…", title="…",
 Une tâche cron typique : « Cherche les nouveautés de la semaine sur <thèmes>, retiens les 5 à 10
 sources les plus utiles et enregistre chacune avec whoosh_veille_add. » Le toolset `memory` doit être
 activé pour la tâche.
+
+Avec le plugin codemode, enregistre toutes les sources du passage dans un seul script avec
+`wm_veille_add` (skill `whoosh-memory:code-mode`) : un appel au lieu d'un par source.
 
 ## Retrouver
 

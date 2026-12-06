@@ -1,0 +1,236 @@
+"""Outils whoosh-memory appelables depuis le plugin ``codemode`` (junbo-hh/hermes-codemode).
+
+``codemode`` laisse le modèle écrire un script JavaScript qui appelle des outils en boucle et ne
+renvoie que le résultat final : une dizaine d'appels coûtent un seul tour. Il n'atteint que les
+outils du registre de Hermes (``tools.registry``) : MCP et la liste ``extra_tools``. Les outils
+d'un fournisseur de mémoire n'y sont pas ; ce module en enregistre donc une version **sans
+état de session** :
+
+- ``wm_skill_search`` : index des skills ;
+- ``wm_collection_search`` : collections **non privées** (fichiers et photos, filtres ``where``) ;
+- ``wm_veille_search`` / ``wm_veille_add`` : index de veille.
+
+Les conversations (``whoosh_search``) n'y figurent pas : leurs règles de confidentialité dépendent
+de l'auteur du message, que ces appels ne connaissent pas.
+
+Le toolset ``whoosh-memory-code`` est désactivé par défaut (``default_platforms`` ne nomme aucune
+plateforme réelle) : le modèle ne voit pas ces schémas en double, ``codemode`` les appelle via le
+registre. À ajouter dans ``plugins.entries.codemode.settings.extra_tools``.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+from pathlib import Path
+from typing import Any, Optional
+
+logger = logging.getLogger(__name__)
+
+TOOLSET = "whoosh-memory-code"
+# Plateforme fictive : toolset éteint partout tant que l'utilisateur ne l'active pas.
+DEFAULT_PLATFORMS = ("codemode",)
+TOOL_NAMES = ("wm_skill_search", "wm_collection_search", "wm_veille_search", "wm_veille_add")
+
+_lock = threading.Lock()
+_cache: dict[str, dict[str, Any]] = {}
+
+
+def _home() -> Path:
+    from hermes_constants import get_hermes_home
+
+    return Path(get_hermes_home())
+
+
+def _engines(home: Path) -> dict[str, Any]:
+    """Index du profil (ouverts une fois par profil)."""
+    key = str(home)
+    with _lock:
+        cached = _cache.get(key)
+        if cached is not None:
+            return cached
+        from .config import load_config
+
+        data = home / "whoosh-memory"
+        config = load_config(data / "config.json")
+        engines: dict[str, Any] = {"config": config}
+        try:
+            from .skills_index import SkillsIndex, default_disabled_skills, default_skills_dirs
+
+            engines["skills"] = SkillsIndex(
+                data / "skills", default_skills_dirs(home), disabled=default_disabled_skills
+            )
+        except Exception as exc:
+            logger.debug("whoosh-memory code: index des skills indisponible: %s", exc)
+        try:
+            from .collections import Collections
+
+            extra = config.get("collections_allowed_roots") or ""
+            roots = [home, *[Path(r.strip()).expanduser()
+                             for r in str(extra).replace(";", ",").split(",") if r.strip()]]
+            engines["collections"] = Collections(data / "collections", allowed_roots=roots)
+        except Exception as exc:
+            logger.debug("whoosh-memory code: collections indisponibles: %s", exc)
+        if config.get("veille_index", True):
+            try:
+                from .veille_index import VeilleIndex
+
+                engines["veille"] = VeilleIndex(
+                    data / "veille",
+                    half_life_days=float(config.get("veille_half_life_days", 30)),
+                )
+            except Exception as exc:
+                logger.debug("whoosh-memory code: veille indisponible: %s", exc)
+        _cache[key] = engines
+        return engines
+
+
+def _json(payload: Any) -> str:
+    return json.dumps(payload, ensure_ascii=False, default=str)
+
+
+def _limit(args: dict[str, Any], default: int = 5, top: int = 20) -> int:
+    try:
+        return min(max(int(args.get("limit", default)), 1), top)
+    except (TypeError, ValueError):
+        return default
+
+
+def skill_search(args: dict[str, Any], **_kw: Any) -> str:
+    engine = _engines(_home()).get("skills")
+    if engine is None:
+        return _json({"error": "index des skills indisponible"})
+    query = str(args.get("query") or "").strip()
+    if not query:
+        return _json({"error": "query est obligatoire"})
+    return _json({"results": engine.search(
+        query, limit=_limit(args, 5, 10), category=args.get("category") or None
+    )})
+
+
+def collection_search(args: dict[str, Any], **_kw: Any) -> str:
+    from .collections import CollectionError
+
+    colls = _engines(_home()).get("collections")
+    if colls is None:
+        return _json({"error": "collections indisponibles"})
+    public = [n for n in colls.names() if not colls.get(n).get("private")]
+    wanted = [str(n) for n in args.get("collections") or []]
+    hidden = [n for n in wanted if n not in public]
+    if hidden:
+        return _json({"error": f"collection inconnue ou privée : {', '.join(hidden)}"})
+    where = args.get("where") or {}
+    if not isinstance(where, dict):
+        return _json({"error": "where doit être un objet {champ: valeur}"})
+    query = str(args.get("query") or "")
+    if not query.strip() and not where:
+        return _json({"error": "query ou where est obligatoire"})
+    try:
+        results = colls.search(
+            query, names=wanted or public, tags=args.get("tags") or [], limit=_limit(args),
+            where=where, explicit=bool(wanted), return_fields=args.get("fields") or None,
+        )
+    except CollectionError as exc:
+        return _json({"error": str(exc)})
+    return _json({"results": results})
+
+
+def veille_search(args: dict[str, Any], **_kw: Any) -> str:
+    veille = _engines(_home()).get("veille")
+    if veille is None:
+        return _json({"error": "index de veille désactivé ou indisponible"})
+    since = args.get("since_days")
+    return _json({"results": veille.search(
+        str(args.get("query") or ""), topics=args.get("topics") or [],
+        since_days=float(since) if since else None, limit=_limit(args),
+    )})
+
+
+def veille_add(args: dict[str, Any], **_kw: Any) -> str:
+    veille = _engines(_home()).get("veille")
+    if veille is None:
+        return _json({"error": "index de veille désactivé ou indisponible"})
+    try:
+        return _json(veille.add(
+            url=str(args.get("url") or ""), title=str(args.get("title") or ""),
+            summary=str(args.get("summary") or ""), key_points=args.get("key_points") or [],
+            topics=args.get("topics") or [], published_at=args.get("published_at"),
+            collected_by="codemode", lang=str(args.get("lang") or ""),
+        ))
+    except ValueError as exc:
+        return _json({"error": str(exc)})
+
+
+_STR = {"type": "string"}
+_LIST = {"type": "array", "items": {"type": "string"}}
+_LIM = {"type": "integer", "minimum": 1, "maximum": 20}
+
+SCHEMAS: dict[str, dict[str, Any]] = {
+    "wm_skill_search": {
+        "name": "wm_skill_search",
+        "description": "whoosh-memory : cherche dans le contenu des skills installés "
+                       "(skill, section, extrait).",
+        "parameters": {"type": "object", "properties": {
+            "query": _STR, "limit": {"type": "integer", "minimum": 1, "maximum": 10},
+            "category": _STR,
+        }, "required": ["query"], "additionalProperties": False},
+    },
+    "wm_collection_search": {
+        "name": "wm_collection_search",
+        "description": "whoosh-memory : cherche dans les collections non privées ; where filtre "
+                       "les champs des photos ({champ: valeur | [valeurs] | {min, max}}), fields "
+                       "limite les champs renvoyés.",
+        "parameters": {"type": "object", "properties": {
+            "query": _STR, "collections": _LIST, "tags": _LIST, "where": {"type": "object"},
+            "fields": _LIST, "limit": _LIM,
+        }, "additionalProperties": False},
+    },
+    "wm_veille_search": {
+        "name": "wm_veille_search",
+        "description": "whoosh-memory : cherche dans la veille (récentes favorisées) ; sans query, "
+                       "les plus récentes.",
+        "parameters": {"type": "object", "properties": {
+            "query": _STR, "topics": _LIST, "since_days": {"type": "integer", "minimum": 1},
+            "limit": _LIM,
+        }, "additionalProperties": False},
+    },
+    "wm_veille_add": {
+        "name": "wm_veille_add",
+        "description": "whoosh-memory : enregistre une source de veille (une URL = une fiche, "
+                       "résumé avec tes mots).",
+        "parameters": {"type": "object", "properties": {
+            "url": _STR, "title": _STR, "summary": _STR, "key_points": _LIST, "topics": _LIST,
+            "published_at": _STR, "lang": _STR,
+        }, "required": ["url", "title", "summary"], "additionalProperties": False},
+    },
+}
+
+HANDLERS = {
+    "wm_skill_search": skill_search,
+    "wm_collection_search": collection_search,
+    "wm_veille_search": veille_search,
+    "wm_veille_add": veille_add,
+}
+
+
+def register(ctx: Any, *, enabled: Optional[bool] = None) -> list[str]:
+    """Enregistre les outils dans le registre de Hermes ; renvoie les noms enregistrés."""
+    if enabled is False:
+        return []
+    done = []
+    for name in TOOL_NAMES:
+        schema = SCHEMAS[name]
+        try:
+            ctx.register_tool(
+                name=name, toolset=TOOLSET, schema=schema, handler=HANDLERS[name],
+                description=schema["description"], emoji="🔎",
+                default_platforms=DEFAULT_PLATFORMS,
+            )
+            done.append(name)
+        except TypeError:  # Hermes sans default_platforms : on n'expose pas en double
+            logger.debug("whoosh-memory: register_tool sans default_platforms, %s ignoré", name)
+            break
+        except Exception as exc:
+            logger.debug("whoosh-memory: outil codemode %s non enregistré: %s", name, exc)
+    return done

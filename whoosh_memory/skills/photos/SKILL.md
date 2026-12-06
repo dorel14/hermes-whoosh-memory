@@ -7,7 +7,7 @@ license: MIT
 metadata:
   hermes:
     tags: [Memory, Photos, Vision, Index]
-    related_skills: [whoosh-memory:collections, whoosh-memory:diagnostic]
+    related_skills: [whoosh-memory:collections, whoosh-memory:diagnostic, whoosh-memory:code-mode]
 ---
 
 # Collections de photos
@@ -75,6 +75,10 @@ OpenAI) remplit la fiche ; elle est ensuite indexée et filtrable.
 - Sans `query`, les résultats sont triés de la plus récente à la plus ancienne.
 - Le résultat donne `path`, `filename` et `fields`. Pour montrer une image, utilise son `path` avec
   l'outil d'envoi de fichier de la plateforme.
+
+Pour parcourir beaucoup de résultats ou enchaîner plusieurs recherches, passe par un script codemode
+(skill `whoosh-memory:code-mode`, outil `wm_collection_search`) et ne renvoie que les champs utiles
+(`fields`).
 
 ## Règles
 
