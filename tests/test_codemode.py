@@ -78,7 +78,9 @@ def test_code_tools_registered_off_by_default():
             raise AssertionError("ne doit pas être appelé sans default_platforms")
 
     assert code_tools.register(OldCtx(), enabled=True) == []
-    assert code_tools.register(Ctx(), enabled=False) == []
+    # toujours enregistrés (capacités constantes), même sans codemode ; skill et extra_tools non
+    assert code_tools.register(Ctx(), enabled=False) == list(code_tools.TOOL_NAMES)
+    assert code_tools.codemode_active() is False
 
 
 @pytest.fixture
@@ -205,16 +207,19 @@ def test_provider_syncs_codemode_once(plugin, tmp_path, monkeypatch):
 def test_restart_required_until_gateway_loads_codemode(tmp_path, monkeypatch):
     monkeypatch.setattr(code_tools, "_home", lambda: tmp_path)
     monkeypatch.setattr(code_tools, "_registered", [])
-    # passerelle démarrée sans codemode : runtime.json note « aucun outil chargé »
+    monkeypatch.setattr(code_tools, "_codemode_at_start", [])
+    # passerelle démarrée sans codemode : runtime.json note « codemode absent »
     monkeypatch.setattr(code_tools, "_raw_config", lambda: _cfg(enabled=False))
-    assert code_tools.register(Ctx()) == []
+    code_tools.register(Ctx())
+    assert code_tools.codemode_active() is False
     # codemode installé et activé ensuite, sans redémarrage
     after = code_tools.codemode_status(_cfg(), home=tmp_path)
     assert after["enabled"] and after["restart_required"] and "redémarrer" in after["hint"]
     assert not code_tools.connect_codemode(after)["changed"]
     # redémarrage : la passerelle enregistre les outils et le note
     monkeypatch.setattr(code_tools, "_raw_config", lambda: _cfg())
-    assert code_tools.register(Ctx()) == list(code_tools.TOOL_NAMES)
+    code_tools.register(Ctx())
+    assert code_tools.codemode_active() is True
     ready = code_tools.codemode_status(_cfg(), home=tmp_path)
     assert ready["restart_required"] is False and ready["missing"] == list(code_tools.TOOL_NAMES)
     assert code_tools.codemode_status(_cfg(), in_process=True)["restart_required"] is False

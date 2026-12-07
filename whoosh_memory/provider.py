@@ -79,7 +79,8 @@ def register(ctx) -> None:
         logger.debug("whoosh-memory: tâche auxiliaire vision non enregistrée: %s", exc)
     codemode_on = False
     try:  # outils sans état pour le plugin codemode, seulement s'il est activé
-        codemode_on = bool(code_tools.register(ctx))
+        code_tools.register(ctx)
+        codemode_on = code_tools.codemode_active()
     except Exception as exc:
         logger.debug("whoosh-memory: outils codemode non enregistrés: %s", exc)
     for name, description in BUNDLED_SKILLS.items():

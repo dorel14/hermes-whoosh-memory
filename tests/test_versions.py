@@ -48,3 +48,44 @@ def test_commit_checker():
     assert all(mod.check_header(h) is None for h in ok)
     assert all(mod.check_header(h) for h in bad)
     assert mod.check_message("# commentaire\n\nfeat: ok\n\ncorps") is None
+
+
+def test_manifest_declares_every_tool(plugin):
+    """Règle 6 du catalogue : provides_tools = outils réellement enregistrés."""
+    import yaml
+
+    from whoosh_memory import code_tools
+
+    manifest = yaml.safe_load((ROOT / "plugin.yaml").read_text(encoding="utf-8"))
+    provider_tools = [s["name"] for s in plugin.WhooshMemoryProvider().get_tool_schemas()]
+    expected = sorted(provider_tools + list(code_tools.TOOL_NAMES))
+    assert sorted(manifest["provides_tools"]) == expected
+
+
+def test_secret_goes_through_hermes_secret_scope(monkeypatch):
+    import sys
+    import types
+
+    from whoosh_memory.hermes_config import secret
+
+    scope = types.ModuleType("agent.secret_scope")
+    scope.get_secret = lambda name, default=None: "jeton-du-profil"
+    monkeypatch.setitem(sys.modules, "agent.secret_scope", scope)
+    monkeypatch.setenv("WHOOSH_MEMORY_VISION_TOKEN", "autre-profil")
+    assert secret("WHOOSH_MEMORY_VISION_TOKEN") == "jeton-du-profil"
+
+
+def test_catalog_entry_template_matches_manifest():
+    import importlib.util
+
+    import yaml
+
+    script = ROOT / "scripts" / "catalog_entry.py"
+    spec = importlib.util.spec_from_file_location("catalog_entry", script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.check() == []
+    entry = yaml.safe_load(mod.render("a" * 40, "1.2.3"))
+    assert entry["sha"] == "a" * 40 and entry["version"] == "1.2.3"
+    assert entry["tier"] == "community" and entry["category"] == "memory"
+    assert len(entry["description"]) > 80 and "Disclosure" in entry["description"]
