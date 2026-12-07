@@ -264,6 +264,34 @@ plugins:
 Pour faire passer tous les MCP par codemode (leurs schémas ne sont plus envoyés à chaque tour) :
 `agent.disabled_toolsets: ["mcp"]` selon la documentation de codemode.
 
+## Versions et publication
+
+Les versions sont calculées à partir des messages de commit ([Conventional Commits](https://www.conventionalcommits.org/fr/))
+par [python-semantic-release](https://python-semantic-release.readthedocs.io), après un CI vert sur `main`
+(workflow `Release`) :
+
+| Commit | Effet |
+|---|---|
+| `fix(...): ...` | version corrective (0.11.0 → 0.11.1) |
+| `feat(...): ...` | version mineure (0.11.0 → 0.12.0) |
+| `feat!: ...` ou `BREAKING CHANGE:` dans le corps | version majeure (mineure tant que la version est en 0.x) |
+| `perf` | corrective |
+| `docs`, `ci`, `chore`, `test`, `style`, `refactor`, `build` | pas de nouvelle version |
+
+Une release met à jour toutes les déclarations de version (`pyproject.toml`, `plugin.yaml`,
+`whoosh_memory/__init__.py`, `dashboard/manifest.json`, les `SKILL.md` fournis), complète `CHANGELOG.md`,
+crée le commit `chore(release): vX.Y.Z [skip ci]`, le tag `vX.Y.Z` et la release GitHub. Ne modifie pas
+les numéros de version à la main ; un test vérifie qu'ils sont identiques.
+
+- **Avant la fusion** : le workflow `Commits` vérifie les messages des commits de la PR et son titre
+  (utilisé comme message en cas de « Squash and merge »).
+- **En local** : `git config core.hooksPath .githooks` active un hook qui refuse un message non conforme
+  (`scripts/check_commits.py`).
+- **Release manuelle** : onglet Actions › Release › « Run workflow » (option pour forcer patch, minor ou
+  major).
+- **Branche main protégée** contre les push directs : créer un secret `RELEASE_TOKEN` (jeton d'un admin,
+  droit `contents: write`) ; sinon le `GITHUB_TOKEN` du workflow suffit.
+
 ## Onglet du dashboard
 
 Le plugin ajoute une entrée **Whoosh Memory** dans la section « Plugins » du menu du dashboard

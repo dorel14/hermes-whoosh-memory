@@ -1,0 +1,4 @@
+#!/bin/sh
+# Refuse un commit dont le message ne suit pas Conventional Commits.
+# Activation (une fois par clone) : git config core.hooksPath .githooks
+exec python3 "$(git rev-parse --show-toplevel)/scripts/check_commits.py" --file "$1"
