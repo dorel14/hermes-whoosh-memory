@@ -51,6 +51,14 @@ jobs:
         if: github.event_name == 'workflow_run'
         run: git reset --hard "${{ github.event.workflow_run.head_sha }}"
 
+      - name: Vérifier qu'un tag de référence existe
+        # Sans tag vX.Y.Z, python-semantic-release repartirait de 0.0.0 (et proposerait 0.1.0).
+        run: |
+          if [ -z "$(git tag -l 'v[0-9]*')" ]; then
+            echo "::error::Aucun tag vX.Y.Z. Créer d'abord le tag de la version actuelle : git tag v$(grep -m1 '^version' pyproject.toml | cut -d'\"' -f2) <commit> && git push origin --tags"
+            exit 1
+          fi
+
       - name: Version, CHANGELOG, tag et release GitHub
         id: release
         uses: python-semantic-release/python-semantic-release@v10.7.0
