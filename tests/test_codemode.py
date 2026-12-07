@@ -156,24 +156,27 @@ def test_connect_codemode_writes_extra_tools(monkeypatch):
     import types
 
     writes = []
-    fake = types.ModuleType("hermes_cli.plugins_state")
-    fake.save_plugin_setting = lambda pid, seg, value: writes.append((pid, seg, value))
-    monkeypatch.setitem(sys.modules, "hermes_cli", types.ModuleType("hermes_cli"))
-    monkeypatch.setitem(sys.modules, "hermes_cli.plugins_state", fake)
+    fake = types.ModuleType("hermes_cli.config")
+    fake.is_managed = lambda: False
+    fake.save_config = lambda partial, merge_existing=False: writes.append(
+        (partial, merge_existing))
+    package = types.ModuleType("hermes_cli")
+    package.config = fake
+    monkeypatch.setitem(sys.modules, "hermes_cli", package)
+    monkeypatch.setitem(sys.modules, "hermes_cli.config", fake)
 
     result = code_tools.connect_codemode(code_tools.codemode_status(_cfg(extra=["web_search"])))
     assert result["changed"] and result["added"] == list(code_tools.TOOL_NAMES)
-    assert writes == [("codemode", ("extra_tools",), ["web_search", *code_tools.TOOL_NAMES])]
+    expected = {"plugins": {"entries": {"codemode": {"settings": {
+        "extra_tools": ["web_search", *code_tools.TOOL_NAMES]}}}}}
+    assert writes == [(expected, True)]
     # déjà connecté ou codemode absent : rien n'est écrit
     assert not code_tools.connect_codemode(code_tools.codemode_status(
         _cfg(extra=list(code_tools.TOOL_NAMES))))["changed"]
     assert not code_tools.connect_codemode(code_tools.codemode_status(_cfg(False)))["changed"]
     assert len(writes) == 1
 
-    def refuse(*_a):
-        raise PermissionError("administrator-managed")
-
-    fake.save_plugin_setting = refuse
+    fake.is_managed = lambda: True
     failed = code_tools.connect_codemode(code_tools.codemode_status(_cfg()))
     assert not failed["changed"] and "à la main" in failed["hint"]
 

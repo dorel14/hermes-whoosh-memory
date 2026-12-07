@@ -2,9 +2,9 @@
 
 Contrat (hermes-agent 374a44e1) :
 
-- ``tools/mcp_tool_config.py:_load_mcp_config()`` : ``{nom: config}`` avec les ``${VAR}``
-  résolus depuis le ``.env`` du profil et les serveurs suspects écartés ; utilisé en priorité
-  (fonction privée : en cas d'absence, repli sur une lecture directe de ``config.yaml``).
+- Lecture de ``mcp_servers`` par ``hermes_cli.config.load_config_readonly()`` (API publique,
+  configuration fusionnée avec les ``${VAR}`` résolus) ; hors de Hermes, lecture directe de
+  ``config.yaml`` et résolution des ``${VAR}`` (environnement puis ``.env`` du profil).
 - Clés d'une entrée : ``url`` (serveur HTTP ; sans ``url`` c'est un serveur stdio
   ``command``/``args``), ``headers`` (dict), ``transport`` (``"sse"``, sinon streamable
   HTTP avec repli SSE), ``auth`` (``"oauth"``), ``enabled`` (vrai par défaut).
@@ -32,7 +32,9 @@ def _truthy(value: Any) -> bool:
 
 def _interpolate(value: Any) -> Any:
     if isinstance(value, str):
-        return _VAR_RE.sub(lambda m: os.environ.get(m.group(1), m.group(0)), value)
+        from ..hermes_config import env_value
+
+        return _VAR_RE.sub(lambda m: env_value(m.group(1)) or m.group(0), value)
     if isinstance(value, dict):
         return {k: _interpolate(v) for k, v in value.items()}
     if isinstance(value, list):
@@ -53,22 +55,9 @@ def _hermes_home(hermes_home: Optional[Path]) -> Path:
 
 def load_servers(hermes_home: Optional[Path] = None) -> dict[str, dict[str, Any]]:
     """Tous les serveurs MCP déclarés dans Hermes, ``${VAR}`` résolus."""
-    try:
-        from tools.mcp_tool_config import _load_mcp_config
+    from ..hermes_config import read_config
 
-        servers = _load_mcp_config()
-        if isinstance(servers, dict):
-            return {str(k): dict(v) for k, v in servers.items() if isinstance(v, dict)}
-    except Exception:
-        pass
-    path = _hermes_home(hermes_home) / "config.yaml"
-    try:
-        import yaml
-
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except Exception:
-        return {}
-    servers = data.get("mcp_servers") if isinstance(data, dict) else None
+    servers = read_config(_hermes_home(hermes_home)).get("mcp_servers")
     if not isinstance(servers, dict):
         return {}
     return {str(k): _interpolate(dict(v)) for k, v in servers.items() if isinstance(v, dict)}

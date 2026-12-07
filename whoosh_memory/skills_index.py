@@ -8,14 +8,16 @@ Chaque skill (un dossier contenant ``SKILL.md``) produit :
 
 L'indexation est incrémentale : ``manifest.json`` garde ``(mtime_ns, taille)``
 de chaque fichier ; seuls les skills modifiés sont réindexés et les skills
-disparus sont retirés. La découverte des dossiers, le frontmatter et la liste
-des skills désactivés viennent de ``agent.skill_utils`` quand Hermes est là.
+disparus sont retirés. La découverte des dossiers et la liste des skills
+désactivés suivent la configuration de Hermes (lue par ``hermes_cli.config``,
+API publique) et les mêmes règles d'exclusion que ses scanners.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,46 +31,74 @@ _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 _FENCE_RE = re.compile(r"^\s*(```|~~~)")
 _TAG_RE = re.compile(r"<[^>]+>")
 _ANNEX_SUFFIXES = {".md", ".txt"}
-_EXCLUDED_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".hub"}
 
 
 # -- intégration Hermes (repli autonome si absent) -----------------------------
 
 
+# Mêmes règles que les scanners de skills de Hermes (agent/skill_utils.py), réimplémentées ici :
+# ce module est interne à Hermes, un plugin du catalogue ne doit pas l'importer.
+_EXCLUDED_SKILL_DIRS = frozenset((
+    ".git", ".github", ".hub", ".archive", ".curator_backups", ".locks", ".venv", "venv",
+    "node_modules", "site-packages", "__pycache__", ".tox", ".nox", ".pytest_cache",
+    ".mypy_cache", ".ruff_cache",
+))
+_SKILL_SUPPORT_DIRS = frozenset(("references", "templates", "assets", "scripts"))
+_ESSENTIAL_SKILLS = frozenset({"hermes-agent"})  # jamais désactivable dans Hermes
+
+
+def _skills_config(hermes_home: Optional[Path] = None) -> dict[str, Any]:
+    from .hermes_config import read_config
+
+    skills = read_config(hermes_home).get("skills")
+    return skills if isinstance(skills, dict) else {}
+
+
+def _config_path(entry: str, hermes_home: Path) -> Path:
+    path = Path(os.path.expanduser(os.path.expandvars(entry)))
+    return path if path.is_absolute() else hermes_home / path
+
+
 def default_skills_dirs(hermes_home: Path) -> Callable[[], list[Path]]:
-    """Répertoires de skills : ceux de Hermes, sinon ``<home>/skills``."""
+    """Répertoires de skills comme Hermes : ``<home>/skills``, ``skills.create_dir``, puis
+    ``skills.external_dirs`` (dossiers existants, sans doublon)."""
 
     def dirs() -> list[Path]:
-        try:
-            from agent.skill_utils import get_all_skills_dirs
+        from .hermes_config import string_list
 
-            found = [Path(d) for d in get_all_skills_dirs()]
-            if found:
-                return found
-        except Exception:  # Hermes absent ou trop ancien
-            pass
-        return [hermes_home / "skills"]
+        cfg = _skills_config(hermes_home)
+        found: list[Path] = [hermes_home / "skills"]
+        create_dir = str(cfg.get("create_dir") or "").strip()
+        candidates = [create_dir] if create_dir else []
+        candidates += string_list(cfg.get("external_dirs"))
+        for entry in candidates:
+            path = _config_path(entry, hermes_home)
+            try:
+                path = path.resolve()
+            except OSError:
+                continue
+            if path.is_dir() and path not in [p.resolve() for p in found]:
+                found.append(path)
+        return found
 
     return dirs
 
 
 def default_disabled_skills() -> set[str]:
-    try:
-        from agent.skill_utils import get_disabled_skill_names
+    """Skills désactivés : ``skills.disabled`` et ``skills.platform_disabled.<plateforme>``."""
+    from .hermes_config import string_list
 
-        return set(get_disabled_skill_names())
-    except Exception:
-        return set()
+    cfg = _skills_config()
+    disabled = set(string_list(cfg.get("disabled")))
+    platform = os.environ.get("HERMES_PLATFORM") or os.environ.get("HERMES_SESSION_PLATFORM")
+    per_platform = cfg.get("platform_disabled")
+    if platform and isinstance(per_platform, dict):
+        disabled |= set(string_list(per_platform.get(platform)))
+    return disabled - _ESSENTIAL_SKILLS
 
 
 def _parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
-    try:
-        from agent.skill_utils import parse_frontmatter
-
-        return parse_frontmatter(text)
-    except Exception:
-        pass
-    text = text.removeprefix("﻿")
+    text = text.removeprefix("\ufeff")  # BOM
     if not text.startswith("---"):
         return {}, text
     match = re.search(r"\n---\s*\n", text[3:])
@@ -90,12 +120,18 @@ def _parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
 
 
 def _is_excluded(path: Path, root: Path) -> bool:
+    """Dossiers techniques (VCS, dépendances, caches) et dossiers d'annexes d'un skill."""
     try:
-        from agent.skill_utils import is_excluded_skill_path
-
-        return bool(is_excluded_skill_path(path, root=root))
-    except Exception:
-        return any(part in _EXCLUDED_DIRS for part in path.parts)
+        parts = path.relative_to(root).parts
+    except ValueError:
+        parts = path.parts
+    if any(part in _EXCLUDED_SKILL_DIRS for part in parts):
+        return True
+    return any(
+        part in _SKILL_SUPPORT_DIRS and (root.joinpath(*parts[:idx]) / "SKILL.md").exists()
+        for idx, part in enumerate(parts[:-1])
+        if idx > 0
+    )
 
 
 # -- parser ---------------------------------------------------------------------
@@ -332,7 +368,7 @@ class SkillsIndex:
                         annex.suffix.lower() not in _ANNEX_SUFFIXES
                         or annex.name == "SKILL.md"
                         or not annex.is_file()
-                        or any(p in _EXCLUDED_DIRS for p in annex.relative_to(skill_dir).parts)
+                        or not _EXCLUDED_SKILL_DIRS.isdisjoint(annex.relative_to(skill_dir).parts)
                         or self._inside_nested_skill(annex, skill_dir)
                     ):
                         continue

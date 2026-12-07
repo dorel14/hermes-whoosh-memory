@@ -123,15 +123,21 @@ Source : `plugins/memory/__init__.py` (dépôt hermes-agent, commit 374a44e1).
 - Configuration par défaut (`STORAGE_FLAT_JSON`) : `$HERMES_HOME/<nom>/config.json`.
 - `backup_paths()` ne concerne que l'état **hors** de `HERMES_HOME` (ici : rien).
 
-## 7. Skills (`agent/skill_utils.py`, hermes-agent 374a44e1)
+## 7. Skills (règles de `agent/skill_utils.py`, hermes-agent 8fcabfdc)
 
-Utilisés par `whoosh_memory/skills_index.py`, avec un repli autonome si l'import échoue :
+`agent.skill_utils` est un module **interne** : `hermes plugins validate` signale son import (règle 9
+du catalogue). `whoosh_memory/skills_index.py` réimplémente donc ses règles à partir de la
+configuration, lue par `hermes_cli.config.load_config_readonly()` (API publique) :
 
-- `get_all_skills_dirs()` : `skills/` local, puis le dossier de création, puis `skills.external_dirs`
-  (ordre de précédence ; le premier gagne en cas de doublon).
-- `parse_frontmatter(content) -> (dict, body)` : YAML sûr, avec un repli `clé: valeur`.
-- `is_excluded_skill_path(path, root=)` : dossiers VCS, de dépendances et de support à ignorer.
-- `get_disabled_skill_names()` : `skills.disabled` et `skills.platform_disabled[<plateforme>]`.
+- dossiers : `<home>/skills`, puis `skills.create_dir`, puis `skills.external_dirs` (`~` et `${VAR}`
+  développés, chemins relatifs à `HERMES_HOME`, dossiers existants, sans doublon ; une liste peut
+  être la chaîne `"[...]"` laissée par `hermes config set`) — vérifié identique à
+  `get_all_skills_dirs()` ;
+- désactivés : `skills.disabled` ∪ `skills.platform_disabled[$HERMES_PLATFORM]`, moins
+  `hermes-agent` (jamais désactivable) ;
+- exclusions : `EXCLUDED_SKILL_DIRS` (VCS, environnements, caches) et les dossiers de support
+  (`references`, `templates`, `assets`, `scripts`) situés sous un `SKILL.md` ;
+- frontmatter : YAML sûr (BOM retiré), repli `clé: valeur`.
 - Identité d'un skill : `name` du frontmatter, sinon le nom du dossier. Tags et skills liés :
   `metadata.hermes.tags` et `metadata.hermes.related_skills`.
 - La liste des skills est déjà dans le prompt système, avec un cache mémoire et
@@ -164,10 +170,10 @@ Utilisés par `whoosh_memory/skills_index.py`, avec un repli autonome si l'impor
 
 ## 9. Serveurs MCP déclarés dans Hermes (hermes-agent 374a44e1)
 
-- `tools/mcp_tool_config.py:_load_mcp_config()` (fonction **privée**) renvoie `{nom: config}`, avec les `${VAR}`
-  et `${env:VAR}` résolus depuis la portée de secrets du profil et les serveurs suspects écartés.
-  `whoosh_memory/vision/hermes_mcp.py` s'en sert en priorité. Si elle n'existe pas, le plugin lit
-  `<home>/config.yaml` (`mcp_servers`) et résout les `${VAR}` depuis l'environnement.
+- `whoosh_memory/vision/hermes_mcp.py` lit `mcp_servers` par `hermes_cli.config.load_config_readonly()`
+  (API publique) et résout `${VAR}` / `${env:VAR}` par l'environnement puis
+  `hermes_cli.config.get_env_value` (`.env` du profil, portée de secrets). L'ancienne fonction privée
+  `tools/mcp_tool_config.py:_load_mcp_config()` n'existe plus (déplacée dans `tools/mcp/transport.py`).
 - Clés lues dans une entrée :
   - `url` : sans `url`, c'est un serveur stdio (`command`), non pris en charge ;
   - `headers` ;
@@ -259,3 +265,13 @@ Utilisés par `whoosh_memory/skills_index.py`, avec un repli autonome si l'impor
   `register_tool` relayé avec un gestionnaire lié au profil). `default_platforms` (plateformes où le
   toolset est actif tant que l'utilisateur n'a rien choisi) nomme ici une plateforme fictive
   (`codemode`) : toolset éteint partout par défaut.
+
+## 16. Surfaces publiques (`hermes plugins validate`)
+
+- La liste des imports autorisés est `hermes_cli/data/plugin_api.json`
+  (doc : `website/docs/developer-guide/plugins/public-api.md`) ; tout autre module de Hermes donne
+  un avertissement « private core imports », motif de refus au catalogue (règle 9).
+- Le plugin n'importe que `hermes_constants`, `hermes_cli.config` (lecture, `get_env_value`,
+  `save_config(..., merge_existing=True)` et `is_managed()` pour l'ajout des outils à codemode),
+  `agent.memory_provider` et `agent.plugin_llm`. Validation locale : `hermes plugins validate <dossier du
+  plugin>` → 0 avertissement.
