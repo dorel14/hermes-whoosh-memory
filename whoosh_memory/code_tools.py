@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from pathlib import Path
@@ -42,7 +43,10 @@ TOOLSET = "whoosh-memory-code"
 DEFAULT_PLATFORMS = ("codemode",)
 TOOL_NAMES = ("wm_skill_search", "wm_collection_search", "wm_veille_search", "wm_veille_add")
 
-CODEMODE_IDS = ("codemode", "hermes-codemode")
+# Noms possibles de codemode dans plugins.enabled : nom du manifeste, nom du dépôt, nom au
+# catalogue ; le dossier d'installation réel (clé de ses réglages) est trouvé par _codemode_dirs.
+CODEMODE_IDS = ("codemode", "code-mode", "hermes-codemode")
+CODEMODE_MANIFEST_NAME = "codemode"
 CODEMODE_DEFAULT_EXTRA = ["web_search", "web_extract"]
 CODEMODE_INSTALL = "hermes plugins install junbo-hh/hermes-codemode --enable"
 CODEMODE_BENEFIT = (
@@ -242,6 +246,34 @@ def _raw_config() -> dict[str, Any]:
     return read_config()
 
 
+def _safe_home() -> Optional[Path]:
+    try:
+        return _home()
+    except Exception:
+        return None
+
+
+def _codemode_dirs(home: Optional[Path]) -> list[str]:
+    """Dossiers de ``<home>/plugins`` dont le manifeste s'appelle ``codemode`` (leur nom est la clé
+    de ``plugins.enabled`` et de ``plugins.entries``, ex. ``code-mode`` selon l'installation)."""
+    if home is None:
+        return []
+    found = []
+    try:
+        children = sorted(p for p in (Path(home) / "plugins").iterdir() if p.is_dir())
+    except OSError:
+        return []
+    for child in children:
+        manifest = child / "plugin.yaml"
+        try:
+            text = manifest.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if re.search(rf"^name:\s*[\"']?{CODEMODE_MANIFEST_NAME}[\"']?\s*$", text, re.M):
+            found.append(child.name)
+    return found
+
+
 def write_runtime(home: Optional[Path] = None) -> None:
     """Note, pour le dashboard (qui peut tourner dans un autre processus), si la passerelle a
     chargé les outils codemode à son démarrage."""
@@ -287,11 +319,11 @@ def codemode_status(raw: Optional[dict[str, Any]] = None,
     plugins = raw.get("plugins") if isinstance(raw.get("plugins"), dict) else {}
     enabled_list = plugins.get("enabled") if isinstance(plugins.get("enabled"), list) else []
     disabled_list = plugins.get("disabled") if isinstance(plugins.get("disabled"), list) else []
-    plugin_id = next((i for i in CODEMODE_IDS if i in enabled_list), CODEMODE_IDS[0])
-    enabled = plugin_id in enabled_list and plugin_id not in disabled_list
-    installed = enabled
-    if home is not None and not installed:
-        installed = any((Path(home) / "plugins" / i).is_dir() for i in CODEMODE_IDS)
+    dirs = _codemode_dirs(home if home is not None else _safe_home())
+    names = list(dict.fromkeys([*dirs, *CODEMODE_IDS]))
+    plugin_id = next((i for i in names if i in enabled_list), dirs[0] if dirs else names[0])
+    enabled = plugin_id in enabled_list and not set(names) & set(disabled_list)
+    installed = enabled or bool(dirs)
     entries = plugins.get("entries") if isinstance(plugins.get("entries"), dict) else {}
     entry = entries.get(plugin_id) if isinstance(entries.get(plugin_id), dict) else {}
     settings = entry.get("settings") if isinstance(entry.get("settings"), dict) else {}

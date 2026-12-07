@@ -144,6 +144,7 @@ def test_codemode_status_variants(tmp_path):
     assert not absent["enabled"] and not absent["installed"]
     assert "hermes plugins install junbo-hh/hermes-codemode" in absent["hint"]
     (tmp_path / "plugins" / "codemode").mkdir(parents=True)
+    (tmp_path / "plugins" / "codemode" / "plugin.yaml").write_text("name: codemode\n")
     disabled = code_tools.codemode_status(_cfg(enabled=False), home=tmp_path)
     assert disabled["installed"] and "désactivé" in disabled["hint"]
     fresh = code_tools.codemode_status(_cfg())
@@ -225,3 +226,19 @@ def test_restart_required_until_gateway_loads_codemode(tmp_path, monkeypatch):
     assert code_tools.codemode_status(_cfg(), in_process=True)["restart_required"] is False
     # sans runtime.json (ancienne version) : on ne sait pas, pas d'alerte
     assert code_tools.codemode_status(_cfg(), home=tmp_path / "vide")["restart_required"] is False
+
+
+def test_codemode_found_under_its_install_directory(tmp_path):
+    """Installé dans plugins/code-mode et activé sous ce nom : clé des réglages = code-mode."""
+    plugin = tmp_path / "plugins" / "code-mode"
+    plugin.mkdir(parents=True)
+    (plugin / "plugin.yaml").write_text('name: codemode\nversion: "0.2.0"\n', encoding="utf-8")
+    raw = {"plugins": {"enabled": ["whoosh-memory", "code-mode"],
+                       "entries": {"code-mode": {"settings": {"extra_tools": ["web_search"]}}}}}
+    status = code_tools.codemode_status(raw, home=tmp_path)
+    assert status["enabled"] and status["plugin_id"] == "code-mode"
+    assert status["extra_tools"] == ["web_search"]
+    raw["plugins"]["disabled"] = ["codemode"]
+    assert not code_tools.codemode_status(raw, home=tmp_path)["enabled"]
+    installed_only = code_tools.codemode_status({"plugins": {"enabled": []}}, home=tmp_path)
+    assert installed_only["installed"] and "désactivé" in installed_only["hint"]
