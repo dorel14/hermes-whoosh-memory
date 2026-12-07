@@ -168,3 +168,38 @@ def test_unreadable_skill_is_counted_not_fatal(tmp_path, skills_root):
         assert stats["indexed"] >= 2
     finally:
         bad.chmod(0o644)
+
+
+def test_skill_dirs_and_disabled_from_hermes_config(tmp_path, monkeypatch):
+    """Sans import interne de Hermes : config.yaml (create_dir, external_dirs, disabled)."""
+    import sys
+    import types
+
+    from whoosh_memory import skills_index
+
+    ext = tmp_path / "ext"
+    ext.mkdir()
+    (tmp_path / "mine").mkdir()
+    cfg = {"skills": {"create_dir": "mine", "external_dirs": f"['{ext}', '/absent']",
+                      "disabled": ["vieux", "hermes-agent"],
+                      "platform_disabled": {"telegram": ["lourd"]}}}
+    fake = types.ModuleType("hermes_cli.config")
+    fake.load_config_readonly = lambda: cfg
+    monkeypatch.setitem(sys.modules, "hermes_cli", types.ModuleType("hermes_cli"))
+    monkeypatch.setitem(sys.modules, "hermes_cli.config", fake)
+    dirs = skills_index.default_skills_dirs(tmp_path)()
+    assert dirs == [tmp_path / "skills", (tmp_path / "mine").resolve(), ext.resolve()]
+    monkeypatch.setenv("HERMES_PLATFORM", "telegram")
+    assert skills_index.default_disabled_skills() == {"vieux", "lourd"}
+
+
+def test_support_dirs_are_excluded(tmp_path):
+    from whoosh_memory.skills_index import _is_excluded
+
+    root = tmp_path
+    (root / "outil").mkdir()
+    (root / "outil" / "SKILL.md").write_text("---\nname: outil\n---\n", encoding="utf-8")
+    assert _is_excluded(root / "outil" / "references" / "x" / "SKILL.md", root)
+    assert _is_excluded(root / ".git" / "a" / "SKILL.md", root)
+    assert not _is_excluded(root / "scripts" / "SKILL.md", root)  # pas de SKILL.md au-dessus
+    assert not _is_excluded(root / "outil" / "SKILL.md", root)

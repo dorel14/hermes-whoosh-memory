@@ -20,8 +20,8 @@ registre.
 Intégration automatique (réglage ``codemode_integration = auto``) :
 
 - codemode activé dans le profil → les outils sont enregistrés et ajoutés à
-  ``plugins.entries.codemode.settings.extra_tools`` (écrivain officiel de Hermes,
-  ``hermes_cli.plugins_state.save_plugin_setting``, verrouillé et refusé en installation gérée) ;
+  ``plugins.entries.codemode.settings.extra_tools`` (``hermes_cli.config.save_config`` avec
+  ``merge_existing``, API publique : verrouillé, refusé en installation gérée) ;
 - codemode absent → mode normal : rien n'est enregistré, le statut (``whoosh_stats``, dashboard)
   explique ce que son installation apporterait.
 """
@@ -236,13 +236,9 @@ HANDLERS = {
 
 
 def _raw_config() -> dict[str, Any]:
-    try:
-        from hermes_cli.config import load_config_readonly
+    from .hermes_config import read_config
 
-        cfg = load_config_readonly()
-        return cfg if isinstance(cfg, dict) else {}
-    except Exception:
-        return {}
+    return read_config()
 
 
 def write_runtime(home: Optional[Path] = None) -> None:
@@ -290,8 +286,10 @@ def codemode_status(raw: Optional[dict[str, Any]] = None,
     entries = plugins.get("entries") if isinstance(plugins.get("entries"), dict) else {}
     entry = entries.get(plugin_id) if isinstance(entries.get(plugin_id), dict) else {}
     settings = entry.get("settings") if isinstance(entry.get("settings"), dict) else {}
+    from .hermes_config import string_list
+
     extra = settings.get("extra_tools")
-    extra = list(extra) if isinstance(extra, list) else None
+    extra = string_list(extra) if extra is not None else None
     current = extra if extra is not None else list(CODEMODE_DEFAULT_EXTRA)
     status: dict[str, Any] = {
         "installed": installed,
@@ -324,9 +322,13 @@ def connect_codemode(status: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         return {**status, "changed": False}
     value = list(status["extra_tools"]) + list(status["missing"])
     try:
-        from hermes_cli.plugins_state import save_plugin_setting
+        from hermes_cli import config as hermes_config
 
-        save_plugin_setting(status["plugin_id"], ("extra_tools",), value)
+        if hermes_config.is_managed():
+            raise PermissionError("installation gérée : configuration en lecture seule")
+        partial = {"plugins": {"entries": {status["plugin_id"]: {"settings": {
+            "extra_tools": value}}}}}
+        hermes_config.save_config(partial, merge_existing=True)
     except Exception as exc:  # installation gérée, clé verrouillée par l'admin, Hermes ancien…
         logger.info("whoosh-memory: extra_tools de codemode non modifié (%s)", exc)
         return {**status, "changed": False, "error": str(exc),
