@@ -1,0 +1,28 @@
+name: Commits
+
+# Les messages de commit pilotent la version (python-semantic-release) : on les vérifie avant
+# la fusion. Le titre de la PR aussi, car il devient le message en cas de « Squash and merge ».
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  conventional:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Messages des commits de la PR
+        run: python scripts/check_commits.py "origin/${{ github.base_ref }}..HEAD^2"
+      - name: Titre de la PR
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: python scripts/check_commits.py --title "$TITLE"

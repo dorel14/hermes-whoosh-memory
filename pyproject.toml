@@ -39,3 +39,53 @@ select = ["E", "F", "I"]
 # "importlib" pour que pytest n'essaie pas d'importer le __init__.py racine.
 addopts = "--import-mode=importlib"
 testpaths = ["tests"]
+
+# -- Versions et publication (python-semantic-release) -----------------------
+# La version vient des messages de commit (Conventional Commits) : fix → patch,
+# feat → minor, « BREAKING CHANGE » / « feat! » → majeure (minor tant qu'on est en 0.x).
+[tool.semantic_release]
+commit_parser = "conventional"
+tag_format = "v{version}"
+major_on_zero = false
+allow_zero_version = true
+commit_message = """chore(release): v{version} [skip ci]
+
+Généré automatiquement par python-semantic-release."""
+version_toml = ["pyproject.toml:project.version"]
+version_variables = [
+    "whoosh_memory/__init__.py:__version__",
+    "plugin.yaml:version",
+    "dashboard/manifest.json:version",
+    "whoosh_memory/skills/code-mode/SKILL.md:version",
+    "whoosh_memory/skills/collections/SKILL.md:version",
+    "whoosh_memory/skills/diagnostic/SKILL.md:version",
+    "whoosh_memory/skills/memoire/SKILL.md:version",
+    "whoosh_memory/skills/photos/SKILL.md:version",
+    "whoosh_memory/skills/recherche-skills/SKILL.md:version",
+    "whoosh_memory/skills/veille/SKILL.md:version",
+]
+
+[tool.semantic_release.branches.main]
+match = "^main$"
+prerelease = false
+
+[tool.semantic_release.changelog]
+mode = "update"
+insertion_flag = "<!-- version list -->"
+exclude_commit_patterns = [
+  '''chore(?:\([^)]*?\))?: .+''',
+  '''ci(?:\([^)]*?\))?: .+''',
+  '''style(?:\([^)]*?\))?: .+''',
+  '''test(?:\([^)]*?\))?: .+''',
+  '''^Merge (pull request|branch).+''',
+]
+
+[tool.semantic_release.changelog.default_templates]
+changelog_file = "CHANGELOG.md"
+
+[tool.semantic_release.remote]
+type = "github"
+token = { env = "GH_TOKEN" }
+
+[tool.semantic_release.publish]
+upload_to_vcs_release = true

@@ -1,0 +1,82 @@
+name: Release
+
+# Après un CI vert sur main : python-semantic-release lit les commits depuis le dernier tag,
+# calcule la version (fix → patch, feat → mineure, BREAKING CHANGE → majeure), met à jour les
+# fichiers de version et le CHANGELOG, crée le commit « chore(release): vX.Y.Z [skip ci] »,
+# le tag vX.Y.Z et la release GitHub. Aucun commit publiable (docs, ci, chore…) : rien n'est fait.
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Forcer un niveau (vide = d'après les commits)"
+        required: false
+        default: ""
+        type: choice
+        options: ["", patch, minor, major]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # Seulement après un push sur main dont le CI a réussi (pas une PR, pas une autre branche).
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          # RELEASE_TOKEN (jeton d'un admin) seulement si main est protégée contre les push directs.
+          token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Se placer sur le commit testé par le CI
+        if: github.event_name == 'workflow_run'
+        run: git reset --hard "${{ github.event.workflow_run.head_sha }}"
+
+      - name: Vérifier qu'un tag de référence existe
+        # Sans tag vX.Y.Z, python-semantic-release repartirait de 0.0.0 (et proposerait 0.1.0).
+        run: |
+          if [ -z "$(git tag -l 'v[0-9]*')" ]; then
+            echo "::error::Aucun tag vX.Y.Z. Créer d'abord le tag de la version actuelle : git tag v$(grep -m1 '^version' pyproject.toml | cut -d'"' -f2) <commit> && git push origin --tags"
+            exit 1
+          fi
+
+      - name: Version, CHANGELOG, tag et release GitHub
+        id: release
+        uses: python-semantic-release/python-semantic-release@v10.7.0
+        with:
+          github_token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          git_committer_name: "github-actions"
+          git_committer_email: "actions@users.noreply.github.com"
+          force: ${{ inputs.force }}
+          build: "false"
+
+      - name: Résumé
+        env:
+          RELEASED: ${{ steps.release.outputs.released }}
+          TAG: ${{ steps.release.outputs.tag }}
+          PREVIOUS: ${{ steps.release.outputs.previous_version }}
+        run: |
+          if [ "$RELEASED" = "true" ]; then
+            echo "### Publié : $TAG (précédente : $PREVIOUS)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Pas de nouvelle version (aucun commit feat/fix/perf ou breaking depuis le dernier tag)" >> "$GITHUB_STEP_SUMMARY"
+          fi
