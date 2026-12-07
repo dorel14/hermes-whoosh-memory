@@ -108,6 +108,8 @@
     lot: "Nombre d'images à décrire pour le prochain passage (vide : réglage photos_batch_size).",
     create: "Créer la collection puis lancer un premier passage en arrière-plan ; suis l'avancement dans la liste.",
     save: "Enregistrer les modifications. Pense à relancer « Indexer » ensuite.",
+    codemode: "Avec le plugin codemode, l'agent écrit un court script qui enchaîne les appels (MCP, recherches whoosh-memory, veille) et ne renvoie que le résultat : moins d'allers-retours et de gros résultats dans le contexte. whoosh-memory détecte codemode au démarrage et lui ajoute ses outils de recherche (réglage codemode_integration). Sans codemode, tout fonctionne normalement.",
+    codemode_connect: "Ajoute wm_skill_search, wm_collection_search, wm_veille_search et wm_veille_add à la liste extra_tools de codemode, sans toucher au reste. Effet au prochain appel codemode.",
     indexing: "Avancement des indexations en arrière-plan : index des skills (au démarrage et quand un skill change), scans des collections et descriptions de photos, qu'ils soient lancés ici, par l'agent ou par une tâche cron. Mise à jour toutes les 1,5 s pendant un travail.",
     progress_row: "Barre : éléments traités sur le total de ce passage. « reste ≈ » est une estimation d'après la vitesse actuelle. « interrompu » : la tâche ne donne plus de nouvelles (redémarrage de la passerelle…) ; relance l'indexation, le travail déjà fait est conservé.",
     idx_memory: "Conversations et entrées MEMORY.md / USER.md indexées (morceaux de texte).",
@@ -411,7 +413,34 @@
               h("div", { className: "text-xs text-muted-foreground" }, x[0] + " (documents)"));
           })) : h("div", { className: "text-sm" }, "Chargement…"),
         recent.length ? recent.map(function (j) { return h(ProgressRow, { key: j.job, job: j }); })
-          : data ? h("div", { className: "text-xs text-muted-foreground" }, "Aucune indexation récente.") : null));
+          : data ? h("div", { className: "text-xs text-muted-foreground" }, "Aucune indexation récente.") : null,
+        data && data.codemode ? h(CodemodeLine, { status: data.codemode, onChange: load }) : null));
+  }
+
+  function CodemodeLine(props) {
+    var s = props.status;
+    var _b = useState(""), msg = _b[0], setMsg = _b[1];
+    function connect() {
+      api("/codemode/connect", "POST", {})
+        .then(function () { setMsg("Outils ajoutés à codemode."); props.onChange(); })
+        .catch(function (e) { setMsg(errText(e)); });
+    }
+    var text, action = null;
+    if (s.enabled && s.restart_required) {
+      text = "Code mode : activé dans la configuration, redémarrage nécessaire. " + (s.hint || "");
+    } else if (s.enabled && (!s.missing || s.missing.length === 0)) {
+      text = "Code mode : activé, outils whoosh-memory disponibles dans les scripts (" + s.tools.join(", ") + ").";
+    } else if (s.enabled) {
+      text = "Code mode : activé, mais il manque " + s.missing.join(", ") + " dans extra_tools.";
+      action = h(Btn, { help: HELP.codemode_connect, onClick: connect }, "Ajouter les outils");
+    } else {
+      text = "Code mode : " + (s.installed ? "installé mais désactivé" : "non installé") + " — mode normal. " + (s.hint || "");
+    }
+    return h("div", { className: "flex flex-col gap-1 rounded-md border border-border p-2 text-xs" },
+      h("div", { className: "flex flex-wrap items-center gap-2" },
+        h("span", { className: "font-medium" }, "Économie de tokens"), h(Help, { text: HELP.codemode }), action),
+      h("div", { className: "text-muted-foreground" }, text),
+      msg ? h("div", null, msg) : null);
   }
 
   // -- page -------------------------------------------------------------------

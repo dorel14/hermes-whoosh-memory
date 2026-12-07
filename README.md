@@ -109,7 +109,7 @@ whoosh_collections(action="create", name="acme",
   résolus). Les fichiers sensibles (`.env`, clés, `auth.json`, `credentials*`…) ne sont jamais indexés.
 - **Options d'une collection** : `recall` la fait remonter automatiquement avant chaque tour, dans un
   bloc à part ; `private` la rend visible des seuls admins et agents autorisés.
-- **Le skill fourni** `whoosh-memory:collections` explique à l'agent la procédure complète.
+- **Le skill fourni** `whoosh-memory:collections` explique à l'agent la procédure complète (voir « Skills fournis »).
 
 | Qui | Peut |
 |---|---|
@@ -188,6 +188,81 @@ toolset `memory` activé** pour que les outils du plugin lui soient proposés. E
 > Cherche les nouveautés de la semaine sur l'IA locale, les ERP et le Raspberry Pi. Pour chaque
 > source pertinente, appelle `whoosh_veille_add` avec l'URL, un titre, un résumé de 2 à 5 phrases
 > écrit avec tes mots, 2 à 4 thèmes courts et la date de publication si tu la connais.
+
+## Skills fournis
+
+Le plugin livre six skills à l'agent (en lecture seule, non copiés dans `~/.hermes/skills/`). Ils
+apparaissent dans la liste des skills tant que le plugin est actif et se chargent avec
+`skill_view(name="whoosh-memory:<nom>")` :
+
+| Skill | Rôle |
+|---|---|
+| `whoosh-memory:memoire` | quand et comment chercher dans les conversations passées, lire un souvenir, mémoriser, oublier ; règles de confidentialité |
+| `whoosh-memory:collections` | créer, indexer et interroger une collection de fichiers, y déposer des synthèses |
+| `whoosh-memory:photos` | concevoir les champs d'une collection de photos, consigne, description par lots, recherche par critères |
+| `whoosh-memory:veille` | enregistrer des sources de veille (tâche cron) et en faire la synthèse |
+| `whoosh-memory:recherche-skills` | trouver le bon skill via l'index des skills avant de lire les fichiers |
+| `whoosh-memory:diagnostic` | état de la mémoire, mode dégradé, configuration et dépannage du modèle de vision |
+| `whoosh-memory:code-mode` | regrouper appels MCP et recherches dans un script codemode pour économiser des tokens |
+
+## Économie de tokens
+
+**Profil d'outils compact** (`tools_profile = compact`, par défaut). Les schémas des outils sont envoyés au
+modèle à chaque tour. En mode compact, les descriptions sont courtes (les détails sont dans les skills,
+chargés seulement quand ils servent) et certains outils ne sont proposés que là où ils servent :
+
+| Contexte | Outils | Tokens par tour (environ) |
+|---|---|---|
+| `full` (avant 0.11) | 14 | 2 060 |
+| Telegram, Discord… | 10 (sans diagnostic ni écriture de veille) | 1 170 |
+| cron | 11 (avec `whoosh_veille_add`) | 1 300 |
+| CLI, TUI, desktop | 14 | 1 490 |
+
+`diagnostic_tools = always` remet les outils de diagnostic partout ; `tools_profile = full` revient au
+comportement d'avant. `whoosh_collection_search` accepte `fields` pour ne renvoyer que certains champs des
+photos.
+
+**Plugin codemode** ([junbo-hh/hermes-codemode](https://github.com/junbo-hh/hermes-codemode)). Il permet à
+l'agent d'écrire un script qui appelle les outils en boucle et ne renvoie que le résultat : une dizaine
+d'appels MCP coûtent un seul tour. Il n'atteint que les outils du registre de Hermes (MCP et `extra_tools`),
+pas ceux d'un fournisseur de mémoire. whoosh-memory enregistre donc quatre outils sans état de session dans
+le toolset `whoosh-memory-code`, **éteint par défaut** (le modèle ne les voit pas en double) :
+`wm_skill_search`, `wm_collection_search` (collections non privées), `wm_veille_search`, `wm_veille_add`.
+Les conversations n'y sont pas, car leurs règles de confidentialité dépendent de l'auteur du message.
+
+**Détection automatique** (`codemode_integration = auto`, par défaut). Au démarrage de la passerelle,
+whoosh-memory regarde si codemode est activé dans le profil :
+
+- **activé** : les quatre outils sont enregistrés et ajoutés à sa liste `extra_tools` (sans toucher au
+  reste de la liste, avec l'écrivain de réglages de Hermes) ; le skill `whoosh-memory:code-mode` est
+  proposé à l'agent ;
+- **absent ou désactivé** : mode normal, rien n'est enregistré ni modifié ; `whoosh_stats`, l'onglet du
+  dashboard et le message d'après installation expliquent ce que codemode apporterait et comment
+  l'installer.
+
+**codemode installé après whoosh-memory** : rien ne change avant le redémarrage de Hermes (codemode
+l'exige). Au redémarrage, whoosh-memory enregistre ses outils, puis les ajoute à `extra_tools` à la
+première conversation ou tâche cron ; codemode relit cette liste à chaque appel. Entre les deux,
+l'onglet du dashboard et `whoosh_stats` indiquent « activé dans la configuration, redémarrage
+nécessaire » (la passerelle note au démarrage, dans `whoosh-memory/runtime.json`, les outils qu'elle a
+réellement chargés).
+
+L'onglet du dashboard affiche l'état (« Économie de tokens ») et propose « Ajouter les outils » si la
+liste a été modifiée à la main. `codemode_integration = off` laisse la configuration de codemode
+intacte ; dans ce cas, ou en installation gérée, ajouter les outils à la main :
+
+```yaml
+# config.yaml du profil
+plugins:
+  entries:
+    codemode:
+      settings:
+        extra_tools: [web_search, web_extract, wm_skill_search, wm_collection_search,
+                      wm_veille_search, wm_veille_add]
+```
+
+Pour faire passer tous les MCP par codemode (leurs schémas ne sont plus envoyés à chaque tour) :
+`agent.disabled_toolsets: ["mcp"]` selon la documentation de codemode.
 
 ## Onglet du dashboard
 
