@@ -1,7 +1,7 @@
 ---
 name: photos
 description: "Indexer un dossier de photos décrites par un modèle de vision selon des champs choisis (tenue, lieu, niveau…), suivre la description par lots et retrouver des images par critères."
-version: 0.11.0
+version: 0.11.1
 author: David Orel (dorel14)
 license: MIT
 metadata:
