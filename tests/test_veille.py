@@ -105,3 +105,88 @@ def test_two_writers_wait_for_the_lock(tmp_path):
     threading.Thread(target=release).start()
     assert b.add(url="https://x.com", title="Concurrence", summary="ok", now=NOW)["created"]
     assert released.is_set()
+
+
+# -- collections de veille (0.12) ------------------------------------------------
+
+
+def test_veille_collection_lifecycle(tmp_path):
+    from whoosh_memory.collections import CollectionError, Collections
+
+    colls = Collections(tmp_path / "store", allowed_roots=[tmp_path])
+    entry = colls.create("tendances", description="Tendances IA", kind="veille",
+                         settings={"max_age_days": 1, "prefetch": "oui"})
+    assert entry["kind"] == "veille" and entry["recall"] is False
+    assert entry["settings"]["prefetch"] is True and entry["settings"]["half_life_days"] == 30.0
+    with pytest.raises(CollectionError, match="dossier"):
+        colls.create("autre", description="d", kind="veille", paths=[str(tmp_path)])
+    with pytest.raises(CollectionError, match="inconnu"):
+        colls.update("tendances", settings={"couleur": 1})
+    with pytest.raises(CollectionError, match="whoosh_veille_add"):
+        colls.add("tendances", title="t", content="c")
+    veille = colls.veille("tendances")
+    veille.add(url="https://ex.com/vieux", title="Ancien", summary="Vieille annonce.",
+               published_at="2020-01-01")
+    veille.add(url="https://ex.com/neuf", title="Moondream 3", summary="Modèle de vision léger.")
+    hits = colls.search("vision", names=["tendances"])
+    assert hits[0]["kind"] == "veille" and hits[0]["url"] == "https://ex.com/neuf"
+    stats = colls.scan("tendances")  # purge : fiches non revues depuis max_age_days
+    assert stats["purged"] == 0 and stats["documents"] == 2
+    import time as _time
+
+    assert colls.veille("tendances").purge(1, now=_time.time() + 3 * 86400) == 2
+    summary = colls.summary("tendances")
+    assert summary["documents"] == 0 and summary["kind"] == "veille"
+    colls.update("tendances", settings={"half_life_days": 7})
+    assert colls.get("tendances")["settings"]["half_life_days"] == 7.0
+    assert colls.veille("tendances").half_life_days == 7.0
+    with pytest.raises(CollectionError, match="veille"):
+        colls.update("tendances", add_paths=[str(tmp_path)])
+
+
+def test_legacy_veille_index_is_adopted(plugin, tmp_path):
+    """Avant 0.12 : <données>/veille + réglages veille_* → collection « veille »."""
+    import json as _json
+
+    from whoosh_memory.veille_index import VeilleIndex
+
+    data = tmp_path / "whoosh-memory"
+    VeilleIndex(data / "veille").add(url="https://ex.com/a", title="Proxmox 9",
+                                     summary="Nouveau noyau.")
+    (data / "config.json").write_text(_json.dumps({"veille_prefetch": True,
+                                                   "veille_half_life_days": 10}))
+    p = plugin.WhooshMemoryProvider()
+    p.initialize("s", hermes_home=str(tmp_path), platform="cli")
+    entry = p._collections.get("veille")
+    assert entry["kind"] == "veille" and entry["settings"]["prefetch"] is True
+    assert entry["settings"]["half_life_days"] == 10.0
+    assert not (data / "veille").exists()
+    res = _json.loads(p.handle_tool_call("whoosh_veille_search", {"query": "proxmox"}))
+    assert res["results"][0]["title"] == "Proxmox 9"
+    p.shutdown()
+
+
+def test_veille_target_rules(plugin, tmp_path):
+    import json as _json
+
+    def call(p, tool, **args):
+        return _json.loads(p.handle_tool_call(tool, args))
+
+    tg = plugin.WhooshMemoryProvider()
+    tg.initialize("t", hermes_home=str(tmp_path), platform="telegram")
+    refused = call(tg, "whoosh_veille_add", url="https://ex.com/a", title="t", summary="s")
+    assert "aucune collection de veille" in refused["error"]  # pas d'admin : pas de création
+    tg.shutdown()
+    cli = plugin.WhooshMemoryProvider()
+    cli.initialize("c", hermes_home=str(tmp_path), platform="cli")
+    call(cli, "whoosh_collections", action="create", name="ia", description="IA", kind="veille")
+    call(cli, "whoosh_collections", action="create", name="erp", description="ERP", kind="veille")
+    ambiguous = call(cli, "whoosh_veille_add", url="https://ex.com/a", title="t", summary="s")
+    assert "plusieurs" in ambiguous["error"]
+    ok = call(cli, "whoosh_veille_add", url="https://ex.com/a", title="Nouvel ERP",
+              summary="Sortie.", collection="erp")
+    assert ok["collection"] == "erp"
+    res = call(cli, "whoosh_veille_search", query="erp", collections=["erp"])
+    assert res["results"][0]["collection"] == "erp"
+    assert "inconnue" in call(cli, "whoosh_veille_search", collections=["x"])["error"]
+    cli.shutdown()

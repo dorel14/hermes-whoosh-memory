@@ -33,8 +33,8 @@ Dans codemode, les outils de mémoire ont une version dédiée (si l'admin les a
 |---|---|
 | `tools.wm_skill_search({query, limit, category})` | chercher dans les skills |
 | `tools.wm_collection_search({query, collections, where, fields, limit})` | collections non privées, photos comprises |
-| `tools.wm_veille_search({query, topics, since_days, limit})` | veille |
-| `tools.wm_veille_add({url, title, summary, key_points, topics, published_at, lang})` | enregistrer une source |
+| `tools.wm_veille_search({query, topics, since_days, limit, collections})` | veille |
+| `tools.wm_veille_add({url, title, summary, key_points, topics, published_at, lang, collection})` | enregistrer une source |
 
 Les conversations (`whoosh_search`) n'y sont pas, pour des raisons de confidentialité : utilise
 l'outil `whoosh_search` directement. `searchTools("mots")` et `describeTool(nom)` donnent les outils

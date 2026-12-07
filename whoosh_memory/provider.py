@@ -43,7 +43,6 @@ from .progress import Progress
 from .search import _meta_matches, whoosh_search
 from .skills_index import SkillsIndex, default_disabled_skills, default_skills_dirs
 from .tools import whoosh_add, whoosh_forget, whoosh_open, whoosh_stats
-from .veille_index import VeilleIndex
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +94,16 @@ def register(ctx) -> None:
 
 _CODEMODE_SYNCED: set[str] = set()
 
+#: Réglages déplacés dans l'onglet Whoosh Memory du dashboard (id, titre, préfixes de clés).
+TAB_SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("vision", "Modèle de vision (photos)", ("vision_", "photos_")),
+    ("collections", "Collections", ("collections_",)),
+)
+
+
+def _is_tab_key(key: str) -> bool:
+    return any(key.startswith(prefixes) for _id, _title, prefixes in TAB_SECTIONS)
+
 _COMPACT_DESCRIPTIONS = {
     "whoosh_search": (
         "Cherche dans la mémoire locale (conversations, notes). Skill whoosh-memory:memoire."
@@ -107,8 +116,8 @@ _COMPACT_DESCRIPTIONS = {
     "whoosh_vision_test": "Teste le modèle de vision sur une image locale.",
     "whoosh_vision_mcp_list": "Serveurs MCP de Hermes ; avec server, leurs outils et paramètres.",
     "whoosh_collections": (
-        "Collections (index dédiés) : list, create, update, index, drop (confirm = nom). "
-        "Skills whoosh-memory:collections et whoosh-memory:photos."
+        "Collections (fichiers, photos ou veille) : list, create, update, index, drop "
+        "(confirm = nom). Skills whoosh-memory:collections et whoosh-memory:photos."
     ),
     "whoosh_collection_add": "Dépose un contenu dans une collection (même path : remplace).",
     "whoosh_collection_search": (
@@ -120,7 +129,7 @@ _COMPACT_DESCRIPTIONS = {
     "whoosh_veille_search": "Cherche dans la veille (récentes favorisées).",
     "whoosh_stats": "État et taille de la mémoire locale.",
 }
-_KEEP_PARAM_DESCRIPTIONS = {"where", "photo_schema", "since", "until"}
+_KEEP_PARAM_DESCRIPTIONS = {"where", "photo_schema", "since", "until", "settings"}
 
 
 def _compact_schema(schema: dict[str, Any]) -> dict[str, Any]:
@@ -165,9 +174,6 @@ class WhooshMemoryProvider(MemoryProvider):
         self._skills: Optional[SkillsIndex] = None
         self._skills_lock = threading.Lock()
         self._skills_checked_at = 0.0
-        # Index dédié à la veille : alimenté par un agent (souvent un cron du même profil).
-        self._veille: Optional[VeilleIndex] = None
-        self._veille_lock = threading.Lock()
         self._platform = ""
         # Collections : index nommés créés à la demande (admin ou agent autorisé).
         self._collections: Optional[Collections] = None
@@ -250,19 +256,11 @@ class WhooshMemoryProvider(MemoryProvider):
         except Exception as exc:
             logger.warning("whoosh-memory: collections indisponibles: %s", exc)
             self._collections = None
-        if self._config.get("veille_index", True):
-            try:
-                self._veille = VeilleIndex(
-                    self._data_dir / "veille",
-                    half_life_days=float(self._config.get("veille_half_life_days", 30)),
-                )
-            except Exception as exc:
-                logger.warning("whoosh-memory: index de veille indisponible: %s", exc)
-                self._veille = None
-            max_age = float(self._config.get("veille_max_age_days", 180) or 0)
-            if self._veille is not None and max_age > 0:
-                veille = self._veille
-                self._submit(lambda: veille.purge(max_age), lock=self._veille_lock)
+        if self._collections is not None and self._writes_enabled:
+            self._adopt_legacy_veille()
+            colls = self._collections
+            for name in colls.veille_names():  # purge des fiches trop anciennes
+                self._submit(lambda n=name: colls.scan(n), lock=self._collections_lock)
         self._initialized = True
         if self._writes_enabled:
             self._sync_codemode()
@@ -448,6 +446,8 @@ class WhooshMemoryProvider(MemoryProvider):
                     if entry.get("kind") == "photos":
                         champs = ", ".join(f["name"] for f in entry.get("fields") or [])
                         line += f" (photos ; filtres where : {champs})"
+                    elif entry.get("kind") == "veille":
+                        line += " (veille : whoosh_veille_search / whoosh_veille_add)"
                     lines.append(line)
                 except CollectionError:
                     continue
@@ -507,7 +507,7 @@ class WhooshMemoryProvider(MemoryProvider):
             names = [
                 n for n in self._visible_collections()
                 if self._collections.get(n).get("recall")
-                and self._collections.get(n).get("kind") != "photos"
+                and self._collections.get(n).get("kind", "files") == "files"
             ]
             if not names:
                 return "", 0
@@ -530,21 +530,99 @@ class WhooshMemoryProvider(MemoryProvider):
         n = len(lines) - 1
         return ("\n".join(lines), n) if n else ("", 0)
 
-    def _prefetch_veille(self, query: str) -> tuple[str, int]:
-        """Fiches de veille récentes et pertinentes (option, budget de caractères séparé)."""
-        if self._veille is None or not self._config.get("veille_prefetch", False):
-            return "", 0
+    def _adopt_legacy_veille(self) -> None:
+        """Avant 0.12, la veille était un index à part (``<données>/veille``, réglages veille_* de
+        la configuration mémoire) : il devient la collection ``veille``, réglages repris."""
+        assert self._collections is not None and self._data_dir is not None
+        legacy = self._data_dir / "veille"
         try:
-            with self._veille_lock:
-                items = self._veille.search(
-                    query,
-                    since_days=float(self._config.get("veille_prefetch_days", 30)) or None,
-                    limit=int(self._config.get("veille_prefetch_top_k", 2)),
+            from whoosh.index import exists_in
+
+            if not exists_in(str(legacy)) or "veille" in self._collections.names():
+                return
+            old = self._config
+            settings = {
+                "half_life_days": old.get("veille_half_life_days", 30),
+                "max_age_days": old.get("veille_max_age_days", 180),
+                "prefetch": bool(old.get("veille_prefetch", False)),
+                "prefetch_top_k": old.get("veille_prefetch_top_k", 2),
+                "prefetch_days": old.get("veille_prefetch_days", 30),
+                "prefetch_max_chars": old.get("veille_prefetch_max_chars", 1200),
+            }
+            with self._collections_lock:
+                self._collections.adopt_veille_index(
+                    "veille", legacy, settings,
+                    "Veille : sources web (articles, annonces, tendances) "
+                    "enregistrées par l'agent.",
                 )
+            logger.info("whoosh-memory: ancien index de veille repris comme collection 'veille'")
+        except Exception as exc:
+            logger.warning("whoosh-memory: reprise de l'ancien index de veille échouée: %s", exc)
+
+    def _veille_collections(self, wanted: Optional[list[str]] = None) -> list[str]:
+        if self._collections is None:
+            return []
+        visible = self._visible_collections()
+        names = self._collections.veille_names(visible)
+        if wanted:
+            unknown = [n for n in wanted if n not in names]
+            if unknown:
+                raise CollectionError(
+                    f"collection de veille inconnue ou non visible : {', '.join(unknown)}"
+                    + (f" (disponibles : {', '.join(names)})" if names else "")
+                )
+            return list(wanted)
+        return names
+
+    def _veille_target(self, wanted: str) -> str:
+        """Collection qui reçoit une fiche : celle demandée, la seule existante, ou ``veille``
+        créée à la volée pour un admin / agent autorisé (cron)."""
+        assert self._collections is not None
+        if wanted:
+            return self._veille_collections([wanted])[0]
+        names = self._veille_collections()
+        if len(names) == 1:
+            return names[0]
+        if names:
+            raise CollectionError("plusieurs collections de veille : préciser collection "
+                                  f"({', '.join(names)})")
+        if not self._can_manage_collections():
+            raise CollectionError("aucune collection de veille : un admin doit en créer une "
+                                  "(whoosh_collections action=create kind=veille)")
+        self._collections.create(
+            "veille", kind="veille", created_by=self._turn_author_id or self._platform,
+            description="Veille : sources web (articles, annonces, tendances) enregistrées "
+                        "par l'agent.",
+        )
+        return "veille"
+
+    def _prefetch_veille(self, query: str) -> tuple[str, int]:
+        """Fiches de veille récentes et pertinentes des collections de veille dont le rappel
+        automatique est activé (réglage ``prefetch`` de la collection)."""
+        if self._collections is None:
+            return "", 0
+        from .collections import veille_settings
+
+        items: list[dict[str, Any]] = []
+        budget = 0
+        try:
+            with self._collections_lock:
+                for name in self._veille_collections():
+                    settings = veille_settings(None, self._collections.get(name).get("settings"))
+                    if not settings["prefetch"]:
+                        continue
+                    budget = max(budget, int(settings["prefetch_max_chars"]))
+                    items += self._collections.veille(name).search(
+                        query,
+                        since_days=float(settings["prefetch_days"]) or None,
+                        limit=int(settings["prefetch_top_k"]),
+                    )
         except Exception as exc:
             logger.debug("whoosh-memory: prefetch veille échoué: %s", exc)
             return "", 0
-        budget = int(self._config.get("veille_prefetch_max_chars", 1200))
+        if not items:
+            return "", 0
+        items.sort(key=lambda i: float(i.get("score") or 0), reverse=True)
         lines = ["Veille récente (whoosh-memory) :"]
         used = len(lines[0])
         for item in items:
@@ -691,8 +769,6 @@ class WhooshMemoryProvider(MemoryProvider):
         return self._platform in admin_platforms or self._agent_context == "subagent"
 
     def _veille_writer_visible(self) -> bool:
-        if not self._config.get("veille_index", True):
-            return False
         contexts = _csv(self._config.get("collections_manager_contexts", "cron,subagent"))
         admin_platforms = _csv(self._config.get("admin_platforms", "cli,tui,desktop"))
         return self._agent_context in contexts or self._platform in admin_platforms
@@ -880,6 +956,17 @@ class WhooshMemoryProvider(MemoryProvider):
                                 "{champs} est remplacé par la liste des champs."
                             ),
                         },
+                        "kind": {
+                            "type": "string",
+                            "enum": ["files", "photos", "veille"],
+                            "description": "create : files (défaut), photos (avec photo_schema) "
+                            "ou veille (sources web, alimentée par whoosh_veille_add).",
+                        },
+                        "settings": {
+                            "type": "object",
+                            "description": "Veille : half_life_days, max_age_days, prefetch, "
+                            "prefetch_top_k, prefetch_days, prefetch_max_chars.",
+                        },
                         "prompt_mode": {
                             "type": "string",
                             "enum": ["complete", "replace"],
@@ -975,6 +1062,12 @@ class WhooshMemoryProvider(MemoryProvider):
                             "description": "Date de publication AAAA-MM-JJ si connue.",
                         },
                         "lang": {"type": "string"},
+                        "collection": {
+                            "type": "string",
+                            "description": (
+                                "Collection de veille (facultatif s'il n'y en a qu'une)."
+                            ),
+                        },
                     },
                     "required": ["url", "title", "summary"],
                     "additionalProperties": False,
@@ -992,6 +1085,7 @@ class WhooshMemoryProvider(MemoryProvider):
                         "query": {"type": "string"},
                         "topics": {"type": "array", "items": {"type": "string"}},
                         "since_days": {"type": "integer", "minimum": 1},
+                        "collections": {"type": "array", "items": {"type": "string"}},
                         "limit": {"type": "integer", "minimum": 1, "maximum": 20},
                     },
                     "additionalProperties": False,
@@ -1106,10 +1200,14 @@ class WhooshMemoryProvider(MemoryProvider):
                 return {"error": str(exc)}
 
         if tool_name == "whoosh_veille_add":
-            if self._veille is None:
-                return {"error": "index de veille désactivé ou indisponible"}
-            with self._veille_lock:
-                return self._veille.add(
+            if self._collections is None:
+                return {"error": "collections indisponibles"}
+            with self._collections_lock:
+                try:
+                    target = self._veille_target(str(args.get("collection") or "").strip())
+                except CollectionError as exc:
+                    return {"error": str(exc)}
+                result = self._collections.veille(target).add(
                     url=str(args.get("url") or ""),
                     title=str(args.get("title") or ""),
                     summary=str(args.get("summary") or ""),
@@ -1119,20 +1217,32 @@ class WhooshMemoryProvider(MemoryProvider):
                     collected_by=self._platform or "inconnu",
                     lang=str(args.get("lang") or ""),
                 )
+            return {**result, "collection": target} if isinstance(result, dict) else result
 
         if tool_name == "whoosh_veille_search":
-            if self._veille is None:
-                return {"error": "index de veille désactivé ou indisponible"}
+            if self._collections is None:
+                return {"error": "collections indisponibles"}
             limit = min(max(int(args.get("limit", 5)), 1), 20)
             since = args.get("since_days")
-            with self._veille_lock:
-                items = self._veille.search(
-                    str(args.get("query") or ""),
-                    topics=args.get("topics") or [],
-                    since_days=float(since) if since else None,
-                    limit=limit,
-                )
-            return {"results": items}
+            items: list[dict[str, Any]] = []
+            with self._collections_lock:
+                try:
+                    wanted = [str(n) for n in args.get("collections") or []]
+                    names = self._veille_collections(wanted)
+                except CollectionError as exc:
+                    return {"error": str(exc)}
+                for name in names:
+                    for item in self._collections.veille(name).search(
+                        str(args.get("query") or ""),
+                        topics=args.get("topics") or [],
+                        since_days=float(since) if since else None,
+                        limit=limit,
+                    ):
+                        items.append({"collection": name, **item})
+            key = "score" if str(args.get("query") or "").strip() else "last_seen"
+            items.sort(key=lambda i: str(i.get(key) or "") if key == "last_seen"
+                       else float(i.get(key) or 0), reverse=True)
+            return {"results": items[:limit], "collections": names}
 
         if tool_name == "whoosh_vision_mcp_list":
             return self._vision_mcp_list(str(args.get("server") or "").strip())
@@ -1146,9 +1256,12 @@ class WhooshMemoryProvider(MemoryProvider):
             if self._skills is not None:
                 with self._skills_lock:
                     stats["skills_index"] = self._skills.stats()
-            if self._veille is not None:
-                with self._veille_lock:
-                    stats["veille_index"] = self._veille.stats()
+            if self._collections is not None:
+                with self._collections_lock:
+                    stats["veille"] = {
+                        n: self._collections.veille(n).stats()
+                        for n in self._veille_collections()
+                    }
             try:
                 cm = code_tools.codemode_status(home=self._hermes_home, in_process=True)
                 stats["codemode"] = {k: cm[k] for k in
@@ -1260,6 +1373,8 @@ class WhooshMemoryProvider(MemoryProvider):
                     photo_schema=args.get("photo_schema"),
                     prompt=str(args.get("prompt") or ""),
                     prompt_mode=str(args.get("prompt_mode") or "complete"),
+                    kind=str(args.get("kind") or ""),
+                    settings=args.get("settings"),
                 )
             if created["sources"]:
                 created["scan"] = self._scan_collection(
@@ -1280,6 +1395,7 @@ class WhooshMemoryProvider(MemoryProvider):
                     photo_schema=args.get("photo_schema"),
                     prompt=args.get("prompt"),
                     prompt_mode=args.get("prompt_mode"),
+                    settings=args.get("settings"),
                 )
         if action == "index":
             colls.get(name)  # erreur claire si inconnue
@@ -1381,6 +1497,23 @@ class WhooshMemoryProvider(MemoryProvider):
     # -- configuration -------------------------------------------------------------
 
     def get_config_schema(self) -> list[dict[str, Any]]:
+        """Réglages de la mémoire (page Configuration › Mémoire de Hermes). Les réglages des
+        collections, des photos et du modèle de vision sont dans l'onglet Whoosh Memory du
+        dashboard (:meth:`tab_settings_schema`) ; ceux de la veille sont propres à chaque
+        collection de veille."""
+        return [f for f in self._all_settings() if not _is_tab_key(f["key"])]
+
+    def tab_settings_schema(self) -> list[dict[str, Any]]:
+        """Sections de réglages de l'onglet du dashboard : ``[{id, title, fields}]``."""
+        fields = [f for f in self._all_settings() if _is_tab_key(f["key"])]
+        sections = []
+        for section_id, title, prefixes in TAB_SECTIONS:
+            chosen = [f for f in fields if f["key"].startswith(prefixes)]
+            if chosen:
+                sections.append({"id": section_id, "title": title, "fields": chosen})
+        return sections
+
+    def _all_settings(self) -> list[dict[str, Any]]:
         return [
             {
                 "key": "index_sessions",
@@ -1463,17 +1596,20 @@ class WhooshMemoryProvider(MemoryProvider):
             },
             {
                 "key": "collections_manager_contexts",
+                "label": "Contextes d'agent autorisés à gérer les collections",
                 "description": "Contextes d'agent qui gèrent les collections (hors suppression).",
                 "default": "cron,subagent",
             },
             {
                 "key": "collections_allowed_roots",
+                "label": "Dossiers indexables (en plus de HERMES_HOME)",
                 "description": "Dossiers indexables en plus de HERMES_HOME, séparés par , ",
                 "placeholder": "/mnt/documents,/srv/partage",
                 "default": "",
             },
             {
                 "key": "collections_max_file_mb",
+                "label": "Taille maximale d'un fichier (Mo)",
                 "type": "integer",
                 "default": 20,
                 "minimum": 1,
@@ -1481,6 +1617,7 @@ class WhooshMemoryProvider(MemoryProvider):
             },
             {
                 "key": "collections_max_files",
+                "label": "Nombre maximal de fichiers par collection",
                 "type": "integer",
                 "default": 20000,
                 "minimum": 10,
@@ -1488,6 +1625,7 @@ class WhooshMemoryProvider(MemoryProvider):
             },
             {
                 "key": "collections_prefetch_max_chars",
+                "label": "Budget du rappel automatique (caractères)",
                 "description": "Budget du rappel des collections marquées recall.",
                 "type": "integer",
                 "default": 1500,
@@ -1496,63 +1634,12 @@ class WhooshMemoryProvider(MemoryProvider):
             },
             {
                 "key": "photos_batch_size",
+                "label": "Images décrites au plus par passage",
                 "description": "Collections de photos : images décrites au plus par passage.",
                 "type": "integer",
                 "default": 200,
                 "minimum": 1,
                 "maximum": 100000,
-            },
-            {
-                "key": "veille_index",
-                "description": "Index de veille (outils whoosh_veille_add / whoosh_veille_search).",
-                "type": "boolean",
-                "default": True,
-            },
-            {
-                "key": "veille_half_life_days",
-                "description": "Demi-vie de la fraîcheur d'une fiche (jours, 0 : aucune).",
-                "type": "integer",
-                "default": 30,
-                "minimum": 0,
-                "maximum": 3650,
-            },
-            {
-                "key": "veille_max_age_days",
-                "description": "Purger les fiches non revues depuis N jours (0 : jamais).",
-                "type": "integer",
-                "default": 180,
-                "minimum": 0,
-                "maximum": 3650,
-            },
-            {
-                "key": "veille_prefetch",
-                "description": "Injecter la veille récente et pertinente avant chaque tour.",
-                "type": "boolean",
-                "default": False,
-            },
-            {
-                "key": "veille_prefetch_top_k",
-                "description": "Nombre de fiches de veille rappelées (si veille_prefetch).",
-                "type": "integer",
-                "default": 2,
-                "minimum": 1,
-                "maximum": 10,
-            },
-            {
-                "key": "veille_prefetch_days",
-                "description": "Ne rappeler que la veille des N derniers jours.",
-                "type": "integer",
-                "default": 30,
-                "minimum": 1,
-                "maximum": 3650,
-            },
-            {
-                "key": "veille_prefetch_max_chars",
-                "description": "Budget de caractères de la veille rappelée (si veille_prefetch).",
-                "type": "integer",
-                "default": 1200,
-                "minimum": 200,
-                "maximum": 10000,
             },
             *vision.config_schema(self._hermes_home),
         ]
@@ -1567,7 +1654,7 @@ class WhooshMemoryProvider(MemoryProvider):
         except (OSError, ValueError):
             current = {}
         # Les secrets vont dans le .env du profil (géré par Hermes), jamais dans config.json.
-        secret_keys = {f["key"] for f in self.get_config_schema() if f.get("secret")}
+        secret_keys = {f["key"] for f in self._all_settings() if f.get("secret")}
         values = {k: v for k, v in (values or {}).items() if k not in secret_keys}
         current.update(values)
         tmp = path.with_suffix(".json.tmp")

@@ -7,7 +7,11 @@ Montées sous ``/api/plugins/whoosh-memory/`` :
 - ``GET /thumb?path=`` : une image (aperçu), sous les mêmes racines ;
 - ``GET /status`` : taille des index (mémoire, skills, veille), avancement des indexations, état
   du plugin codemode ; ``POST /codemode/connect`` lui ajoute les outils whoosh-memory ;
-- ``GET/POST /collections``, ``PATCH/DELETE /collections/{nom}``, ``POST /collections/{nom}/index``.
+- ``GET/POST /collections``, ``PATCH/DELETE /collections/{nom}``,
+  ``POST /collections/{nom}/index`` ;
+- ``GET/PUT /settings`` : réglages des collections, des photos et du modèle de vision (hors de la
+  page Mémoire de Hermes) ; les secrets vont dans le ``.env`` du profil par ``hermes_cli.config``
+  et ne sont jamais renvoyés (seulement « défini / non défini »).
 
 Le dashboard est réservé à l'administrateur (même authentification que le reste du dashboard).
 Le profil servi est celui de la requête (``get_hermes_home()``). Les routes bloquantes sont des
@@ -58,6 +62,40 @@ def _engine():
 def _progress_mod():
     _engine()
     return importlib.import_module(f"{_PKG}.progress")
+
+
+def _provider():
+    _engine()
+    module = importlib.import_module(f"{_PKG}.provider")
+    provider = module.WhooshMemoryProvider()
+    provider._hermes_home = _home()  # choix dynamiques (serveurs MCP déclarés dans Hermes)
+    return provider
+
+
+def _secret_is_set(env_var: str) -> bool:
+    _engine()
+    return bool(importlib.import_module(f"{_PKG}.hermes_config").secret(env_var))
+
+
+def _coerce(field: dict[str, Any], value: Any) -> Any:
+    key, kind = field["key"], field.get("type") or "string"
+    try:
+        if kind == "boolean":
+            return value if isinstance(value, bool) else str(value).strip().lower() in (
+                "1", "true", "oui", "yes", "on")
+        if kind in ("integer", "number"):
+            number = int(value) if kind == "integer" else float(value)
+            low, high = field.get("minimum"), field.get("maximum")
+            if (low is not None and number < low) or (high is not None and number > high):
+                raise HTTPException(400, f"{key} : hors des bornes [{low}, {high}]")
+            return number
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(400, f"{key} : valeur invalide {value!r}") from exc
+    text = "" if value is None else str(value)
+    choices = field.get("choices")
+    if choices and text not in [str(c) for c in choices]:
+        raise HTTPException(400, f"{key} : valeur hors liste ({', '.join(map(str, choices))})")
+    return text
 
 
 def _code_tools():
@@ -223,6 +261,67 @@ def codemode_connect() -> dict[str, Any]:
     return result
 
 
+@router.get("/settings")
+def get_settings() -> dict[str, Any]:
+    sections = _provider().tab_settings_schema()
+    config = _config()
+    values: dict[str, Any] = {}
+    secrets: dict[str, bool] = {}
+    for section in sections:
+        for field in section["fields"]:
+            if field.get("secret"):
+                secrets[field["key"]] = _secret_is_set(field.get("env_var") or "")
+            else:
+                values[field["key"]] = config.get(field["key"], field.get("default"))
+    return {"sections": sections, "values": values, "secrets": secrets}
+
+
+@router.put("/settings")
+def put_settings(body: dict = Body(...)) -> dict[str, Any]:
+    """Enregistre les réglages de l'onglet.
+
+    Corps : ``{"values": {clé: valeur}, "secrets": {clé: valeur}, "clear_secrets": [clé]}``.
+    """
+    provider = _provider()
+    fields = {f["key"]: f for s in provider.tab_settings_schema() for f in s["fields"]}
+    values = body.get("values") or {}
+    secrets = body.get("secrets") or {}
+    clear = body.get("clear_secrets") or []
+    if not isinstance(values, dict) or not isinstance(secrets, dict) or not isinstance(clear, list):
+        raise HTTPException(400, "values et secrets sont des objets, clear_secrets une liste")
+    unknown = sorted((set(values) | set(secrets) | set(clear)) - set(fields))
+    if unknown:
+        raise HTTPException(
+            400, f"réglage(s) inconnu(s) ou hors de l'onglet : {', '.join(unknown)}"
+        )
+    plain = {}
+    for key, value in values.items():
+        if fields[key].get("secret"):
+            raise HTTPException(400, f"{key} est un secret : le passer dans secrets")
+        plain[key] = _coerce(fields[key], value)
+    if plain:
+        provider.save_config(plain, str(_home()))
+    changed_secrets = []
+    if secrets or clear:
+        from hermes_cli import config as hermes_config  # API publique : écrit le .env du profil
+
+        for key, value in secrets.items():
+            field = fields[key]
+            if not field.get("secret") or not field.get("env_var"):
+                raise HTTPException(400, f"{key} n'est pas un secret")
+            if str(value).strip():
+                hermes_config.save_env_value(field["env_var"], str(value).strip())
+                changed_secrets.append(key)
+        for key in clear:
+            field = fields[key]
+            if field.get("secret") and field.get("env_var"):
+                hermes_config.remove_env_value(field["env_var"])
+                changed_secrets.append(key)
+    return {"saved": sorted(plain), "secrets": changed_secrets,
+            "note": "Appliqué aux scans lancés depuis l'onglet ; l'agent les prend à sa "
+                    "prochaine session."}
+
+
 @router.get("/thumb")
 def thumb(path: str = Query(...)) -> FileResponse:
     _c, _cfg, _j, photo_index = _engine()
@@ -244,6 +343,7 @@ def list_collections() -> dict[str, Any]:
     colls, config = _collections()
     return {
         "collections": [_summary(colls, n) for n in colls.names()],
+        "veille_defaults": sys.modules[f"{_PKG}.collections"].VEILLE_DEFAULTS,
         "vision_backend": str(config.get("vision_backend") or "none"),
         "photos_batch_size": int(config.get("photos_batch_size", 200)),
     }
@@ -258,7 +358,8 @@ def create_collection(body: dict = Body(...)) -> dict[str, Any]:
     colls, _config_values = _collections()
     collections_mod = sys.modules[f"{_PKG}.collections"]
     photo_schema = body.get("photo_schema")
-    if body.get("kind") == "photos" and not photo_schema:
+    kind = str(body.get("kind") or "files")
+    if kind == "photos" and not photo_schema:
         raise HTTPException(400, "photo_schema est obligatoire pour une collection de photos")
     try:
         return colls.create(
@@ -270,9 +371,11 @@ def create_collection(body: dict = Body(...)) -> dict[str, Any]:
             recall=bool(body.get("recall", False)),
             private=bool(body.get("private", False)),
             created_by="dashboard",
-            photo_schema=photo_schema if body.get("kind") == "photos" else None,
+            photo_schema=photo_schema if kind == "photos" else None,
             prompt=str(body.get("prompt") or ""),
             prompt_mode=str(body.get("prompt_mode") or "complete"),
+            kind=kind,
+            settings=body.get("settings") if kind == "veille" else None,
         )
     except collections_mod.CollectionError as exc:
         raise _error(exc) from exc
@@ -295,6 +398,7 @@ def update_collection(name: str, body: dict = Body(...)) -> dict[str, Any]:
             photo_schema=body.get("photo_schema"),
             prompt=body.get("prompt"),
             prompt_mode=body.get("prompt_mode"),
+            settings=body.get("settings"),
         )
     except collections_mod.CollectionError as exc:
         raise _error(exc) from exc

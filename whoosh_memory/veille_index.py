@@ -17,6 +17,7 @@ import hashlib
 import logging
 import math
 import re
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -116,6 +117,9 @@ def _schema():
     )
 
 
+_CREATE_LOCK = threading.Lock()
+
+
 class VeilleIndex:
     SEARCH_FIELDS = ["title", "summary", "key_points", "topics"]
 
@@ -125,10 +129,11 @@ class VeilleIndex:
         self.index_dir = Path(index_dir)
         self.index_dir.mkdir(parents=True, exist_ok=True)
         self.half_life_days = max(0.0, float(half_life_days))
-        if exists_in(str(self.index_dir)):
-            self._ix = open_dir(str(self.index_dir))
-        else:
-            self._ix = create_in(str(self.index_dir), _schema())
+        with _CREATE_LOCK:  # dashboard et agent peuvent ouvrir le même index en même temps
+            if exists_in(str(self.index_dir)):
+                self._ix = open_dir(str(self.index_dir))
+            else:
+                self._ix = create_in(str(self.index_dir), _schema())
 
     def _writer(self):
         return self._ix.writer(timeout=_LOCK_TIMEOUT, delay=0.1)

@@ -30,6 +30,7 @@ import logging
 import os
 import re
 import shutil
+import threading
 import time
 from pathlib import Path
 from typing import Any, Iterable, Optional
@@ -47,10 +48,12 @@ from .photo_schema import (
 
 logger = logging.getLogger(__name__)
 
+_CREATE_LOCK = threading.Lock()
+
 __all__ = ["Collections", "CollectionError", "RESERVED_NAMES"]
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,39}$")
-RESERVED_NAMES = {"memory", "index", "skills", "veille", "photos", "collections", "all"}
+RESERVED_NAMES = {"memory", "index", "skills", "photos", "collections", "all"}
 
 #: Toujours exclus, quelle que soit la configuration (motifs sur le nom de fichier).
 SENSITIVE_PATTERNS = (
@@ -87,6 +90,46 @@ def _schema():
 
 def _is_photos(entry: dict[str, Any]) -> bool:
     return entry.get("kind") == "photos"
+
+
+def _is_veille(entry: dict[str, Any]) -> bool:
+    return entry.get("kind") == "veille"
+
+
+#: Réglages d'une collection de veille (anciennement veille_* de la configuration mémoire).
+VEILLE_DEFAULTS: dict[str, Any] = {
+    "half_life_days": 30.0,      # demi-vie de la fraîcheur dans le classement
+    "max_age_days": 180.0,       # fiches plus anciennes purgées (0 = jamais)
+    "prefetch": False,           # injecter la veille pertinente avant chaque tour
+    "prefetch_top_k": 2,
+    "prefetch_days": 30.0,
+    "prefetch_max_chars": 1200,
+}
+
+
+def veille_settings(raw: Any, base: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """Réglages de veille validés (types, bornes) ; clés inconnues refusées."""
+    out = dict(base or VEILLE_DEFAULTS)
+    if raw is None:
+        return out
+    if not isinstance(raw, dict):
+        raise CollectionError("settings doit être un objet")
+    unknown = sorted(set(raw) - set(VEILLE_DEFAULTS))
+    if unknown:
+        raise CollectionError(f"réglage(s) de veille inconnu(s) : {', '.join(unknown)}")
+    for key, value in raw.items():
+        default = VEILLE_DEFAULTS[key]
+        try:
+            if isinstance(default, bool):
+                out[key] = value if isinstance(value, bool) else str(value).lower() in (
+                    "1", "true", "oui", "yes", "on")
+            elif isinstance(default, int):
+                out[key] = max(0, int(value))
+            else:
+                out[key] = max(0.0, float(value))
+        except (TypeError, ValueError) as exc:
+            raise CollectionError(f"{key} : valeur invalide {value!r}") from exc
+    return out
 
 
 def _prompt_mode(mode: Any) -> str:
@@ -164,6 +207,7 @@ class Collections:
         self.chunk_size = int(chunk_size)
         self._registry_path = self.base_dir / "registry.json"
         self._indexes: dict[str, Any] = {}
+        self._veille_cache: dict[str, Any] = {}
         self._deny = compile_deny_patterns()
 
     # -- registre --
@@ -222,7 +266,16 @@ class Collections:
         photo_schema: Any = None,
         prompt: str = "",
         prompt_mode: str = "complete",
+        kind: str = "",
+        settings: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
+        """``kind`` : ``files`` (défaut), ``photos`` (déduit de ``photo_schema``) ou ``veille``
+        (sources web enregistrées par l'agent, ``settings`` : voir :data:`VEILLE_DEFAULTS`)."""
+        kind = (kind or ("photos" if photo_schema is not None else "files")).strip().lower()
+        if kind not in ("files", "photos", "veille"):
+            raise CollectionError(f"kind inconnu : {kind!r} (files, photos, veille)")
+        if kind == "photos" and photo_schema is None:
+            raise CollectionError("photo_schema est obligatoire pour une collection de photos")
         name = (name or "").strip().lower()
         if not NAME_RE.match(name):
             raise CollectionError(
@@ -259,6 +312,11 @@ class Collections:
             )
             if not entry["extensions"]:
                 entry["extensions"] = photo_index.default_extensions()
+        if kind == "veille":
+            if entry["sources"]:
+                raise CollectionError("une collection de veille n'a pas de dossier source "
+                                      "(alimentée par whoosh_veille_add)")
+            entry.update(kind="veille", recall=False, settings=veille_settings(settings))
         registry[name] = entry
         self._save(registry)
         return {"name": name, **entry}
@@ -277,6 +335,7 @@ class Collections:
         photo_schema: Any = None,
         prompt: Optional[str] = None,
         prompt_mode: Optional[str] = None,
+        settings: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
         registry = self._load()
         entry = registry.get(name)
@@ -292,8 +351,15 @@ class Collections:
                 entry["prompt"] = prompt.strip()
             if prompt_mode is not None:
                 entry["prompt_mode"] = _prompt_mode(prompt_mode)
+        if settings is not None:
+            if not _is_veille(entry):
+                raise CollectionError("settings ne s'applique qu'à une collection de veille")
+            entry["settings"] = veille_settings(settings, entry.get("settings"))
+            self._veille_cache.pop(name, None)
         if description is not None and description.strip():
             entry["description"] = description.strip()
+        if _is_veille(entry) and _as_list(add_paths):
+            raise CollectionError("une collection de veille n'a pas de dossier source")
         sources = list(entry.get("sources") or [])
         for p in _as_list(add_paths):
             checked = self._check_path(p)
@@ -307,7 +373,7 @@ class Collections:
         if exclude is not None:
             entry["exclude"] = _as_list(exclude)
         if recall is not None:
-            entry["recall"] = bool(recall) and not _is_photos(entry)
+            entry["recall"] = bool(recall) and entry.get("kind", "files") == "files"
         if private is not None:
             entry["private"] = bool(private)
         registry[name] = entry
@@ -350,8 +416,43 @@ class Collections:
         registry.pop(name)
         self._save(registry)
         self._indexes.pop(name, None)
+        self._veille_cache.pop(name, None)
         shutil.rmtree(self.base_dir / name, ignore_errors=True)
         return {"dropped": name}
+
+    # -- veille --
+
+    def veille(self, name: str):
+        """Index de veille (:class:`veille_index.VeilleIndex`) d'une collection ``kind: veille``."""
+        entry = self.get(name)
+        if not _is_veille(entry):
+            raise CollectionError(f"{name} n'est pas une collection de veille")
+        index = self._veille_cache.get(name)
+        if index is None:
+            from .veille_index import VeilleIndex
+
+            settings = veille_settings(None, entry.get("settings"))
+            index = VeilleIndex(self.base_dir / name, half_life_days=settings["half_life_days"])
+            self._veille_cache[name] = index
+        return index
+
+    def veille_names(self, names: Optional[Iterable[str]] = None) -> list[str]:
+        """Collections de veille parmi ``names`` (toutes par défaut)."""
+        pool = list(names) if names is not None else self.names()
+        registry = self._load()
+        return [n for n in pool if _is_veille(registry.get(n) or {})]
+
+    def adopt_veille_index(self, name: str, legacy_dir: Path, settings: dict[str, Any],
+                           description: str) -> dict[str, Any]:
+        """Reprend l'ancien index de veille (``<données>/veille``, avant 0.12) comme collection."""
+        target = self.base_dir / name
+        if name in self._load() or target.exists():
+            raise CollectionError(f"la collection '{name}' existe déjà")
+        entry = self.create(name, description=description, kind="veille", settings=settings,
+                            created_by="migration")
+        shutil.move(str(legacy_dir), str(target))
+        self._veille_cache.pop(name, None)
+        return entry
 
     # -- index --
 
@@ -362,15 +463,18 @@ class Collections:
         if ix is None:
             d = self.base_dir / name
             d.mkdir(parents=True, exist_ok=True)
-            if exists_in(str(d)):
-                ix = open_dir(str(d))
-            else:
-                entry = self._load().get(name) or {}
-                schema = (
-                    photo_index.build_index_schema(photo_index.fields_from_entry(entry))
-                    if _is_photos(entry) else _schema()
-                )
-                ix = create_in(str(d), schema)
+            # Plusieurs instances (onglet du dashboard, thread de scan) peuvent ouvrir le même
+            # index en même temps : la création est faite sous verrou, une seule fois.
+            with _CREATE_LOCK:
+                if exists_in(str(d)):
+                    ix = open_dir(str(d))
+                else:
+                    entry = self._load().get(name) or {}
+                    schema = (
+                        photo_index.build_index_schema(photo_index.fields_from_entry(entry))
+                        if _is_photos(entry) else _schema()
+                    )
+                    ix = create_in(str(d), schema)
             self._indexes[name] = ix
         return ix
 
@@ -440,6 +544,14 @@ class Collections:
         ``limit`` borne le nombre d'appels au modèle pour ce passage.
         """
         entry = self.get(name)
+        if _is_veille(entry):
+            index = self.veille(name)
+            max_age = veille_settings(None, entry.get("settings"))["max_age_days"]
+            purged = index.purge(max_age) if max_age > 0 else 0
+            stats = {"veille": True, "purged": purged, **index.stats(),
+                     "hint": "alimentée par whoosh_veille_add, pas par un dossier"}
+            self._record_scan(name, {"purged": purged, "documents": stats["documents"]})
+            return stats
         if _is_photos(entry):
             stats = photo_index.scan_photos(
                 self._index(name),
@@ -533,6 +645,8 @@ class Collections:
         added_by: str = "",
     ) -> dict[str, Any]:
         """Dépose un contenu produit par l'agent (note) ; même ``path`` = remplacement."""
+        if _is_veille(self.get(name)):
+            raise CollectionError("collection de veille : utiliser whoosh_veille_add")
         if _is_photos(self.get(name)):
             raise CollectionError("collection de photos : le contenu vient du scan (action=index)")
         content = (content or "").strip()
@@ -606,6 +720,11 @@ class Collections:
                     raise CollectionError(
                         f"{name} : where ne s'applique qu'aux collections de photos"
                     )
+                continue
+            if _is_veille(entry):
+                for item in self.veille(name).search(query, topics=tag_list, limit=limit):
+                    score = float(item.get("score") or 0.0)
+                    scored.append((score, {"collection": name, "kind": "veille", **item}))
                 continue
             scored.extend(self._search_files(name, query, tag_list, limit))
         scored.sort(key=lambda s: s[0], reverse=True)
@@ -707,6 +826,12 @@ class Collections:
 
     def summary(self, name: str) -> dict[str, Any]:
         entry = self.get(name)
+        if _is_veille(entry):
+            try:
+                stats = self.veille(name).stats()
+            except Exception:
+                stats = {"documents": 0}
+            return {"name": name, **entry, **stats}
         docs = 0
         try:
             with self._index(name).searcher() as searcher:

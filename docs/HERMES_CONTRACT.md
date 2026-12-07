@@ -275,3 +275,16 @@ configuration, lue par `hermes_cli.config.load_config_readonly()` (API publique)
   `save_config(..., merge_existing=True)` et `is_managed()` pour l'ajout des outils à codemode),
   `agent.memory_provider` et `agent.plugin_llm`. Validation locale : `hermes plugins validate <dossier du
   plugin>` → 0 avertissement.
+
+## 17. Réglages dans l'onglet du plugin
+
+- La page Configuration › Mémoire affiche `get_config_schema()` et enregistre avec `save_config`
+  (fusion). Le plugin n'y expose plus que les réglages mémoire ; les réglages `vision_*`, `photos_*` et
+  `collections_*` sont servis par `tab_settings_schema()` et l'onglet (`GET/PUT
+  /api/plugins/whoosh-memory/settings`).
+- Les valeurs simples passent par `WhooshMemoryProvider.save_config` (même `config.json`). Les secrets
+  (`secret: true`) passent par `hermes_cli.config.save_env_value` / `remove_env_value` (module autorisé
+  par `plugin_api.json`) : ils vont dans le `.env` du profil, jamais dans `config.json`, et l'API ne
+  renvoie que leur présence (booléen).
+- Les réglages de veille (`half_life_days`, `max_age_days`, `prefetch*`) sont stockés dans l'entrée
+  de chaque collection de veille (`collections.json`), plus dans `config.json`.

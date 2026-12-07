@@ -12,10 +12,19 @@ metadata:
 
 # Veille
 
-L'index de veille garde une fiche par URL : titre, résumé, points clés, thèmes, date de publication.
-Les fiches récentes sont favorisées dans les recherches, et les plus pertinentes peuvent être injectées
-avant les tours (réglage `veille_prefetch`). Les fiches trop anciennes sont purgées
-(`veille_max_age_days`).
+La veille est un type de collection (`kind="veille"`). Chaque collection de veille garde une fiche
+par URL : titre, résumé, points clés, thèmes, date de publication. Les fiches récentes sont favorisées
+dans les recherches, et les plus pertinentes peuvent être injectées avant les tours (réglage
+`prefetch` de la collection). Les fiches trop anciennes sont purgées (`max_age_days`).
+
+## Choisir ou créer la collection
+
+- `whoosh_collections(action="list")` montre les collections de veille (`kind: veille`).
+- Plusieurs sujets ? Une collection par sujet :
+  `whoosh_collections(action="create", name="veille-ia", kind="veille", description="IA locale",
+  settings={"half_life_days": 14, "prefetch": true})` (admin ou agent autorisé).
+- Sans collection précisée, la fiche va dans la seule collection de veille ; s'il y en a plusieurs,
+  passe `collection=…`.
 
 ## Enregistrer (agent de veille, souvent en cron)
 
@@ -25,7 +34,8 @@ Pour chaque source retenue :
 whoosh_veille_add(url="https://…", title="…",
   summary="2 à 5 phrases avec tes propres mots",
   key_points=["fait 1", "fait 2"], topics=["ia", "raspberry"],
-  published_at="2026-12-05", lang="fr")
+  published_at="2026-12-05", lang="fr",
+  collection="veille-ia")
 ```
 
 - Résume, ne recopie pas l'article ; pas de citation longue.
