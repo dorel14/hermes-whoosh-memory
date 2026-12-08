@@ -235,7 +235,7 @@ configuration, lue par `hermes_cli.config.load_config_readonly()` (API publique)
 - `writer.add_field(name, field)` ajoute un champ à un index existant (ajout de champ d'un schéma de
   photos) ; `update_document` remplace la fiche selon le champ `unique` `doc_id`.
 
-## 14. Onglet du dashboard (hermes-agent 374a44e1)
+## 14. Onglet de l'ancien dashboard (hermes-agent 374a44e1, déprécié : voir § 18)
 
 - Découverte : `<plugin>/dashboard/manifest.json` (`hermes_cli/web_server_dashboard.py:_dashboard_plugin_entry`) :
   `name`, `label`, `icon` (nom Lucide, ex. `Database`), `tab.path`, `tab.position` (`after:skills`),
@@ -271,7 +271,8 @@ configuration, lue par `hermes_cli.config.load_config_readonly()` (API publique)
 - La liste des imports autorisés est `hermes_cli/data/plugin_api.json`
   (doc : `website/docs/developer-guide/plugins/public-api.md`) ; tout autre module de Hermes donne
   un avertissement « private core imports », motif de refus au catalogue (règle 9).
-- Le plugin n'importe que `hermes_constants`, `hermes_cli.config` (lecture, `get_env_value`,
+- Le plugin n'importe que `hermes_constants`, `hermes_cli.plugin_events` (`broadcast_plugin_event`,
+  § 18), `hermes_cli.config` (lecture, `get_env_value`,
   `save_config(..., merge_existing=True)` et `is_managed()` pour l'ajout des outils à codemode),
   `agent.memory_provider` et `agent.plugin_llm`. Validation locale : `hermes plugins validate <dossier du
   plugin>` → 0 avertissement.
@@ -288,3 +289,35 @@ configuration, lue par `hermes_cli.config.load_config_readonly()` (API publique)
   renvoie que leur présence (booléen).
 - Les réglages de veille (`half_life_days`, `max_age_days`, `prefetch*`) sont stockés dans l'entrée
   de chaque collection de veille (`collections.json`), plus dans `config.json`.
+
+## 18. Webapp et Hermes Desktop (hermes-agent d370fe4f)
+
+- `hermes dashboard` est déprécié (`hermes_cli/subcommands/dashboard.py:DASHBOARD_DEPRECATION`) : le
+  Webapp du gateway (`hermes webapp`) et Hermes Desktop le remplacent, et la surface
+  `window.__HERMES_PLUGIN_SDK__` « va être retirée »
+  (`website/docs/user-guide/features/extending-the-dashboard.md`). Le plugin garde `dashboard/dist/index.js`
+  tant que le dashboard existe.
+- Interface du Webapp / Desktop : `desktop/plugin.js` dans le paquet du plugin
+  (`website/docs/developer-guide/desktop-plugin-sdk.md`, « One package, both SDKs »). Module ESM chargé
+  sans build ; imports limités à `@hermes/plugin-sdk`, `react`, `react/jsx-runtime` (refusés sinon au
+  chargement et par le contrôle `desktop surface` de `hermes plugins validate`,
+  `hermes_cli/plugin_validate_desktop.py`). Hermes copie ce fichier dans
+  `$HERMES_HOME/desktop-plugins/<id>/` de la machine qui sert le Webapp, même sans Desktop. La partie
+  interface est désactivée par défaut (Capacités › Plugins).
+- Contributions utilisées : `ROUTES_AREA` (`/whoosh-memory`), `SIDEBAR_NAV_AREA` (codicon `database`),
+  `ctx.registerSettingsPage` (Paramètres › Plugins, appelée avec `?.` pour les hôtes plus anciens). Les
+  données passent par `ctx.rest(path, {method, body})` → `/api/plugins/whoosh-memory/<path>` avec le
+  profil de l'agent actif (`?profile=`), et `ctx.onEvent`. `ctx.rest` ne renvoie que du JSON : aperçus
+  d'images par `GET /thumb.json` (`data:` URL).
+- Le backend `dashboard/plugin_api.py` est le même : le gateway le monte sous `/api/plugins/<name>/`
+  (`hermes_cli/web_server_dashboard.py`) seulement si le plugin est dans `plugins.enabled`, et rattache
+  chaque requête au profil par une variable de contexte (`_plugin_route_secret_scope`,
+  `hermes_constants.get_hermes_home_override`). Un thread ne l'hérite pas : les scans lancés depuis la
+  page tournent sous `contextvars.copy_context().run`. Avec `plugins.isolation: host`, le routeur tourne
+  dans l'hôte de plugins du profil (réponses mises en tampon).
+- Évènements : `hermes_cli.plugin_events.broadcast_plugin_event("whoosh-memory", "progress", {...})`
+  (module de `hermes_cli/data/plugin_api.json`) → `plugin.whoosh-memory.progress` pour les clients
+  connectés au processus qui l'émet ; ailleurs (cron, CLI) l'appel ne fait rien. La page garde un relevé
+  de `/status` en secours.
+- Styles : variables du thème (`--ui-text-*`, `--ui-stroke-secondary`, `--ui-bg-card`, `--ui-bg-elevated`,
+  `--ui-accent`, `--ui-red`, `--ui-green`) en styles en ligne ; composants `Button` et `Badge` du SDK.

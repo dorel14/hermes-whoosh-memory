@@ -23,7 +23,8 @@ metadata:
 - Les outils `whoosh_*` n'existent que si le toolset `memory` est activé et que `memory.provider`
   vaut `whoosh-memory` pour ce profil. S'ils manquent, dis-le plutôt que de lire les index à la main.
 - L'avancement des indexations (skills, collections, photos) et la taille des index sont visibles dans
-  l'onglet **Whoosh Memory** du dashboard (section « Plugins » du menu).
+  la page **Whoosh Memory** (barre latérale du Webapp ou de Hermes Desktop, ou section « Plugins » de
+  l'ancien dashboard).
 
 - Outils absents en conversation (Telegram…) : par défaut (`tools_profile = compact`), les outils de
   diagnostic (`whoosh_vision_test`, `whoosh_vision_mcp_list`, `whoosh_reindex`) ne sont proposés qu'en
@@ -37,7 +38,8 @@ metadata:
 
 ## Modèle de vision
 
-Le backend se règle dans la section **Réglages** de l'onglet Whoosh Memory du dashboard
+Le backend se règle dans **Paramètres › Plugins › Whoosh Memory** (Webapp, Hermes Desktop) ou dans la
+section **Réglages** de l'onglet de l'ancien dashboard
 (`vision_backend`) : `hermes` (modèle vision de
 Hermes), `mcp` (serveur MCP, ex. moondream) ou `openai` (API compatible OpenAI), `none` pour désactiver.
 
@@ -57,5 +59,5 @@ Hermes), `mcp` (serveur MCP, ex. moondream) ou `openai` (API compatible OpenAI),
    `vision_timeout` ou réduire la taille des lots ; « outil inconnu » → vérifier `vision_mcp_tool` avec
    `whoosh_vision_mcp_list(server=…)` ; réponse vide → l'outil n'a pas reçu l'image (paramètre ou mode).
 
-Ne modifie pas la configuration toi-même sans accord : propose les valeurs à régler dans le dashboard
+Ne modifie pas la configuration toi-même sans accord : propose les valeurs à régler dans l'interface
 (onglet Whoosh Memory › Réglages ; les clés d'API y sont enregistrées dans le `.env` de Hermes).

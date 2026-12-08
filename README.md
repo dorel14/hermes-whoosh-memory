@@ -14,7 +14,7 @@ appel réseau (voir « Transparence » pour les options qui en font).
 
 **English summary.** Local memory provider for Hermes Agent built on whoosh-ng: it indexes conversation
 turns, `MEMORY.md` / `USER.md` writes and agent notes, plus optional indexes for skills, saved web
-research ("veille"), folders of files and photo folders described by a vision model, with a dashboard tab.
+research ("veille"), folders of files and photo folders described by a vision model, with a page in the Hermes Webapp / Desktop (and the legacy dashboard).
 The UI, tool descriptions and bundled agent skills are in French.
 
 | What | When | Details |
@@ -23,7 +23,7 @@ The UI, tool descriptions and bundled agent skills are in French.
 | Reads outside its own data | always / on admin request | conversation turns and Hermes memory writes it receives; skill directories (`skills/`, `skills.create_dir`, `skills.external_dirs`); Hermes `config.yaml` (`skills`, `mcp_servers`, `plugins`); folders an admin or authorised agent adds to a collection, limited to `HERMES_HOME` and `collections_allowed_roots` (sensitive files such as `.env`, keys and `auth.json` are never indexed) |
 | Writes outside its own data | only when the codemode plugin is enabled | adds its four search tools to `plugins.entries.codemode.settings.extra_tools` in the profile `config.yaml` through `hermes_cli.config.save_config` (existing entries kept; `codemode_integration = off` disables it) |
 | Own data | always | `<HERMES_HOME>/whoosh-memory/` (indexes, settings, description cache, progress files) |
-| Background work | always | one writer thread per session; photo description and collection scans run on background threads (session or dashboard) |
+| Background work | always | one writer thread per session; photo description and collection scans run on background threads (session or the plugin's web page) |
 | Credentials | only for the vision backend | one optional secret (`WHOOSH_MEMORY_VISION_TOKEN`), stored by Hermes in the profile `.env` through the `secret` config field and read with `agent.secret_scope.get_secret`; `${VAR}` in MCP headers are resolved through Hermes |
 | Shell commands | never in the plugin | the optional standalone CLI (`whoosh_memory/cli.py`, not used by Hermes) can run `tesseract` for OCR |
 | Telemetry | never | — |
@@ -195,7 +195,7 @@ acceptée. `filename` et `path` sont remplis par le plugin.
 
 La veille est un type de collection (`veille`) qui reçoit les recherches d'un agent de veille, en
 général une tâche cron du même profil. On en crée autant que de sujets (ex. `veille-ia`,
-`veille-erp`), depuis l'onglet du dashboard ou avec
+`veille-erp`), depuis la page Whoosh Memory ou avec
 `whoosh_collections(action="create", name="veille-ia", kind="veille", settings={...})`.
 Une collection de veille n'a pas de dossier source : ses fiches viennent de `whoosh_veille_add`.
 
@@ -277,17 +277,17 @@ whoosh-memory regarde si codemode est activé dans le profil :
   reste de la liste, avec l'écrivain de réglages de Hermes) ; le skill `whoosh-memory:code-mode` est
   proposé à l'agent ;
 - **absent ou désactivé** : mode normal, rien n'est enregistré ni modifié ; `whoosh_stats`, l'onglet du
-  dashboard et le message d'après installation expliquent ce que codemode apporterait et comment
+  la page Whoosh Memory et le message d'après installation expliquent ce que codemode apporterait et comment
   l'installer.
 
 **codemode installé après whoosh-memory** : rien ne change avant le redémarrage de Hermes (codemode
 l'exige). Au redémarrage, whoosh-memory enregistre ses outils, puis les ajoute à `extra_tools` à la
 première conversation ou tâche cron ; codemode relit cette liste à chaque appel. Entre les deux,
-l'onglet du dashboard et `whoosh_stats` indiquent « activé dans la configuration, redémarrage
+la page Whoosh Memory et `whoosh_stats` indiquent « activé dans la configuration, redémarrage
 nécessaire » (la passerelle note au démarrage, dans `whoosh-memory/runtime.json`, les outils qu'elle a
 réellement chargés).
 
-L'onglet du dashboard affiche l'état (« Économie de tokens ») et propose « Ajouter les outils » si la
+La page Whoosh Memory affiche l'état (« Économie de tokens ») et propose « Ajouter les outils » si la
 liste a été modifiée à la main. `codemode_integration = off` laisse la configuration de codemode
 intacte ; dans ce cas, ou en installation gérée, ajouter les outils à la main :
 
@@ -339,15 +339,25 @@ les numéros de version à la main ; un test vérifie qu'ils sont identiques.
 - **Branche main protégée** contre les push directs : créer un secret `RELEASE_TOKEN` (jeton d'un admin,
   droit `contents: write`) ; sinon le `GITHUB_TOKEN` du workflow suffit.
 
-## Onglet du dashboard
+## Interface : Webapp, Hermes Desktop et ancien dashboard
 
-Le plugin ajoute une entrée **Whoosh Memory** dans la section « Plugins » du menu du dashboard
-(comme Kanban ou Achievements) :
+Hermes remplace le dashboard (`hermes dashboard`, déprécié) par le Webapp du gateway
+(`hermes webapp`) et Hermes Desktop. Le plugin fournit les deux interfaces, générées à partir d'une
+seule source (`ui/core.js`, `python scripts/build_ui.py`) et servies par le même backend
+(`dashboard/plugin_api.py`, monté sous `/api/plugins/whoosh-memory/`) :
+
+| Interface | Fichier | Où la trouver |
+|---|---|---|
+| Webapp et Hermes Desktop | `desktop/plugin.js` (Desktop Plugin SDK) | bouton **Whoosh Memory** dans la barre latérale (page `/whoosh-memory`) ; réglages dans **Paramètres › Plugins › Whoosh Memory** |
+| Ancien dashboard | `dashboard/dist/index.js` | entrée **Whoosh Memory** de la section « Plugins » du menu, réglages en bas de l'onglet |
+
+Contenu de la page :
 
 - **Indexations** : nombre de documents des index mémoire, skills et veille, et une barre d'avancement
   par tâche en cours (index des skills, scan d'une collection, description de photos), avec l'élément en
-  cours et le temps restant estimé, que la tâche ait été lancée depuis l'onglet, par l'agent ou par cron ;
-
+  cours et le temps restant estimé, que la tâche ait été lancée depuis la page, par l'agent ou par cron.
+  Dans le Webapp et Desktop, l'avancement arrive en direct (évènement `plugin.whoosh-memory.progress`),
+  avec un relevé toutes les 3 s en secours ;
 - liste des collections, avec le dernier passage (images décrites, en cache, en attente, erreurs),
   boutons **Indexer**, **Tout reconstruire**, **Modifier**, **Supprimer** ;
 - création et modification d'une collection : type (photos, fichiers ou veille), description, champs
@@ -356,21 +366,31 @@ Le plugin ajoute une entrée **Whoosh Memory** dans la section « Plugins » du 
   `collections_allowed_roots`), on voit le nombre d'images de chaque dossier et un aperçu, puis
   « Choisir ce dossier » ;
 - **Réglages** : modèle de vision (backend, serveur MCP, consigne, clés d'API…) et règles des
-  collections (racines autorisées, contextes d'agent gestionnaires). Ces réglages ne sont plus dans
-  Configuration › Mémoire ; les clés d'API sont enregistrées dans le `.env` de Hermes, jamais dans
+  collections (racines autorisées, contextes d'agent gestionnaires). Ces réglages ne sont pas dans
+  Configuration › Mémoire ; les clés d'API sont enregistrées dans le `.env` du profil, jamais dans
   `config.json` ;
 - une bulle d'aide (« ? » ou survol) sur chaque champ et chaque bouton.
 
-L'onglet apparaît quand le plugin est activé pour le profil affiché par le dashboard
-(`hermes plugins enable whoosh-memory`). Après une installation ou une mise à jour, recharger la liste
-avec `curl http://127.0.0.1:9119/api/dashboard/plugins/rescan` ou redémarrer le dashboard. Les routes
-(`/api/plugins/whoosh-memory/...`) sont protégées par l'authentification du dashboard et ne lisent rien
-en dehors des racines autorisées.
+**Activer l'interface**
+
+- Le backend n'est chargé que si le plugin est dans `plugins.enabled` du profil
+  (`hermes plugins enable whoosh-memory`).
+- **Webapp / Desktop** : la partie interface est désactivée par défaut, comme pour tout plugin ; l'activer
+  une fois dans **Capacités › Plugins** (ligne whoosh-memory, interrupteur de l'app). Hermes copie
+  `desktop/plugin.js` dans `desktop-plugins/whoosh-memory/` de la machine qui sert le Webapp, y compris
+  sur un serveur sans Desktop (Docker). Après une mise à jour du plugin : **Capacités › Plugins ›
+  Rescan**, puis ⌘K › « Reload desktop plugins » dans le Webapp. Les données affichées sont celles de
+  l'agent (profil) sélectionné.
+- **Ancien dashboard** : l'onglet apparaît pour le profil affiché ; après une mise à jour,
+  `curl http://127.0.0.1:9119/api/dashboard/plugins/rescan` ou redémarrer le dashboard.
+
+Les routes sont protégées par l'authentification de Hermes et ne lisent rien en dehors des racines
+autorisées. Les indexations lancées depuis la page tournent en arrière-plan pour le profil de la requête.
 
 ## Backend vision (pour les photos)
 
 Le modèle qui décrit les photos se choisit avec `vision_backend`, dans la section **Réglages** de
-l'onglet Whoosh Memory du dashboard. Les champs qui ne concernent pas le backend choisi sont masqués.
+la page Whoosh Memory (Paramètres › Plugins › Whoosh Memory dans le Webapp et Desktop). Les champs qui ne concernent pas le backend choisi sont masqués.
 
 | `vision_backend` | Quoi | Réglages |
 |---|---|---|
@@ -392,9 +412,9 @@ SDK `mcp`, fourni par l'extra `mcp` de Hermes.
 ## Configuration
 
 Fichier : `$HERMES_HOME/whoosh-memory/config.json`. Les réglages mémoire ci-dessous se modifient via
-`hermes memory setup` ou Configuration › Mémoire du dashboard. Les réglages du modèle de vision
+`hermes memory setup` ou Configuration › Mémoire. Les réglages du modèle de vision
 (`vision_*`, `photos_*`) et des collections (`collections_*`) se modifient dans la section **Réglages**
-de l'onglet Whoosh Memory ; les réglages de veille sont propres à chaque collection de veille.
+de la page Whoosh Memory ; les réglages de veille sont propres à chaque collection de veille.
 
 | Clé | Défaut | Rôle |
 |-----|--------|------|

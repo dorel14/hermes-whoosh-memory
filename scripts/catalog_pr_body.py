@@ -21,8 +21,9 @@ WHAT = """\
 `USER.md` writes and agent notes, recalls relevant context before each turn, and adds optional
 indexes: installed skills (`whoosh_skill_search`), saved web research written by a cron agent,
 and on-demand collections of files or photos (photos are described by a vision model into
-user-defined fields, then filtered with `where`). A dashboard tab manages collections (server
-folder browser, indexing progress). UI, tool descriptions and bundled agent skills are in French."""
+user-defined fields, then filtered with `where`). A Webapp / Hermes Desktop page manages
+collections (server folder browser, live indexing progress). UI, tool descriptions and bundled
+agent skills are in French."""
 
 SURFACES = """\
 - `ctx.register_memory_provider` (14 `whoosh_*` tools through `get_tool_schemas`, `prefetch`,
@@ -30,10 +31,12 @@ SURFACES = """\
 - `ctx.register_skill` (7 bundled read-only skills, `whoosh-memory:<name>`)
 - `ctx.register_tool` for 4 stateless search tools (`wm_*`) in the toolset `whoosh-memory-code`,
   off by default (`default_platforms`), meant for the codemode plugin's `extra_tools`
-- dashboard plugin (`dashboard/manifest.json`, `plugin_api.py` router, `dist/index.js` with the
-  plugin SDK)
+- Desktop Plugin SDK page (`desktop/plugin.js`: route, sidebar nav, Settings › Plugins page,
+  `ctx.rest` / `ctx.onEvent` only) served by the `dashboard/plugin_api.py` router; the legacy
+  dashboard tab (`dashboard/dist/index.js`) is kept while Hermes still ships the dashboard
 - public imports only: `agent.memory_provider`, `agent.plugin_llm`, `agent.secret_scope`,
-  `hermes_constants`, `hermes_cli.config` (`hermes plugins validate`: passed, 0 warnings)"""
+  `hermes_constants`, `hermes_cli.config`, `hermes_cli.plugin_events`
+  (`hermes plugins validate`: passed, 0 warnings, `desktop surface` included)"""
 
 DISCLOSURE = """\
 - **Network:** none by default. When configured, images are sent to the chosen vision backend
