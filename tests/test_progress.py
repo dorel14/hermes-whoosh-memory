@@ -56,3 +56,20 @@ def test_skills_scan_reports_progress(tmp_path):
     index.scan(progress=Progress(tmp_path, "skills", "Index des skills"))
     [job] = read_all(tmp_path)
     assert job["state"] == "done" and job["total"] == 1 and job["result"]["indexed"] == 1
+
+
+def test_progress_is_broadcast_to_connected_clients(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    sent = []
+    fake = types.ModuleType("hermes_cli.plugin_events")
+    fake.broadcast_plugin_event = lambda plugin, event, payload=None: sent.append(
+        (plugin, event, payload))
+    pkg = sys.modules.get("hermes_cli") or types.ModuleType("hermes_cli")
+    monkeypatch.setitem(sys.modules, "hermes_cli", pkg)
+    monkeypatch.setitem(sys.modules, "hermes_cli.plugin_events", fake)
+    p = Progress(tmp_path, "skills", "Index des skills").start(2)
+    p.finish({"indexed": 2})
+    assert [e[:2] for e in sent] == [("whoosh-memory", "progress")] * 2
+    assert sent[-1][2] == {"job": "skills", "state": "done", "done": 0, "total": 2}

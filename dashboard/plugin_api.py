@@ -4,7 +4,8 @@ Montées sous ``/api/plugins/whoosh-memory/`` :
 
 - ``GET /browse?path=`` : parcours des dossiers du serveur, limité aux racines autorisées
   (``HERMES_HOME`` + ``collections_allowed_roots``), avec le nombre d'images de chaque dossier ;
-- ``GET /thumb?path=`` : une image (aperçu), sous les mêmes racines ;
+- ``GET /thumb?path=`` : une image (aperçu), sous les mêmes racines ; ``GET /thumb.json`` : la
+  même en ``data:`` URL réduite, pour ``ctx.rest`` ;
 - ``GET /status`` : taille des index (mémoire, skills, veille), avancement des indexations, état
   du plugin codemode ; ``POST /codemode/connect`` lui ajoute les outils whoosh-memory ;
 - ``GET/POST /collections``, ``PATCH/DELETE /collections/{nom}``,
@@ -17,6 +18,9 @@ Le dashboard est réservé à l'administrateur (même authentification que le re
 Le profil servi est celui de la requête (``get_hermes_home()``, rattaché à la requête par le
 gateway) ; les indexations en arrière-plan reçoivent une copie de ce contexte. Les routes bloquantes
 sont des ``def`` : FastAPI les exécute hors de la boucle d'évènements.
+
+Ces routes servent l'onglet de l'ancien dashboard (``dist/index.js``) et la page du Webapp et de
+Hermes Desktop (``desktop/plugin.js``, par ``ctx.rest``).
 """
 
 from __future__ import annotations
@@ -324,13 +328,50 @@ def put_settings(body: dict = Body(...)) -> dict[str, Any]:
                     "prochaine session."}
 
 
-@router.get("/thumb")
-def thumb(path: str = Query(...)) -> FileResponse:
+def _thumb_file(path: str) -> Path:
     _c, _cfg, _j, photo_index = _engine()
     file = _resolve(path, _roots(_config()))
     if file.suffix.lower() not in photo_index.PHOTO_EXTENSIONS or not file.is_file():
         raise HTTPException(404, "image introuvable")
+    return file
+
+
+@router.get("/thumb")
+def thumb(path: str = Query(...)) -> FileResponse:
+    file = _thumb_file(path)
     return FileResponse(str(file), headers={"Cache-Control": "private, max-age=300"})
+
+
+_THUMB_PX = 256
+_THUMB_MAX_RAW = 3 * 1024 * 1024
+
+
+@router.get("/thumb.json")
+def thumb_json(path: str = Query(...)) -> dict[str, Any]:
+    """Aperçu en ``data:`` URL : la page Desktop / Webapp ne reçoit que du JSON (``ctx.rest``).
+
+    Réduit à 256 px avec Pillow s'il est installé ; sinon l'image d'origine si elle fait moins de
+    3 Mo, ou ``{"data_url": null}``.
+    """
+    import base64
+    import io
+    import mimetypes
+
+    file = _thumb_file(path)
+    try:
+        from PIL import Image
+
+        with Image.open(file) as img:
+            img.thumbnail((_THUMB_PX, _THUMB_PX))
+            out = io.BytesIO()
+            img.convert("RGB").save(out, "JPEG", quality=80)
+        data, mime = out.getvalue(), "image/jpeg"
+    except Exception:
+        if file.stat().st_size > _THUMB_MAX_RAW:
+            return {"data_url": None}
+        data = file.read_bytes()
+        mime = mimetypes.guess_type(file.name)[0] or "image/jpeg"
+    return {"data_url": f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"}
 
 
 def _summary(colls: Any, name: str) -> dict[str, Any]:

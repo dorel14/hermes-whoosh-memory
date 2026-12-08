@@ -34,7 +34,13 @@ jobs:
             -o .hermes-contract/agent/memory_provider.py
 
       - name: Lint
-        run: ruff check __init__.py whoosh_memory/__init__.py whoosh_memory/provider.py whoosh_memory/tools.py whoosh_memory/skills_index.py whoosh_memory/veille_index.py whoosh_memory/collections.py whoosh_memory/photo_schema.py whoosh_memory/photo_index.py whoosh_memory/photo_jobs.py whoosh_memory/progress.py whoosh_memory/code_tools.py scripts/check_commits.py scripts/catalog_entry.py scripts/catalog_pr_body.py whoosh_memory/vision dashboard/plugin_api.py tests/
+        run: ruff check __init__.py whoosh_memory/__init__.py whoosh_memory/provider.py whoosh_memory/tools.py whoosh_memory/skills_index.py whoosh_memory/veille_index.py whoosh_memory/collections.py whoosh_memory/photo_schema.py whoosh_memory/photo_index.py whoosh_memory/photo_jobs.py whoosh_memory/progress.py whoosh_memory/code_tools.py scripts/check_commits.py scripts/catalog_entry.py scripts/catalog_pr_body.py scripts/build_ui.py whoosh_memory/vision dashboard/plugin_api.py tests/
+
+      - name: UI bundles (generated from ui/, valid JavaScript)
+        run: |
+          python scripts/build_ui.py --check
+          node --check dashboard/dist/index.js
+          cp desktop/plugin.js "$RUNNER_TEMP/plugin.mjs" && node --check "$RUNNER_TEMP/plugin.mjs"
 
       - name: Tests
         run: pytest -v -rs

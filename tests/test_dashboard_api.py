@@ -225,3 +225,12 @@ def test_background_scan_keeps_the_request_profile(client, tmp_path, monkeypatch
     assert data["notes"]["last_scan"]["indexed"] == 1
     assert not (client.home / "whoosh-memory" / "collections" / "notes").exists()
 
+
+def test_thumb_json_for_desktop(client):
+    res = client.get("/api/plugins/whoosh-memory/thumb.json",
+                     params={"path": str(client.home / "photos" / "lina" / "plage.jpg")})
+    assert res.status_code == 200
+    assert res.json()["data_url"].startswith("data:image/")
+    out = client.get("/api/plugins/whoosh-memory/thumb.json",
+                     params={"path": str(client.outside / "x.jpg")})
+    assert out.status_code == 403
