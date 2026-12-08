@@ -14,12 +14,14 @@ Montées sous ``/api/plugins/whoosh-memory/`` :
   et ne sont jamais renvoyés (seulement « défini / non défini »).
 
 Le dashboard est réservé à l'administrateur (même authentification que le reste du dashboard).
-Le profil servi est celui de la requête (``get_hermes_home()``). Les routes bloquantes sont des
-``def`` : FastAPI les exécute hors de la boucle d'évènements.
+Le profil servi est celui de la requête (``get_hermes_home()``, rattaché à la requête par le
+gateway) ; les indexations en arrière-plan reçoivent une copie de ce contexte. Les routes bloquantes
+sont des ``def`` : FastAPI les exécute hors de la boucle d'évènements.
 """
 
 from __future__ import annotations
 
+import contextvars
 import importlib
 import importlib.util
 import os
@@ -455,7 +457,10 @@ def index_collection(name: str, body: dict = Body(default={})) -> dict[str, Any]
                 colls_err, _cfg2 = _collections()
                 colls_err._record_scan(name, {"error": str(exc)})
 
-        job = threading.Thread(target=run, name=f"whoosh-memory-dash-{name}", daemon=True)
+        # Le gateway rattache chaque requête au profil demandé par une variable de contexte
+        # (dossier du profil, secrets) ; un thread ne l'hérite pas : on lui passe une copie.
+        job = threading.Thread(target=contextvars.copy_context().run, args=(run,),
+                               name=f"whoosh-memory-dash-{name}", daemon=True)
         _jobs[key] = job
         job.start()
     return {"queued": True, "notes": notes}
