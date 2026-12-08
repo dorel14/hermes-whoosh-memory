@@ -5,6 +5,17 @@ messages de commit. Les versions antérieures à 0.11.0 sont décrites dans les 
 
 <!-- version list -->
 
+## v0.11.2 (2026-12-08)
+
+### Bug Fixes
+
+- Catalog readiness (credentials, declared tools, disclosure)
+  ([`90b84c8`](https://github.com/dorel14/hermes-whoosh-memory/commit/90b84c85eb7fa940d42c4c698b03d9a27425877f))
+
+- **codemode**: Find codemode by manifest name and install directory
+  ([`54067d2`](https://github.com/dorel14/hermes-whoosh-memory/commit/54067d2dc527b3a556516daf2acd24f80a844cd0))
+
+
 ## v0.11.1 (2026-12-07)
 
 ### Bug Fixes

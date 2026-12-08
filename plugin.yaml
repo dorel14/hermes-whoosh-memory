@@ -1,5 +1,5 @@
 name: whoosh-memory
-version: "0.11.1"
+version: "0.11.2"
 description: "Mémoire locale hybride (BM25 + vecteurs optionnels) sur whoosh-ng : indexe les conversations et les entrées MEMORY.md / USER.md, injecte le contexte pertinent avant chaque tour ; index des skills, veille, collections de fichiers et de photos décrites par un modèle de vision, onglet de dashboard. Index locaux."
 author: "David Orel (dorel14)"
 license: MIT
