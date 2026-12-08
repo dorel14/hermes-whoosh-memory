@@ -98,16 +98,6 @@ def _engines(home: Path) -> dict[str, Any]:
             engines["collections"] = Collections(data / "collections", allowed_roots=roots)
         except Exception as exc:
             logger.debug("whoosh-memory code: collections indisponibles: %s", exc)
-        if config.get("veille_index", True):
-            try:
-                from .veille_index import VeilleIndex
-
-                engines["veille"] = VeilleIndex(
-                    data / "veille",
-                    half_life_days=float(config.get("veille_half_life_days", 30)),
-                )
-            except Exception as exc:
-                logger.debug("whoosh-memory code: veille indisponible: %s", exc)
         _cache[key] = engines
         return engines
 
@@ -162,21 +152,45 @@ def collection_search(args: dict[str, Any], **_kw: Any) -> str:
     return _json({"results": results})
 
 
+def _public_veille(colls: Any) -> list[str]:
+    return [n for n in colls.veille_names() if not colls.get(n).get("private")]
+
+
 def veille_search(args: dict[str, Any], **_kw: Any) -> str:
-    veille = _engines(_home()).get("veille")
-    if veille is None:
-        return _json({"error": "index de veille désactivé ou indisponible"})
+    colls = _engines(_home()).get("collections")
+    if colls is None:
+        return _json({"error": "collections indisponibles"})
+    public = _public_veille(colls)
+    wanted = [str(n) for n in args.get("collections") or []] or public
+    refused = [n for n in wanted if n not in public]
+    if refused:
+        return _json({"error": f"collection de veille inconnue ou privée : {', '.join(refused)}"})
     since = args.get("since_days")
-    return _json({"results": veille.search(
-        str(args.get("query") or ""), topics=args.get("topics") or [],
-        since_days=float(since) if since else None, limit=_limit(args),
-    )})
+    items = []
+    for name in wanted:
+        for item in colls.veille(name).search(
+            str(args.get("query") or ""), topics=args.get("topics") or [],
+            since_days=float(since) if since else None, limit=_limit(args),
+        ):
+            items.append({"collection": name, **item})
+    items.sort(key=lambda i: float(i.get("score") or 0), reverse=True)
+    return _json({"results": items[:_limit(args)]})
 
 
 def veille_add(args: dict[str, Any], **_kw: Any) -> str:
-    veille = _engines(_home()).get("veille")
-    if veille is None:
-        return _json({"error": "index de veille désactivé ou indisponible"})
+    colls = _engines(_home()).get("collections")
+    if colls is None:
+        return _json({"error": "collections indisponibles"})
+    public = _public_veille(colls)
+    wanted = str(args.get("collection") or "").strip()
+    if wanted and wanted not in public:
+        return _json({"error": f"collection de veille inconnue ou privée : {wanted}"})
+    if not wanted:
+        if len(public) != 1:
+            return _json({"error": "préciser collection (collections de veille : "
+                                   + (", ".join(public) or "aucune") + ")"})
+        wanted = public[0]
+    veille = colls.veille(wanted)
     try:
         return _json(veille.add(
             url=str(args.get("url") or ""), title=str(args.get("title") or ""),
@@ -218,7 +232,7 @@ SCHEMAS: dict[str, dict[str, Any]] = {
                        "les plus récentes.",
         "parameters": {"type": "object", "properties": {
             "query": _STR, "topics": _LIST, "since_days": {"type": "integer", "minimum": 1},
-            "limit": _LIM,
+            "collections": _LIST, "limit": _LIM,
         }, "additionalProperties": False},
     },
     "wm_veille_add": {
@@ -227,7 +241,7 @@ SCHEMAS: dict[str, dict[str, Any]] = {
                        "résumé avec tes mots).",
         "parameters": {"type": "object", "properties": {
             "url": _STR, "title": _STR, "summary": _STR, "key_points": _LIST, "topics": _LIST,
-            "published_at": _STR, "lang": _STR,
+            "published_at": _STR, "lang": _STR, "collection": _STR,
         }, "required": ["url", "title", "summary"], "additionalProperties": False},
     },
 }

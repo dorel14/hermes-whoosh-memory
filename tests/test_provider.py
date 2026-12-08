@@ -269,9 +269,15 @@ def test_register_survives_hermes_without_aux_tasks(plugin):
     assert len(ctx.providers) == 1
 
 
-def test_vision_fields_in_config_schema(provider):
-    keys = [f["key"] for f in provider.get_config_schema()]
-    assert {"vision_backend", "vision_token", "vision_mcp_url", "vision_openai_model"} <= set(keys)
+def test_vision_and_collection_settings_live_in_the_dashboard_tab(provider):
+    memory_keys = {f["key"] for f in provider.get_config_schema()}
+    tab = {s["id"]: {f["key"] for f in s["fields"]} for s in provider.tab_settings_schema()}
+    assert {"vision_backend", "vision_token", "vision_mcp_url", "vision_openai_model",
+            "photos_batch_size"} <= tab["vision"]
+    assert "collections_allowed_roots" in tab["collections"]
+    assert not any(k.startswith(("vision_", "photos_", "collections_", "veille_"))
+                   for k in memory_keys)
+    assert {"index_sessions", "prefetch_top_k", "tools_profile"} <= memory_keys
 
 
 def test_secret_never_written_to_config_json(provider, tmp_path):
@@ -331,7 +337,8 @@ def test_vision_mcp_list_reads_hermes_config(provider, tmp_path):
     assert servers["moondream"]["usable"] and servers["moondream"]["headers"] == ["Authorization"]
     assert not servers["local-fs"]["usable"]
     assert "Bearer" not in json.dumps(servers)  # aucun secret exposé
-    choices = {f["key"]: f for f in provider.get_config_schema()}["vision_mcp_server"]["choices"]
+    fields = {f["key"]: f for s in provider.tab_settings_schema() for f in s["fields"]}
+    choices = fields["vision_mcp_server"]["choices"]
     assert choices == ["manuel", "moondream"]
     err = _call(provider, "whoosh_vision_mcp_list", server="moondream")
     assert "error" in err and "servers" in err  # serveur injoignable : erreur propre
@@ -357,8 +364,9 @@ def test_veille_written_from_cron_and_read_in_primary(plugin, tmp_path):
     main.initialize("s", hermes_home=str(tmp_path), platform="telegram")
     res = _call(main, "whoosh_veille_search", query="npu arm")["results"]
     assert res[0]["collected_by"] == "cron" and res[0]["topics"] == ["raspberry", "ia"]
+    assert res[0]["collection"] == "veille"  # créée à la volée par le cron (contexte autorisé)
     stats = _call(main, "whoosh_stats")
-    assert stats["veille_index"]["documents"] == 1 and stats["documents"] == 0
+    assert stats["veille"]["veille"]["documents"] == 1 and stats["documents"] == 0
     main.shutdown()
 
 
@@ -368,7 +376,7 @@ def test_veille_prefetch_is_opt_in(plugin, tmp_path):
     _call(p, "whoosh_veille_add", url="https://ex.com/a", title="Sortie de Proxmox 9",
           summary="Proxmox 9 apporte un nouveau noyau.", published_at=time.strftime("%Y-%m-%d"))
     assert "Proxmox" not in p.prefetch("quoi de neuf pour proxmox ?")
-    p.save_config({"veille_prefetch": True}, str(tmp_path))
+    _call(p, "whoosh_collections", action="update", name="veille", settings={"prefetch": True})
     context = p.prefetch("quoi de neuf pour proxmox ?")
     assert "Veille récente" in context and "Proxmox 9" in context
     assert p.recall_status().count == 1

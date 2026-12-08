@@ -111,6 +111,7 @@ def test_code_tools_handlers(home):
     assert "privée" in refused["error"]
     assert "obligatoire" in _call(code_tools.collection_search)["error"]
 
+    colls.create("veille", description="Veille", kind="veille")
     added = _call(code_tools.veille_add, url="https://exemple.org/a", title="Moondream 3",
                   summary="Nouveau modèle de vision léger.", topics=["ia"])
     assert "error" not in added

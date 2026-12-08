@@ -38,7 +38,7 @@ def test_create_validates_name_description_and_paths(colls, tree):
     with pytest.raises(CollectionError, match="nom invalide"):
         colls.create("A B", description="x")
     with pytest.raises(CollectionError, match="réservé"):
-        colls.create("veille", description="x")
+        colls.create("skills", description="x")
     with pytest.raises(CollectionError, match="description"):
         colls.create("acme", description=" ")
     with pytest.raises(CollectionError, match="hors des racines"):

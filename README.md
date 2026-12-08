@@ -67,8 +67,8 @@ puis `hermes memory setup` pour régler les options.
 | `whoosh_collections(action=list\|create\|update\|index\|drop, …)` | Gère les collections (index dédiés créés à la demande) |
 | `whoosh_collection_add(collection, title, content, tags?, path?)` | Dépose un contenu produit par l'agent dans une collection |
 | `whoosh_collection_search(query, collections?, tags?, limit?)` | Cherche dans une ou plusieurs collections |
-| `whoosh_veille_add(url, title, summary, key_points?, topics?, published_at?)` | Enregistre une source de veille (une URL = une fiche, mise à jour si déjà connue) |
-| `whoosh_veille_search(query?, topics?, since_days?, limit?)` | Cherche dans la veille, les sources récentes en premier ; sans `query`, les plus récentes |
+| `whoosh_veille_add(url, title, summary, key_points?, topics?, published_at?, collection?)` | Enregistre une source dans une collection de veille (une URL = une fiche, mise à jour si déjà connue) |
+| `whoosh_veille_search(query?, topics?, since_days?, limit?, collections?)` | Cherche dans les collections de veille, les sources récentes en premier ; sans `query`, les plus récentes |
 | `whoosh_vision_mcp_list(server?)` | Serveurs MCP déclarés dans Hermes ; avec `server`, ses outils et leurs paramètres |
 | `whoosh_vision_test(path)` | Décrit une image avec le backend vision configuré (pour valider la configuration) |
 | `whoosh_stats()` | Nombre de documents par type, état de l'index des skills |
@@ -191,27 +191,42 @@ acceptée. `filename` et `path` sont remplis par le plugin.
 - Le schéma de l'index est déduit avec `SchemaDiscovery` de whoosh-ng quand il est disponible (options de
   champ natives à partir de whoosh-ng 5.5), sinon construit directement.
 
-## Index de veille
+## Collections de veille
 
-Un index dédié (`$HERMES_HOME/whoosh-memory/veille/`) reçoit les recherches d'un agent de veille,
-en général une tâche cron du même profil :
+La veille est un type de collection (`veille`) qui reçoit les recherches d'un agent de veille, en
+général une tâche cron du même profil. On en crée autant que de sujets (ex. `veille-ia`,
+`veille-erp`), depuis l'onglet du dashboard ou avec
+`whoosh_collections(action="create", name="veille-ia", kind="veille", settings={...})`.
+Une collection de veille n'a pas de dossier source : ses fiches viennent de `whoosh_veille_add`.
 
 - **Une URL donne une fiche.** L'URL est normalisée (paramètres `utm_*` et `fbclid` retirés, `www.`
   ignoré). Une source revue met sa fiche à jour : thèmes fusionnés, `seen_count` incrémenté, ce qui
   donne un indice de tendance.
-- **Le classement tient compte de la fraîcheur.** Le score de pertinence est multiplié par
-  `0,5^(âge / demi-vie)` (`veille_half_life_days`, 30 jours par défaut). L'âge se calcule sur la date
-  de publication, ou à défaut sur la date de dernière collecte.
-- **Purge automatique** des fiches non revues depuis `veille_max_age_days` jours (180 par défaut).
-- **Rappel automatique en option** (`veille_prefetch`) : la veille des `veille_prefetch_days`
-  derniers jours vient compléter les souvenirs, dans un budget de caractères séparé.
+- **Réglages par collection** (`settings`) :
+
+  | Réglage | Défaut | Rôle |
+  |---------|--------|------|
+  | `half_life_days` | `30` | Demi-vie de la fraîcheur : le score est multiplié par `0,5^(âge / demi-vie)` (0 : aucune décroissance). L'âge se calcule sur la date de publication, sinon sur la dernière collecte |
+  | `max_age_days` | `180` | Purge des fiches non revues depuis ce nombre de jours (0 : jamais) |
+  | `prefetch` | `false` | Injecter la veille récente avant les tours, dans un budget séparé |
+  | `prefetch_top_k` | `2` | Nombre de fiches injectées |
+  | `prefetch_days` | `30` | Fenêtre de fraîcheur du rappel |
+  | `prefetch_max_chars` | `1200` | Budget de caractères du rappel |
+
+- **Choix de la collection** : `whoosh_veille_add(collection=…)`. Sans `collection`, la fiche va dans
+  la seule collection de veille existante ; s'il y en a plusieurs, l'outil demande laquelle. S'il n'y en
+  a aucune, un admin ou un agent autorisé (cron) crée automatiquement la collection `veille`.
+- **Recherche** : `whoosh_veille_search(collections=[…])`, toutes les collections de veille par défaut.
+- **Purge** : au démarrage, à chaque « Indexer » et avec le bouton « Purger les anciennes » de l'onglet.
+- **Migration** : l'ancien index `$HERMES_HOME/whoosh-memory/veille/` et les anciens réglages
+  `veille_*` deviennent automatiquement la collection `veille` au premier démarrage.
 
 Le cron charge bien le fournisseur de mémoire (`agent_context="cron"`) : ses propres échanges ne
 sont pas mémorisés, mais l'outil `whoosh_veille_add` reste utilisable. **La tâche cron doit avoir le
 toolset `memory` activé** pour que les outils du plugin lui soient proposés. Exemple de consigne :
 
-> Cherche les nouveautés de la semaine sur l'IA locale, les ERP et le Raspberry Pi. Pour chaque
-> source pertinente, appelle `whoosh_veille_add` avec l'URL, un titre, un résumé de 2 à 5 phrases
+> Cherche les nouveautés de la semaine sur l'IA locale. Pour chaque source pertinente, appelle
+> `whoosh_veille_add` avec `collection="veille-ia"`, l'URL, un titre, un résumé de 2 à 5 phrases
 > écrit avec tes mots, 2 à 4 thèmes courts et la date de publication si tu la connais.
 
 ## Skills fournis
@@ -335,11 +350,15 @@ Le plugin ajoute une entrée **Whoosh Memory** dans la section « Plugins » du 
 
 - liste des collections, avec le dernier passage (images décrites, en cache, en attente, erreurs),
   boutons **Indexer**, **Tout reconstruire**, **Modifier**, **Supprimer** ;
-- création et modification d'une collection : type (photos ou fichiers), description, champs (JSON),
-  consigne et mode de consigne, visibilité ;
+- création et modification d'une collection : type (photos, fichiers ou veille), description, champs
+  (JSON), consigne et mode de consigne, réglages de veille, visibilité ;
 - **navigateur de dossiers du serveur** : on parcourt les racines autorisées (`HERMES_HOME` et
   `collections_allowed_roots`), on voit le nombre d'images de chaque dossier et un aperçu, puis
   « Choisir ce dossier » ;
+- **Réglages** : modèle de vision (backend, serveur MCP, consigne, clés d'API…) et règles des
+  collections (racines autorisées, contextes d'agent gestionnaires). Ces réglages ne sont plus dans
+  Configuration › Mémoire ; les clés d'API sont enregistrées dans le `.env` de Hermes, jamais dans
+  `config.json` ;
 - une bulle d'aide (« ? » ou survol) sur chaque champ et chaque bouton.
 
 L'onglet apparaît quand le plugin est activé pour le profil affiché par le dashboard
@@ -350,8 +369,8 @@ en dehors des racines autorisées.
 
 ## Backend vision (pour les photos)
 
-Le modèle qui décrit les photos se choisit avec `vision_backend`, dans le formulaire du dashboard
-ou dans `hermes memory setup`. Les champs qui ne concernent pas le backend choisi sont masqués.
+Le modèle qui décrit les photos se choisit avec `vision_backend`, dans la section **Réglages** de
+l'onglet Whoosh Memory du dashboard. Les champs qui ne concernent pas le backend choisi sont masqués.
 
 | `vision_backend` | Quoi | Réglages |
 |---|---|---|
@@ -372,8 +391,10 @@ SDK `mcp`, fourni par l'extra `mcp` de Hermes.
 
 ## Configuration
 
-Fichier : `$HERMES_HOME/whoosh-memory/config.json`, modifiable via `hermes memory setup` ou le panneau
-mémoire du dashboard.
+Fichier : `$HERMES_HOME/whoosh-memory/config.json`. Les réglages mémoire ci-dessous se modifient via
+`hermes memory setup` ou Configuration › Mémoire du dashboard. Les réglages du modèle de vision
+(`vision_*`, `photos_*`) et des collections (`collections_*`) se modifient dans la section **Réglages**
+de l'onglet Whoosh Memory ; les réglages de veille sont propres à chaque collection de veille.
 
 | Clé | Défaut | Rôle |
 |-----|--------|------|
@@ -385,12 +406,8 @@ mémoire du dashboard.
 | `recall_scope` | `auto` | Règles de visibilité des souvenirs (`auto` ou `all`) |
 | `admin_user_ids` | — | Utilisateurs admin, séparés par des virgules |
 | `admin_platforms` | `cli,tui,desktop` | Plateformes considérées comme admin |
-| `collections_manager_contexts` | `cron,subagent` | Contextes d'agent autorisés à gérer les collections |
-| `collections_allowed_roots` | — | Racines indexables en plus de `HERMES_HOME` |
-| `veille_index` | `true` | Activer l'index de veille |
-| `veille_half_life_days` | `30` | Demi-vie de la fraîcheur (0 : aucune décroissance) |
-| `veille_max_age_days` | `180` | Purge des fiches non revues (0 : jamais) |
-| `veille_prefetch` | `false` | Rappel automatique de la veille récente |
+| `collections_manager_contexts` | `cron,subagent` | Contextes d'agent autorisés à gérer les collections (onglet) |
+| `collections_allowed_roots` | — | Racines indexables en plus de `HERMES_HOME` (onglet) |
 
 L'index est stocké dans `$HERMES_HOME/whoosh-memory/index/`, un index par profil Hermes.
 

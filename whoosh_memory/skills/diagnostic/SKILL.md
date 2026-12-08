@@ -37,7 +37,8 @@ metadata:
 
 ## Modèle de vision
 
-Le backend se règle dans la configuration du plugin (`vision_backend`) : `hermes` (modèle vision de
+Le backend se règle dans la section **Réglages** de l'onglet Whoosh Memory du dashboard
+(`vision_backend`) : `hermes` (modèle vision de
 Hermes), `mcp` (serveur MCP, ex. moondream) ou `openai` (API compatible OpenAI), `none` pour désactiver.
 
 1. **Tester** : `whoosh_vision_test(path="/chemin/absolu/photo.jpg")` renvoie la description ou une
@@ -57,4 +58,4 @@ Hermes), `mcp` (serveur MCP, ex. moondream) ou `openai` (API compatible OpenAI),
    `whoosh_vision_mcp_list(server=…)` ; réponse vide → l'outil n'a pas reçu l'image (paramètre ou mode).
 
 Ne modifie pas la configuration toi-même sans accord : propose les valeurs à régler dans le dashboard
-(Configuration › Mémoire) ou avec `hermes config set`.
+(onglet Whoosh Memory › Réglages ; les clés d'API y sont enregistrées dans le `.env` de Hermes).

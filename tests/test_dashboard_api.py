@@ -154,3 +154,50 @@ def test_codemode_restart_required_in_dashboard(client, monkeypatch):
     status = client.get("/api/plugins/whoosh-memory/status").json()["codemode"]
     assert status["restart_required"] is True
     assert client.post("/api/plugins/whoosh-memory/codemode/connect").status_code == 409
+
+
+def test_settings_tab(client, monkeypatch):
+    import sys
+    import types
+
+    api = "/api/plugins/whoosh-memory/settings"
+    data = client.get(api).json()
+    ids = [s["id"] for s in data["sections"]]
+    assert ids == ["vision", "collections"]
+    assert data["values"]["vision_backend"] == "none" and data["secrets"] == {"vision_token": False}
+    assert "vision_token" not in data["values"]
+    ok = client.put(api, json={"values": {"vision_backend": "openai", "photos_batch_size": "50",
+                                          "vision_openai_json_mode": "false"}})
+    assert ok.status_code == 200, ok.text
+    stored = json.loads((client.home / "whoosh-memory" / "config.json").read_text())
+    assert stored["vision_backend"] == "openai" and stored["photos_batch_size"] == 50
+    assert stored["vision_openai_json_mode"] is False
+    assert client.put(api, json={"values": {"index_sessions": False}}).status_code == 400
+    assert client.put(api, json={"values": {"vision_backend": "autre"}}).status_code == 400
+    assert client.put(api, json={"values": {"photos_batch_size": 0}}).status_code == 400
+    assert client.put(api, json={"values": {"vision_token": "x"}}).status_code == 400
+
+    saved = {}
+    fake = types.ModuleType("hermes_cli.config")
+    fake.save_env_value = lambda key, value: saved.__setitem__(key, value)
+    fake.remove_env_value = lambda key: saved.pop(key, None) is not None
+    monkeypatch.setitem(sys.modules, "hermes_cli", types.ModuleType("hermes_cli"))
+    monkeypatch.setitem(sys.modules, "hermes_cli.config", fake)
+    res = client.put(api, json={"secrets": {"vision_token": "s3cret"}}).json()
+    assert res["secrets"] == ["vision_token"] and saved == {"WHOOSH_MEMORY_VISION_TOKEN": "s3cret"}
+    assert "s3cret" not in (client.home / "whoosh-memory" / "config.json").read_text()
+    client.put(api, json={"clear_secrets": ["vision_token"]})
+    assert saved == {}
+
+
+def test_create_veille_collection_from_dashboard(client):
+    api = "/api/plugins/whoosh-memory/collections"
+    res = client.post(api, json={"name": "tendances", "description": "Tendances IA",
+                                 "kind": "veille", "settings": {"prefetch": True}})
+    assert res.status_code == 200, res.text
+    listing = client.get(api).json()
+    entry = next(c for c in listing["collections"] if c["name"] == "tendances")
+    assert entry["kind"] == "veille" and entry["settings"]["prefetch"] is True
+    assert entry["documents"] == 0 and listing["veille_defaults"]["max_age_days"] == 180.0
+    upd = client.patch(f"{api}/tendances", json={"settings": {"max_age_days": 30}})
+    assert upd.json()["settings"]["max_age_days"] == 30.0
