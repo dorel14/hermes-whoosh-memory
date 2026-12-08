@@ -5,6 +5,14 @@ messages de commit. Les versions antérieures à 0.11.0 sont décrites dans les 
 
 <!-- version list -->
 
+## v0.12.0 (2026-12-08)
+
+### Features
+
+- Veille as a collection kind and plugin settings in the dashboard tab
+  ([`7776d95`](https://github.com/dorel14/hermes-whoosh-memory/commit/7776d952dc40c8d44562a0fca95763949ab42d07))
+
+
 ## v0.11.2 (2026-12-08)
 
 ### Bug Fixes
