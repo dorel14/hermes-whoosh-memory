@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 from typing import Any, Optional
 
-__all__ = ["read_config", "string_list", "env_value"]
+__all__ = ["read_config", "string_list", "env_value", "secret"]
 
 
 def read_config(hermes_home: Optional[Path] = None) -> dict[str, Any]:
@@ -52,13 +52,25 @@ def string_list(value: Any) -> list[str]:
     return []
 
 
+def secret(name: str) -> str:
+    """Secret déclaré par le plugin, lu par la portée de secrets de Hermes
+    (``agent.secret_scope.get_secret`` : respecte le profil actif, règle 11 du catalogue)."""
+    try:
+        from agent.secret_scope import get_secret
+
+        return str(get_secret(name) or "").strip()
+    except Exception:  # hors de Hermes (tests, outil autonome)
+        return os.environ.get(name, "").strip()
+
+
 def env_value(name: str) -> Optional[str]:
-    """Variable d'environnement, ou valeur du ``.env`` du profil via l'API publique."""
-    if name in os.environ:
-        return os.environ[name]
+    """Variable du profil : portée de secrets de Hermes, puis ``.env`` (API publique)."""
+    value = secret(name)
+    if value:
+        return value
     try:
         from hermes_cli.config import get_env_value
 
         return get_env_value(name)
     except Exception:
-        return None
+        return os.environ.get(name)

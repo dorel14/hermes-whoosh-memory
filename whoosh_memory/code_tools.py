@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from pathlib import Path
@@ -42,7 +43,10 @@ TOOLSET = "whoosh-memory-code"
 DEFAULT_PLATFORMS = ("codemode",)
 TOOL_NAMES = ("wm_skill_search", "wm_collection_search", "wm_veille_search", "wm_veille_add")
 
-CODEMODE_IDS = ("codemode", "hermes-codemode")
+# Noms possibles de codemode dans plugins.enabled : nom du manifeste, nom du dépôt, nom au
+# catalogue ; le dossier d'installation réel (clé de ses réglages) est trouvé par _codemode_dirs.
+CODEMODE_IDS = ("codemode", "code-mode", "hermes-codemode")
+CODEMODE_MANIFEST_NAME = "codemode"
 CODEMODE_DEFAULT_EXTRA = ["web_search", "web_extract"]
 CODEMODE_INSTALL = "hermes plugins install junbo-hh/hermes-codemode --enable"
 CODEMODE_BENEFIT = (
@@ -55,6 +59,7 @@ RUNTIME_FILE = "runtime.json"
 
 _lock = threading.Lock()
 _registered: list[str] = []  # outils enregistrés par CE processus (register)
+_codemode_at_start: list[bool] = []  # codemode activé quand CE processus a chargé le plugin
 _cache: dict[str, dict[str, Any]] = {}
 
 
@@ -241,6 +246,34 @@ def _raw_config() -> dict[str, Any]:
     return read_config()
 
 
+def _safe_home() -> Optional[Path]:
+    try:
+        return _home()
+    except Exception:
+        return None
+
+
+def _codemode_dirs(home: Optional[Path]) -> list[str]:
+    """Dossiers de ``<home>/plugins`` dont le manifeste s'appelle ``codemode`` (leur nom est la clé
+    de ``plugins.enabled`` et de ``plugins.entries``, ex. ``code-mode`` selon l'installation)."""
+    if home is None:
+        return []
+    found = []
+    try:
+        children = sorted(p for p in (Path(home) / "plugins").iterdir() if p.is_dir())
+    except OSError:
+        return []
+    for child in children:
+        manifest = child / "plugin.yaml"
+        try:
+            text = manifest.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if re.search(rf"^name:\s*[\"']?{CODEMODE_MANIFEST_NAME}[\"']?\s*$", text, re.M):
+            found.append(child.name)
+    return found
+
+
 def write_runtime(home: Optional[Path] = None) -> None:
     """Note, pour le dashboard (qui peut tourner dans un autre processus), si la passerelle a
     chargé les outils codemode à son démarrage."""
@@ -249,23 +282,31 @@ def write_runtime(home: Optional[Path] = None) -> None:
         folder = home / "whoosh-memory"
         folder.mkdir(parents=True, exist_ok=True)
         tmp = folder / (RUNTIME_FILE + ".tmp")
-        tmp.write_text(json.dumps({"codemode_tools": list(_registered), "at": time.time()}),
+        tmp.write_text(json.dumps({"codemode_enabled": codemode_active(),
+                                   "codemode_tools": list(_registered), "at": time.time()}),
                        encoding="utf-8")
         tmp.replace(folder / RUNTIME_FILE)
     except Exception as exc:
         logger.debug("whoosh-memory: runtime.json non écrit: %s", exc)
 
 
-def _loaded_tools(home: Optional[Path], in_process: bool) -> Optional[list[str]]:
-    """Outils codemode réellement chargés : ceux de ce processus, sinon ceux notés par la
-    passerelle dans runtime.json ; ``None`` si on ne sait pas."""
+def codemode_active() -> bool:
+    """codemode était activé quand ce processus a chargé le plugin (donc chargé avec lui)."""
+    return bool(_codemode_at_start and _codemode_at_start[-1])
+
+
+def _codemode_loaded(home: Optional[Path], in_process: bool) -> Optional[bool]:
+    """codemode chargé par la passerelle : ce processus, sinon ce que la passerelle a noté dans
+    runtime.json ; ``None`` si on ne sait pas."""
     if in_process:
-        return list(_registered)
+        return codemode_active() if _codemode_at_start else None
     if home is None:
         return None
     try:
         data = json.loads((Path(home) / "whoosh-memory" / RUNTIME_FILE).read_text(encoding="utf-8"))
-        return [str(t) for t in data.get("codemode_tools") or []]
+        if "codemode_enabled" in data:
+            return bool(data["codemode_enabled"])
+        return bool(data.get("codemode_tools"))  # format 0.11
     except (OSError, ValueError, AttributeError):
         return None
 
@@ -278,11 +319,11 @@ def codemode_status(raw: Optional[dict[str, Any]] = None,
     plugins = raw.get("plugins") if isinstance(raw.get("plugins"), dict) else {}
     enabled_list = plugins.get("enabled") if isinstance(plugins.get("enabled"), list) else []
     disabled_list = plugins.get("disabled") if isinstance(plugins.get("disabled"), list) else []
-    plugin_id = next((i for i in CODEMODE_IDS if i in enabled_list), CODEMODE_IDS[0])
-    enabled = plugin_id in enabled_list and plugin_id not in disabled_list
-    installed = enabled
-    if home is not None and not installed:
-        installed = any((Path(home) / "plugins" / i).is_dir() for i in CODEMODE_IDS)
+    dirs = _codemode_dirs(home if home is not None else _safe_home())
+    names = list(dict.fromkeys([*dirs, *CODEMODE_IDS]))
+    plugin_id = next((i for i in names if i in enabled_list), dirs[0] if dirs else names[0])
+    enabled = plugin_id in enabled_list and not set(names) & set(disabled_list)
+    installed = enabled or bool(dirs)
     entries = plugins.get("entries") if isinstance(plugins.get("entries"), dict) else {}
     entry = entries.get(plugin_id) if isinstance(entries.get(plugin_id), dict) else {}
     settings = entry.get("settings") if isinstance(entry.get("settings"), dict) else {}
@@ -300,8 +341,8 @@ def codemode_status(raw: Optional[dict[str, Any]] = None,
         "extra_tools": current,
     }
     if enabled:
-        loaded = _loaded_tools(home, in_process)
-        status["restart_required"] = loaded is not None and not loaded
+        loaded = _codemode_loaded(home, in_process)
+        status["restart_required"] = loaded is False
         if status["restart_required"]:
             status["hint"] = (
                 "codemode est activé dans la configuration mais pas encore chargé par la "
@@ -342,14 +383,17 @@ def connect_codemode(status: Optional[dict[str, Any]] = None) -> dict[str, Any]:
 def register(ctx: Any, *, enabled: Optional[bool] = None) -> list[str]:
     """Enregistre les outils dans le registre de Hermes ; renvoie les noms enregistrés.
 
-    ``enabled=None`` : seulement si codemode est activé dans le profil (sinon mode normal).
+    Toujours enregistrés, dans un toolset éteint par défaut : le modèle ne les voit pas, et les
+    capacités déclarées (``provides_tools``) restent les mêmes avec ou sans codemode. ``enabled``
+    dit si codemode est activé (lu dans la configuration si ``None``) ; il décide du skill
+    ``code-mode`` et de l'ajout à ``extra_tools``, pas de l'enregistrement.
     """
     if enabled is None:
-        enabled = codemode_status()["enabled"]
-    if not enabled:
-        _registered.clear()
-        write_runtime()
-        return []
+        try:
+            enabled = bool(codemode_status()["enabled"])
+        except Exception:
+            enabled = False
+    _codemode_at_start.append(bool(enabled))
     done = []
     for name in TOOL_NAMES:
         schema = SCHEMAS[name]

@@ -7,7 +7,32 @@ basé sur [whoosh-ng](https://github.com/dorel14/whoosh-ng). Il indexe localemen
 - les écritures de la mémoire intégrée, MEMORY.md et USER.md (`on_memory_write`, avec ajout, remplacement et suppression) ;
 - les notes que l'agent enregistre explicitement (outil `whoosh_add`).
 
-Avant chaque tour, il injecte les souvenirs pertinents (`prefetch`). Tout est 100 % local, sans appel réseau.
+Avant chaque tour, il injecte les souvenirs pertinents (`prefetch`). Par défaut, tout reste local, sans
+appel réseau (voir « Transparence » pour les options qui en font).
+
+## Disclosure / Transparence
+
+**English summary.** Local memory provider for Hermes Agent built on whoosh-ng: it indexes conversation
+turns, `MEMORY.md` / `USER.md` writes and agent notes, plus optional indexes for skills, saved web
+research ("veille"), folders of files and photo folders described by a vision model, with a dashboard tab.
+The UI, tool descriptions and bundled agent skills are in French.
+
+| What | When | Details |
+|---|---|---|
+| Network calls | only if configured (off by default) | vision backend `mcp` (a server declared in Hermes, images sent to it), `openai` (OpenAI-compatible API, images sent to it) or `hermes` (Hermes' own vision model); optional embedding providers (`ollama` host, model downloads by `fastembed` / `sentence-transformers`) |
+| Reads outside its own data | always / on admin request | conversation turns and Hermes memory writes it receives; skill directories (`skills/`, `skills.create_dir`, `skills.external_dirs`); Hermes `config.yaml` (`skills`, `mcp_servers`, `plugins`); folders an admin or authorised agent adds to a collection, limited to `HERMES_HOME` and `collections_allowed_roots` (sensitive files such as `.env`, keys and `auth.json` are never indexed) |
+| Writes outside its own data | only when the codemode plugin is enabled | adds its four search tools to `plugins.entries.codemode.settings.extra_tools` in the profile `config.yaml` through `hermes_cli.config.save_config` (existing entries kept; `codemode_integration = off` disables it) |
+| Own data | always | `<HERMES_HOME>/whoosh-memory/` (indexes, settings, description cache, progress files) |
+| Background work | always | one writer thread per session; photo description and collection scans run on background threads (session or dashboard) |
+| Credentials | only for the vision backend | one optional secret (`WHOOSH_MEMORY_VISION_TOKEN`), stored by Hermes in the profile `.env` through the `secret` config field and read with `agent.secret_scope.get_secret`; `${VAR}` in MCP headers are resolved through Hermes |
+| Shell commands | never in the plugin | the optional standalone CLI (`whoosh_memory/cli.py`, not used by Hermes) can run `tesseract` for OCR |
+| Telemetry | never | — |
+
+**Résumé.** Rien ne sort de la machine tant qu'aucun backend vision ni fournisseur d'embeddings distant
+n'est configuré. Le plugin lit les tours de conversation, les dossiers de skills, la configuration de
+Hermes et les dossiers ajoutés aux collections (limités à `HERMES_HOME` et `collections_allowed_roots`) ;
+il écrit dans `<HERMES_HOME>/whoosh-memory/` et, si codemode est activé, ajoute ses outils à
+`extra_tools` de codemode. Aucune télémétrie.
 
 ## Installation
 
@@ -289,6 +314,13 @@ les numéros de version à la main ; un test vérifie qu'ils sont identiques.
   (`scripts/check_commits.py`).
 - **Release manuelle** : onglet Actions › Release › « Run workflow » (option pour forcer patch, minor ou
   major).
+- **Catalogue Hermes** : après chaque release, le workflow `Catalog` ouvre (ou met à jour) au nom du
+  propriétaire la PR du catalogue de plugins Hermes (`NousResearch/hermes-agent`,
+  `plugin-catalog/whoosh-memory.yaml`) : ajout la première fois, puis montée du `sha` avec le lien de
+  comparaison et l'extrait du CHANGELOG. Prérequis : un fork de `NousResearch/hermes-agent` et un secret
+  `CATALOG_TOKEN` (jeton classique, droit `public_repo`). Modèle de l'entrée :
+  `.github/catalog/whoosh-memory.yaml` ; `python scripts/catalog_entry.py --check` vérifie qu'il suit
+  `plugin.yaml`.
 - **Branche main protégée** contre les push directs : créer un secret `RELEASE_TOKEN` (jeton d'un admin,
   droit `contents: write`) ; sinon le `GITHUB_TOKEN` du workflow suffit.
 

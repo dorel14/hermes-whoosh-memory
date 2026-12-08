@@ -1,11 +1,32 @@
 name: whoosh-memory
 version: "0.11.1"
-description: "Mémoire locale hybride (BM25 + vecteurs optionnels) sur whoosh-ng : indexe les conversations et les entrées MEMORY.md / USER.md, injecte le contexte pertinent avant chaque tour ; index dédié des skills (whoosh_skill_search). 100 % local."
+description: "Mémoire locale hybride (BM25 + vecteurs optionnels) sur whoosh-ng : indexe les conversations et les entrées MEMORY.md / USER.md, injecte le contexte pertinent avant chaque tour ; index des skills, veille, collections de fichiers et de photos décrites par un modèle de vision, onglet de dashboard. Index locaux."
 author: "David Orel (dorel14)"
 license: MIT
 homepage: https://github.com/dorel14/hermes-whoosh-memory
-requires_hermes: ">=0.21"
-tags: [memory, whoosh, search]
+requires_hermes: ">=0.23.6"
+tags: [memory, whoosh, search, photos, vision, skills]
+# Outils : ceux du fournisseur de mémoire (get_tool_schemas) et, dans le toolset
+# « whoosh-memory-code » éteint par défaut, ceux appelés par le plugin codemode.
+provides_tools:
+  - whoosh_search
+  - whoosh_open
+  - whoosh_add
+  - whoosh_forget
+  - whoosh_skill_search
+  - whoosh_reindex
+  - whoosh_vision_test
+  - whoosh_vision_mcp_list
+  - whoosh_collections
+  - whoosh_collection_add
+  - whoosh_collection_search
+  - whoosh_veille_add
+  - whoosh_veille_search
+  - whoosh_stats
+  - wm_skill_search
+  - wm_collection_search
+  - wm_veille_search
+  - wm_veille_add
 hooks:
   - prefetch
   - sync_turn

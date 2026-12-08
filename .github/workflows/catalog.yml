@@ -1,0 +1,139 @@
+name: Catalog
+
+# Publie le plugin dans le catalogue Hermes (NousResearch/hermes-agent, plugin-catalog/) :
+# après chaque release (ou à la main), ouvre ou met à jour, au nom du propriétaire du dépôt,
+# la PR qui ajoute l'entrée ou fait monter son sha (règles 2, 4 et 5 du catalogue).
+#
+# Prérequis (une fois) :
+#   1. un fork de NousResearch/hermes-agent sous le compte du propriétaire ;
+#   2. un secret CATALOG_TOKEN : jeton classique de ce compte avec le droit « public_repo »
+#      (pousser sur le fork et ouvrir une PR vers NousResearch/hermes-agent).
+# Sans ce secret, le workflow s'arrête avec un avertissement, sans échec.
+
+on:
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag à publier (vide = le plus récent)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: NousResearch/hermes-agent
+  ENTRY: plugin-catalog/whoosh-memory.yaml
+  BRANCH: catalog/whoosh-memory
+
+jobs:
+  submit:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Jeton du catalogue
+        id: token
+        env:
+          CATALOG_TOKEN: ${{ secrets.CATALOG_TOKEN }}
+        run: |
+          if [ -z "$CATALOG_TOKEN" ]; then
+            echo "::warning::Secret CATALOG_TOKEN absent : PR du catalogue non ouverte (voir l'en-tête de catalog.yml)."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.token.outputs.skip != 'true'
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        if: steps.token.outputs.skip != 'true'
+        with:
+          python-version: "3.12"
+
+      - name: Release à publier
+        if: steps.token.outputs.skip != 'true'
+        id: release
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ secrets.CATALOG_TOKEN }}
+        run: |
+          set -euo pipefail
+          git fetch --tags --force
+          TAG="${INPUT_TAG:-$(git tag -l 'v[0-9]*' --sort=-v:refname | head -1)}"
+          if [ -z "$TAG" ] || ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "::error::Tag introuvable : '$TAG'"; exit 1
+          fi
+          SHA="$(git rev-list -n1 "$TAG")"
+          git checkout -q "$SHA"
+          CURRENT="$(gh api "repos/$UPSTREAM/contents/$ENTRY" --jq .content 2>/dev/null \
+                     | base64 -d 2>/dev/null | sed -n 's/^sha: *//p' | tr -d '"' || true)"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "previous=$CURRENT" >> "$GITHUB_OUTPUT"
+          if [ "$CURRENT" = "$SHA" ]; then
+            echo "Le catalogue pointe déjà sur $TAG ($SHA)."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Entrée et description
+        if: steps.token.outputs.skip != 'true' && steps.release.outputs.skip != 'true'
+        env:
+          SHA: ${{ steps.release.outputs.sha }}
+          VERSION: ${{ steps.release.outputs.version }}
+          PREVIOUS: ${{ steps.release.outputs.previous }}
+        run: |
+          set -euo pipefail
+          pip install -q pyyaml
+          python scripts/catalog_entry.py --check
+          python scripts/catalog_entry.py --sha "$SHA" --version "$VERSION" --out "$RUNNER_TEMP/entry.yaml"
+          python scripts/catalog_pr_body.py --version "$VERSION" --sha "$SHA" --previous-sha "$PREVIOUS" > "$RUNNER_TEMP/body.md"
+          cat "$RUNNER_TEMP/entry.yaml"
+
+      - name: Fork à jour, branche, PR
+        if: steps.token.outputs.skip != 'true' && steps.release.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.CATALOG_TOKEN }}
+          VERSION: ${{ steps.release.outputs.version }}
+          PREVIOUS: ${{ steps.release.outputs.previous }}
+        run: |
+          set -euo pipefail
+          OWNER="$(gh api user --jq .login)"
+          FORK="$OWNER/hermes-agent"
+          if ! gh api "repos/$FORK" --jq .fork >/dev/null 2>&1; then
+            echo "::error::Fork $FORK introuvable : forker $UPSTREAM sous le compte $OWNER."; exit 1
+          fi
+          gh api -X POST "repos/$FORK/merge-upstream" -f branch=main >/dev/null || true
+          git clone -q --depth 1 --filter=blob:none --no-checkout \
+            "https://x-access-token:${GH_TOKEN}@github.com/${FORK}.git" "$RUNNER_TEMP/hermes"
+          cd "$RUNNER_TEMP/hermes"
+          git sparse-checkout set --no-cone "/$ENTRY" /plugin-catalog/README.md
+          git checkout -q main
+          git checkout -q -B "$BRANCH"
+          cp "$RUNNER_TEMP/entry.yaml" "$ENTRY"
+          if [ -n "$PREVIOUS" ]; then
+            TITLE="plugin-catalog: bump whoosh-memory to $VERSION"
+          else
+            TITLE="plugin-catalog: add whoosh-memory"
+          fi
+          NAME="$(gh api user --jq '.name // .login')"
+          EMAIL="$(gh api user --jq .id)+${OWNER}@users.noreply.github.com"
+          git -c user.name="$NAME" -c user.email="$EMAIL" add "$ENTRY"
+          git -c user.name="$NAME" -c user.email="$EMAIL" commit -q -m "$TITLE"
+          git push -q -f origin "$BRANCH"
+          OPEN="$(gh api "repos/$UPSTREAM/pulls?state=open&head=${OWNER}:${BRANCH}" --jq '.[0].number // empty')"
+          if [ -n "$OPEN" ]; then
+            gh api -X PATCH "repos/$UPSTREAM/pulls/$OPEN" -f title="$TITLE" -F body=@"$RUNNER_TEMP/body.md" --jq .html_url
+          else
+            gh api "repos/$UPSTREAM/pulls" -f title="$TITLE" -f head="${OWNER}:${BRANCH}" -f base=main \
+              -F body=@"$RUNNER_TEMP/body.md" --jq .html_url
+          fi

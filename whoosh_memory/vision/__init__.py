@@ -44,7 +44,9 @@ SECRET_ENV = "WHOOSH_MEMORY_VISION_TOKEN"
 
 
 def _secret() -> str:
-    return os.environ.get(SECRET_ENV, "").strip()
+    from ..hermes_config import secret
+
+    return secret(SECRET_ENV)
 
 
 def build_backend(config: dict[str, Any], hermes_home: Optional[Path] = None) -> Optional[Any]:
