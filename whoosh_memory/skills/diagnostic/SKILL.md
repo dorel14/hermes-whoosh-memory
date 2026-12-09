@@ -1,7 +1,7 @@
 ---
 name: diagnostic
 description: "Vérifier l'état de whoosh-memory (index, mode dégradé, avancement) et configurer ou dépanner le modèle de vision utilisé pour les photos."
-version: 0.12.0
+version: 0.13.0
 author: David Orel (dorel14)
 license: MIT
 metadata:

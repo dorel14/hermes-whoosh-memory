@@ -1,7 +1,7 @@
 ---
 name: recherche-skills
 description: "Trouver le skill et la section qui répondent à un besoin (procédure, commande, exemple) en cherchant dans l'index des skills au lieu de lire les fichiers un par un."
-version: 0.12.0
+version: 0.13.0
 author: David Orel (dorel14)
 license: MIT
 metadata:

@@ -5,6 +5,24 @@ messages de commit. Les versions antérieures à 0.11.0 sont décrites dans les 
 
 <!-- version list -->
 
+## v0.13.0 (2026-12-09)
+
+### Bug Fixes
+
+- **dashboard**: Keep the request profile in background scans
+  ([`bc986be`](https://github.com/dorel14/hermes-whoosh-memory/commit/bc986be88c823c68034a9109af7ee1fa6c49ca94))
+
+### Documentation
+
+- Webapp and Desktop interface
+  ([`aaff61c`](https://github.com/dorel14/hermes-whoosh-memory/commit/aaff61c0d0e6065025b7cf54c20af24210c6bf19))
+
+### Features
+
+- Webapp and Hermes Desktop page
+  ([`63426ad`](https://github.com/dorel14/hermes-whoosh-memory/commit/63426ad4436ce5c22726b25c41f62f387f7cf1d1))
+
+
 ## v0.12.0 (2026-12-08)
 
 ### Features

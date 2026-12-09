@@ -1,7 +1,7 @@
 ---
 name: veille
 description: "Enregistrer des sources de veille (articles, annonces, tendances) dans l'index whoosh-memory, typiquement depuis une tâche cron, et les retrouver par thème ou par date."
-version: 0.12.0
+version: 0.13.0
 author: David Orel (dorel14)
 license: MIT
 metadata:

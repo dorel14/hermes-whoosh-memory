@@ -1,7 +1,7 @@
 ---
 name: code-mode
 description: "Économiser des tokens : regrouper les appels MCP et les recherches whoosh-memory dans un seul script codemode qui filtre les résultats et ne renvoie que l'essentiel."
-version: 0.12.0
+version: 0.13.0
 author: David Orel (dorel14)
 license: MIT
 metadata:
