@@ -201,3 +201,36 @@ def test_create_veille_collection_from_dashboard(client):
     assert entry["documents"] == 0 and listing["veille_defaults"]["max_age_days"] == 180.0
     upd = client.patch(f"{api}/tendances", json={"settings": {"max_age_days": 30}})
     assert upd.json()["settings"]["max_age_days"] == 30.0
+
+
+def test_background_scan_keeps_the_request_profile(client, tmp_path, monkeypatch):
+    """La requête est rattachée au profil par une variable de contexte : le thread la garde."""
+    import contextvars
+
+    other = tmp_path / "profil-lina"
+    (other / "docs").mkdir(parents=True)
+    (other / "docs" / "note.md").write_text("Note du profil lina.", encoding="utf-8")
+    scope: contextvars.ContextVar = contextvars.ContextVar("home", default=client.home)
+    monkeypatch.setattr(client.module, "_home", lambda: scope.get())
+    token = scope.set(other)
+    try:
+        colls, _cfg = client.module._collections()
+        colls.create("notes", description="Notes", paths=[str(other / "docs")], kind="files")
+        assert client.module.index_collection("notes", {})["queued"]
+    finally:
+        scope.reset(token)
+    job = client.module._jobs[f"{other}:notes"]
+    job.join(10)
+    data = json.loads((other / "whoosh-memory" / "collections" / "registry.json").read_text())
+    assert data["notes"]["last_scan"]["indexed"] == 1
+    assert not (client.home / "whoosh-memory" / "collections" / "notes").exists()
+
+
+def test_thumb_json_for_desktop(client):
+    res = client.get("/api/plugins/whoosh-memory/thumb.json",
+                     params={"path": str(client.home / "photos" / "lina" / "plage.jpg")})
+    assert res.status_code == 200
+    assert res.json()["data_url"].startswith("data:image/")
+    out = client.get("/api/plugins/whoosh-memory/thumb.json",
+                     params={"path": str(client.outside / "x.jpg")})
+    assert out.status_code == 403

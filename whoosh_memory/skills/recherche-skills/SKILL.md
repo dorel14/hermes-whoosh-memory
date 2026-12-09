@@ -29,7 +29,7 @@ moins coûteux en contexte que d'ouvrir les fichiers.
 ## Index
 
 - L'index se met à jour tout seul au démarrage et quand un skill change (vérification au plus toutes
-  les 5 s avant une recherche) ; l'avancement est visible dans l'onglet Whoosh Memory du dashboard.
+  les 5 s avant une recherche) ; l'avancement est visible dans la page Whoosh Memory (Webapp, Hermes Desktop).
 - Après l'installation de nombreux skills, ou si un skill récent n'est pas trouvé :
   `whoosh_reindex(target="skills")`, ou `full=true` pour tout reconstruire.
 - Les skills désactivés dans Hermes ne sont pas indexés.

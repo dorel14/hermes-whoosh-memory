@@ -7,8 +7,11 @@ whoosh-ng.
 
 1. `hermes plugins enable whoosh-memory`
 2. `hermes config set memory.provider whoosh-memory`
-3. Redémarrer la passerelle (`hermes gateway restart`) ; l'onglet **Whoosh Memory** apparaît dans la
-   section « Plugins » du dashboard après `curl http://127.0.0.1:9119/api/dashboard/plugins/rescan`.
+3. Redémarrer la passerelle (`hermes gateway restart`).
+4. Interface : dans le Webapp ou Hermes Desktop, activer la partie interface du plugin dans
+   **Capacités › Plugins** ; le bouton **Whoosh Memory** apparaît dans la barre latérale et les
+   réglages dans **Paramètres › Plugins**. Avec l'ancien dashboard, l'onglet apparaît dans la section
+   « Plugins » après `curl http://127.0.0.1:9119/api/dashboard/plugins/rescan`.
 
 Le toolset `memory` doit être actif pour que l'agent reçoive les outils `whoosh_*`.
 

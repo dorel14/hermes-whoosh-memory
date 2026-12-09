@@ -4,6 +4,10 @@ Chaque tâche longue (index des skills, scan d'une collection, description de ph
 ``<données>/progress/<tâche>.json`` : état, ``done`` / ``total``, élément en cours, début,
 dernière mise à jour, résultat. Les écritures sont limitées (au plus deux par seconde) et
 atomiques ; le dashboard, qui peut tourner dans un autre processus, relit simplement ces fichiers.
+
+Chaque écriture émet aussi l'évènement ``plugin.whoosh-memory.progress`` (API publique
+``hermes_cli.plugin_events``) : la page du Webapp et de Hermes Desktop se met à jour tout de suite
+au lieu d'attendre son prochain relevé. Hors du gateway (cron, CLI, tests), l'appel ne fait rien.
 """
 
 from __future__ import annotations
@@ -69,6 +73,25 @@ class Progress:
             tmp.replace(self.path)
         except OSError:
             pass  # l'avancement est un confort : jamais une cause d'échec
+        _broadcast(self.state)
+
+
+PLUGIN_ID = "whoosh-memory"
+
+
+def _broadcast(state: dict[str, Any]) -> None:
+    """Signale l'avancement aux clients connectés ; le détail se relit par ``GET /status``."""
+    try:
+        from hermes_cli.plugin_events import broadcast_plugin_event
+    except Exception:
+        return  # Hermes absent (tests) ou trop ancien : la page relit /status à intervalle
+    try:
+        broadcast_plugin_event(PLUGIN_ID, "progress", {
+            "job": state.get("job"), "state": state.get("state"),
+            "done": state.get("done"), "total": state.get("total"),
+        })
+    except Exception:
+        pass
 
 
 def read_all(base: Path, *, now: Optional[float] = None) -> list[dict[str, Any]]:

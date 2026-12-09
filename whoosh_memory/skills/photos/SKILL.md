@@ -57,7 +57,7 @@ OpenAI) remplit la fiche ; elle est ensuite indexée et filtrable.
   réglage `photos_batch_size`). En session normale le lot tourne en arrière-plan ; en cron, il se fait
   pendant l'appel.
 - Suis l'avancement avec `whoosh_collections(action="list")` (`last_scan` : `described`, `cached`,
-  `pending`, `errors`) ou dans l'onglet Whoosh Memory du dashboard.
+  `pending`, `errors`) ou dans la page Whoosh Memory (Webapp, Hermes Desktop).
 - Relance tant que `pending` > 0. Pour un gros dossier, propose une tâche cron qui appelle
   `whoosh_collections(action="index", name="lina", limit=100)` toutes les heures.
 - Les descriptions sont mises en cache par empreinte : une photo renommée ou déplacée n'est pas
