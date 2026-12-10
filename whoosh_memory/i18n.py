@@ -242,6 +242,8 @@ EN: dict[str, str] = {
     "Appliqué aux scans lancés depuis l'onglet ; l'agent les prend à sa prochaine session.":
     "Applied to scans started from this page; the agent picks them up in its next session.",
     "un passage est déjà en cours": "a run is already in progress",
+    "l'index des skills est désactivé (réglage skills_index)": "the skills index is disabled "
+    "(skills_index setting)",
     "dossier introuvable": "folder not found",
     "image introuvable": "image not found",
     "lecture impossible : {0}": "cannot read: {0}",

@@ -256,3 +256,35 @@ def test_language_follows_the_page_then_hermes(client):
     missing = client.get(api + "/thumb.json",
                          params={"path": str(client.home / "x.jpg"), "lang": "en"})
     assert missing.json()["detail"] == "image not found"
+
+
+def test_skills_are_indexed_from_the_page(client, monkeypatch):
+    """Sans conversation, l'ouverture de la page construit l'index des skills ; le bouton le met
+    à jour et affiche toujours l'avancement, même quand rien n'a changé."""
+    skill = client.home / "skills" / "outils" / "rapport"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(
+        "---\nname: rapport\ndescription: Écrire un rapport.\n---\n# Rapport\nÉtapes.\n",
+        encoding="utf-8")
+    api = "/api/plugins/whoosh-memory"
+    client.get(api + "/status")
+    job = client.module._jobs[f"{client.home}:skills"]
+    job.join(20)
+    status = client.get(api + "/status").json()
+    assert status["indexes"]["skills"] >= 1
+    assert next(j for j in status["jobs"] if j["job"] == "skills")["state"] == "done"
+    # rien de nouveau : le bouton l'indique quand même
+    (client.home / "whoosh-memory" / "progress" / "skills.json").unlink()
+    res = client.post(api + "/skills/index", json={}).json()
+    assert res["queued"] or res["running"]
+    client.module._jobs[f"{client.home}:skills"].join(20)
+    job = next(j for j in client.get(api + "/status").json()["jobs"] if j["job"] == "skills")
+    assert job["state"] == "done" and job["result"]["indexed"] == 0
+
+
+def test_skills_index_can_be_disabled(client):
+    cfg = client.home / "whoosh-memory" / "config.json"
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    cfg.write_text(json.dumps({"skills_index": False}), encoding="utf-8")
+    res = client.post("/api/plugins/whoosh-memory/skills/index", json={})
+    assert res.status_code == 400 and "désactivé" in res.json()["detail"]
