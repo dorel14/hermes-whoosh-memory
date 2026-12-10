@@ -1,0 +1,331 @@
+"""Langue des textes montrés à l'utilisateur : français (texte source) ou anglais.
+
+Les libellés des réglages, les descriptions de la fiche de veille et les messages renvoyés à la
+page Whoosh Memory sont écrits en français dans le code ; :data:`EN` en donne la traduction
+anglaise, avec le texte français pour clé. Toute langue autre que le français affiche l'anglais.
+
+- :func:`tr` traduit un texte fixe ;
+- :func:`tr_message` traduit aussi un message construit (``f"chemin introuvable : {path}"``) :
+  les clés qui contiennent ``{0}``, ``{1}``… sont des modèles, comparés au message entier ;
+- :func:`localize_fields` traduit un schéma de réglages (libellés, descriptions, choix) ;
+- :func:`hermes_language` lit la langue choisie dans Hermes (``display.language`` de
+  ``config.yaml``), celle de la page de configuration de Hermes.
+
+Les textes destinés au modèle (descriptions des outils, consignes, skills) ne passent pas par
+ce module.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Optional
+
+FR = "fr"
+EN_CODE = "en"
+
+
+def normalize(lang: Any) -> str:
+    """``fr`` pour toute variante du français, ``en`` sinon (langue absente comprise)."""
+    return FR if re.match(r"^\s*fr", str(lang or ""), flags=re.I) else EN_CODE
+
+
+def hermes_language(hermes_home: Optional[Path] = None) -> str:
+    """Langue de l'interface de Hermes : ``display.language``, sinon ``LANG``, sinon anglais."""
+    from .hermes_config import read_config
+
+    display = read_config(hermes_home).get("display")
+    lang = display.get("language") if isinstance(display, dict) else None
+    if lang:
+        return normalize(lang)
+    return normalize(os.environ.get("LC_ALL") or os.environ.get("LANG") or "")
+
+
+def tr(text: str, lang: str) -> str:
+    """Traduction d'un texte fixe ; inchangé en français ou s'il n'est pas au catalogue."""
+    if normalize(lang) == FR or not text:
+        return text
+    return EN.get(text, text)
+
+
+@lru_cache(maxsize=None)
+def _templates() -> tuple[tuple[re.Pattern[str], str], ...]:
+    out = []
+    for key, value in EN.items():
+        if "{0}" not in key:
+            continue
+        pattern = re.escape(key)
+        for i in range(10):
+            pattern = pattern.replace(re.escape("{%d}" % i), f"(?P<a{i}>.+?)")
+        out.append((re.compile(pattern + r"\Z", flags=re.S), value))
+    return tuple(out)
+
+
+def tr_message(message: str, lang: str) -> str:
+    """Traduction d'un message, fixe ou construit à partir d'un modèle du catalogue."""
+    if normalize(lang) == FR or not message:
+        return message
+    if message in EN:
+        return EN[message]
+    for pattern, value in _templates():
+        match = pattern.match(message)
+        if match:
+            out = value
+            for name, part in match.groupdict().items():
+                out = out.replace("{%s}" % name[1:], tr_message(part, lang))
+            return out
+    return message
+
+
+def localize_fields(fields: list[dict[str, Any]], lang: str) -> list[dict[str, Any]]:
+    """Copie traduite d'un schéma de réglages (``label``, ``description``, ``choice_labels``)."""
+    if normalize(lang) == FR:
+        return fields
+    out = []
+    for field in fields:
+        f = dict(field)
+        for key in ("label", "description"):
+            if f.get(key):
+                f[key] = tr(f[key], lang)
+        if isinstance(f.get("choice_labels"), dict):
+            f["choice_labels"] = {k: tr(v, lang) for k, v in f["choice_labels"].items()}
+        if isinstance(f.get("servers"), list):
+            f["servers"] = [dict(s, reason=tr_message(s.get("reason") or "", lang))
+                            for s in f["servers"]]
+        out.append(f)
+    return out
+
+
+#: Catalogue anglais, clé = texte français. ``{0}``, ``{1}``… : parties variables d'un message.
+EN: dict[str, str] = {
+    # -- réglages : sections ---------------------------------------------------------------
+    "Modèle de vision (photos)": "Vision model (photos)",
+    "Collections": "Collections",
+    # -- réglages de la mémoire (Configuration › Mémoire) --------------------------------------
+    "Indexer chaque tour de conversation.": "Index every conversation turn.",
+    "Nombre de souvenirs injectés avant chaque tour.": "Number of memories injected before each "
+    "turn.",
+    "Budget de caractères du contexte injecté.": "Character budget of the injected context.",
+    "compact : descriptions courtes et outils selon le contexte (≈ 45 % de tokens en moins à "
+    "chaque tour) ; full : tout, descriptions longues.": "compact: short descriptions and tools "
+    "matched to the context (≈ 45 % fewer tokens per turn); full: everything, long "
+    "descriptions.",
+    "Outils de diagnostic (test vision, liste MCP, réindexation) : auto = sessions locales "
+    "seulement ; always ; never.": "Diagnostic tools (vision test, MCP list, reindexing): auto = "
+    "local sessions only; always; never.",
+    "auto : si le plugin codemode est activé, les outils de recherche whoosh-memory lui sont "
+    "ajoutés (extra_tools) ; off : ne rien toucher.": "auto: if the codemode plugin is enabled, "
+    "whoosh-memory's search tools are added to it (extra_tools); off: change nothing.",
+    "Indexer le contenu des skills (outil whoosh_skill_search).": "Index the content of skills "
+    "(whoosh_skill_search tool).",
+    "Taille maximale d'un fichier annexe de skill indexé (Ko).": "Maximum size of an indexed "
+    "skill attachment (KB).",
+    "auto : en groupe, seuls les souvenirs de ce groupe ; en privé, un non-admin ne voit que les "
+    "siens. all : aucune restriction.": "auto: in a group, only that group's memories; in a "
+    "private chat, a non-admin only sees their own. all: no restriction.",
+    "ID des utilisateurs admin (ex. ID Telegram), séparés par , ": "Admin user IDs (e.g. "
+    "Telegram IDs), separated by , ",
+    "Plateformes considérées comme admin (sessions locales).": "Platforms treated as admin "
+    "(local sessions).",
+    "Budget du rappel automatique (caractères)": "Automatic recall budget (characters)",
+    "Budget du rappel des collections marquées recall.": "Recall budget of collections marked "
+    "recall.",
+    # -- réglages des collections ------------------------------------------------------------
+    "Contextes d'agent autorisés à gérer les collections": "Agent contexts allowed to manage "
+    "collections",
+    "Contextes d'agent qui gèrent les collections (hors suppression).": "Agent contexts that "
+    "manage collections (except deletion).",
+    "Dossiers indexables (en plus de HERMES_HOME)": "Indexable folders (besides HERMES_HOME)",
+    "Dossiers indexables en plus de HERMES_HOME, séparés par , ": "Indexable folders besides "
+    "HERMES_HOME, separated by , ",
+    "Nombre maximal de fichiers par collection": "Maximum number of files per collection",
+    "Taille maximale d'un fichier (Mo)": "Maximum file size (MB)",
+    "Images décrites au plus par passage": "Images described per run, at most",
+    "Collections de photos : images décrites au plus par passage.": "Photo collections: images "
+    "described per run, at most.",
+    # -- réglages du modèle de vision ---------------------------------------------------------
+    "Modèle de vision": "Vision model",
+    "Modèle qui décrit les photos des collections. Hermes : le modèle vision configuré dans "
+    "Hermes ; serveur MCP : un outil de description d'image (ex. moondream) ; API compatible "
+    "OpenAI : Ollama, LM Studio, vLLM…": "Model that describes the collections' photos. Hermes: "
+    "the vision model configured in Hermes; MCP server: an image description tool (e.g. "
+    "moondream); OpenAI-compatible API: Ollama, LM Studio, vLLM…",
+    "Aucun (photos non décrites)": "None (photos not described)",
+    "Modèle vision de Hermes": "Hermes vision model",
+    "Serveur MCP": "MCP server",
+    "API compatible OpenAI": "OpenAI-compatible API",
+    "Un serveur déjà déclaré dans Hermes (mcp_servers) : son URL, son transport et son "
+    "authentification sont repris, rien à ressaisir. « Saisie manuelle » pour un serveur que "
+    "Hermes ne connaît pas.": "A server already declared in Hermes (mcp_servers): its URL, "
+    "transport and authentication are reused, nothing to enter again. \"Manual entry\" for a "
+    "server Hermes does not know.",
+    "Saisie manuelle": "Manual entry",
+    "URL du serveur MCP": "MCP server URL",
+    "Transport MCP": "MCP transport",
+    "SSE": "SSE",
+    "Streamable HTTP": "Streamable HTTP",
+    "URL de l'API": "API URL",
+    "Modèle": "Model",
+    "Authentification": "Authentication",
+    "Aucune": "None",
+    "Jeton (Authorization: Bearer)": "Token (Authorization: Bearer)",
+    "Clé dans un en-tête": "Key in a header",
+    "Utilisateur et mot de passe": "Username and password",
+    "Nom de l'en-tête": "Header name",
+    "Utilisateur": "Username",
+    "Jeton, clé ou mot de passe": "Token, key or password",
+    "Rangé dans le .env du profil (WHOOSH_MEMORY_VISION_TOKEN), jamais affiché.": "Stored in the "
+    "profile's .env (WHOOSH_MEMORY_VISION_TOKEN), never shown.",
+    "Outil MCP": "MCP tool",
+    "Nom de l'outil du serveur qui décrit une image.": "Name of the server tool that describes an "
+    "image.",
+    "Argument image de l'outil": "Tool's image argument",
+    "Vide : détection automatique (image, image_url, image_base64, path…).": "Empty: automatic "
+    "detection (image, image_url, image_base64, path…).",
+    "Format de l'image": "Image format",
+    "Ce que l'outil attend dans l'argument image.": "What the tool expects in the image argument.",
+    "Base64": "Base64",
+    "Data URL (data:image/…;base64,…)": "Data URL (data:image/…;base64,…)",
+    "Chemin du fichier vu par le serveur": "File path as seen by the server",
+    "URL de l'image": "Image URL",
+    "Correspondance de chemins": "Path mapping",
+    "Chemin local=chemin vu par le serveur, si les photos y sont montées ailleurs.": "Local "
+    "path=path seen by the server, if the photos are mounted elsewhere there.",
+    "URL de base des images": "Base URL of the images",
+    "Argument consigne de l'outil": "Tool's instruction argument",
+    "Nom du paramètre qui reçoit la consigne (ex. question, prompt). Vide si l'outil n'en prend "
+    "pas : aucune consigne n'est alors envoyée.": "Name of the parameter that receives the "
+    "instructions (e.g. question, prompt). Empty if the tool takes none: no instructions are "
+    "sent then.",
+    "Consigne par défaut": "Default instructions",
+    "Texte envoyé pour décrire une image (vide : consigne intégrée). Une collection de photos "
+    "peut avoir sa propre consigne.": "Text sent to describe an image (empty: built-in "
+    "instructions). A photo collection can have its own instructions.",
+    "Arguments fixes (JSON)": "Fixed arguments (JSON)",
+    "Arguments ajoutés à chaque appel de l'outil.": "Arguments added to every tool call.",
+    "Demander une réponse JSON (response_format)": "Ask for a JSON answer (response_format)",
+    "Délai max par image (s)": "Timeout per image (s)",
+    # -- fiche de veille ----------------------------------------------------------------------
+    "texte": "text",
+    "liste": "list",
+    "mots-clés": "keywords",
+    "date": "date",
+    "nombre": "number",
+    "agent": "agent",
+    "automatique": "automatic",
+    "Adresse de la source, normalisée (sans utm_*, fbclid ni www.) : une seule fiche par URL.":
+    "Source address, normalized (without utm_*, fbclid or www.): one entry per URL.",
+    "Titre de la source.": "Source title.",
+    "Résumé de 2 à 5 phrases écrit par l'agent avec ses mots.": "2 to 5 sentence summary written "
+    "by the agent in its own words.",
+    "Points clés, un par ligne (facultatif).": "Key points, one per line (optional).",
+    "Thèmes courts, fusionnés quand la source est revue ; filtrables.": "Short topics, merged "
+    "when the source is seen again; filterable.",
+    "Date de publication si l'agent la connaît (sinon la fraîcheur se calcule sur la dernière "
+    "collecte).": "Publication date if the agent knows it (otherwise freshness is computed from "
+    "the last collection).",
+    "Langue de la source (ex. fr, en ; facultatif).": "Source language (e.g. fr, en; optional).",
+    "Première collecte.": "First collected.",
+    "Dernière collecte : sert à la purge.": "Last collected: used for purging.",
+    "Nombre de fois où la source a été revue : indice de tendance.": "Number of times the source "
+    "was seen again: a trend indicator.",
+    "Contexte de l'agent qui l'a enregistrée (ex. cron).": "Context of the agent that saved it "
+    "(e.g. cron).",
+    # -- serveurs MCP non utilisables ---------------------------------------------------------
+    "serveur stdio (command) : non pris en charge": "stdio server (command): not supported",
+    "désactivé dans Hermes": "disabled in Hermes",
+    "authentification OAuth : non prise en charge, utiliser un jeton": "OAuth authentication: "
+    "not supported, use a token",
+    # -- messages de la page -----------------------------------------------------------------
+    "Appliqué aux scans lancés depuis l'onglet ; l'agent les prend à sa prochaine session.":
+    "Applied to scans started from this page; the agent picks them up in its next session.",
+    "un passage est déjà en cours": "a run is already in progress",
+    "dossier introuvable": "folder not found",
+    "image introuvable": "image not found",
+    "lecture impossible : {0}": "cannot read: {0}",
+    "chemin hors des racines autorisées (réglage collections_allowed_roots)": "path outside the "
+    "allowed roots (collections_allowed_roots setting)",
+    "codemode n'est pas activé": "codemode is not enabled",
+    "redémarrer Hermes": "restart Hermes",
+    "values et secrets sont des objets, clear_secrets une liste": "values and secrets are "
+    "objects, clear_secrets is a list",
+    "réglage(s) inconnu(s) ou hors de l'onglet : {0}": "unknown setting(s) or not on this page: "
+    "{0}",
+    "{0} est un secret : le passer dans secrets": "{0} is a secret: pass it in secrets",
+    "{0} n'est pas un secret": "{0} is not a secret",
+    "{0} : hors des bornes [{1}, {2}]": "{0}: out of bounds [{1}, {2}]",
+    "{0} : valeur invalide {1}": "{0}: invalid value {1}",
+    "{0} : valeur hors liste ({1})": "{0}: value not in the list ({1})",
+    "photo_schema est obligatoire pour une collection de photos": "photo_schema is required for "
+    "a photo collection",
+    "confirmation requise : confirm doit être égal au nom": "confirmation required: confirm must "
+    "equal the name",
+    "settings doit être un objet": "settings must be an object",
+    "réglage(s) de veille inconnu(s) : {0}": "unknown research setting(s): {0}",
+    "prompt_mode inconnu : {0} ({1})": "unknown prompt_mode: {0} ({1})",
+    "photo_schema invalide : {0}": "invalid photo_schema: {0}",
+    "{0} : valeur(s) {1} hors liste ({2})": "{0}: value(s) {1} not in the list ({2})",
+    "collection '{0}' inconnue (existantes : {1})": "unknown collection '{0}' (existing: {1})",
+    "aucune": "none",
+    "chemin vide": "empty path",
+    "chemin hors des racines autorisées : {0} (autorisées : {1} ; réglage "
+    "collections_allowed_roots)": "path outside the allowed roots: {0} (allowed: {1}; "
+    "collections_allowed_roots setting)",
+    "chemin introuvable : {0}": "path not found: {0}",
+    "kind inconnu : {0} (files, photos, veille)": "unknown kind: {0} (files, photos, veille)",
+    "nom invalide : 2 à 40 caractères, minuscules, chiffres, '-' ou '_'": "invalid name: 2 to 40 "
+    "characters, lowercase letters, digits, '-' or '_'",
+    "nom réservé : {0}": "reserved name: {0}",
+    "description obligatoire (elle dit à l'agent quand chercher ici)": "description required "
+    "(it tells the agent when to search here)",
+    "la collection '{0}' existe déjà (utiliser action=update)": "collection '{0}' already exists "
+    "(use action=update)",
+    "la collection '{0}' existe déjà": "collection '{0}' already exists",
+    "une collection de veille n'a pas de dossier source (alimentée par whoosh_veille_add)":
+    "a research collection has no source folder (it is filled by whoosh_veille_add)",
+    "une collection de veille n'a pas de dossier source": "a research collection has no source "
+    "folder",
+    "prompt ne s'applique qu'à une collection de photos": "prompt only applies to a photo "
+    "collection",
+    "settings ne s'applique qu'à une collection de veille": "settings only applies to a research "
+    "collection",
+    "photo_schema ne s'applique qu'à une collection de photos": "photo_schema only applies to a "
+    "photo collection",
+    "changement de type refusé pour : {0} (créer un nouveau champ, ou recréer la collection)":
+    "type change refused for: {0} (create a new field, or recreate the collection)",
+    "{0} n'est pas une collection de veille": "{0} is not a research collection",
+    "backend vision inutilisable : {0}": "vision backend unusable: {0}",
+    "aucun backend vision configuré (vision_backend = none) : seules les descriptions déjà en "
+    "cache sont indexées": "no vision backend configured (vision_backend = none): only "
+    "descriptions already cached are indexed",
+    "l'outil MCP ne reçoit pas de consigne (vision_mcp_prompt_arg vide) : seul le champ "
+    "« description… » sera rempli": "the MCP tool receives no instructions (vision_mcp_prompt_arg "
+    "is empty): only the \"description…\" field will be filled",
+    "vision_mcp_extra_args n'est pas du JSON valide": "vision_mcp_extra_args is not valid JSON",
+    "vision_mcp_extra_args doit être un objet JSON": "vision_mcp_extra_args must be a JSON object",
+    # -- code mode ----------------------------------------------------------------------------
+    "codemode est activé dans la configuration mais pas encore chargé par la passerelle : "
+    "redémarrer Hermes (hermes gateway restart) pour connecter les outils whoosh-memory.":
+    "codemode is enabled in the configuration but not loaded by the gateway yet: restart Hermes "
+    "(hermes gateway restart) to connect the whoosh-memory tools.",
+    "Le plugin codemode permet à l'agent d'écrire un court script qui enchaîne les appels "
+    "d'outils (MCP, recherches whoosh-memory, veille) et ne renvoie que le résultat : une "
+    "dizaine d'appels coûtent un seul tour, et les gros résultats intermédiaires n'entrent pas "
+    "dans le contexte. Il est installé mais désactivé : hermes plugins enable codemode.":
+    "The codemode plugin lets the agent write a short script that chains tool calls (MCP, "
+    "whoosh-memory searches, research) and returns only the result: about ten calls cost a "
+    "single turn, and large intermediate results stay out of the context. It is installed but "
+    "disabled: hermes plugins enable codemode.",
+    "Le plugin codemode permet à l'agent d'écrire un court script qui enchaîne les appels "
+    "d'outils (MCP, recherches whoosh-memory, veille) et ne renvoie que le résultat : une "
+    "dizaine d'appels coûtent un seul tour, et les gros résultats intermédiaires n'entrent pas "
+    "dans le contexte. Installation : {0}, puis redémarrer Hermes.":
+    "The codemode plugin lets the agent write a short script that chains tool calls (MCP, "
+    "whoosh-memory searches, research) and returns only the result: about ten calls cost a "
+    "single turn, and large intermediate results stay out of the context. To install: {0}, "
+    "then restart Hermes.",
+    "Ajouter à la main dans plugins.entries.codemode.settings.extra_tools : {0}": "Add by hand to "
+    "plugins.entries.codemode.settings.extra_tools: {0}",
+}

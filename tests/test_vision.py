@@ -94,14 +94,36 @@ def test_build_backend_reads_secret_from_env(monkeypatch):
 def test_config_schema_secret_and_conditions():
     fields = {f["key"]: f for f in vision.config_schema()}
     assert fields["vision_backend"]["choices"] == ["none", "hermes", "mcp", "openai"]
+    assert set(fields["vision_backend"]["choice_labels"]) == set(vision.BACKENDS)
     assert fields["vision_token"]["secret"] is True
     assert fields["vision_token"]["env_var"] == vision.SECRET_ENV
     assert fields["vision_mcp_server"]["when"] == {"vision_backend": "mcp"}
     manual = {"vision_backend": "mcp", "vision_mcp_server": "manuel"}
     assert fields["vision_mcp_url"]["when"] == manual
-    for field in fields.values():  # Hermes compare `when` à une chaîne unique
-        for expected in (field.get("when") or {}).values():
-            assert isinstance(expected, str)
+    # Un serveur déclaré dans Hermes apporte son authentification : les champs d'authentification
+    # ne s'affichent que pour un serveur manuel ou une API OpenAI.
+    assert fields["vision_auth"]["show_if"] == [manual, {"vision_backend": "openai"}]
+    assert {"vision_auth": ["basic"], **manual} in fields["vision_auth_username"]["show_if"]
+    assert all("vision_auth" in c for c in fields["vision_token"]["show_if"])
+    assert fields["vision_mcp_url_base"]["when"]["vision_mcp_image_mode"] == "url"
+
+
+def test_config_schema_lists_declared_servers_without_secrets(tmp_path):
+    (tmp_path / "config.yaml").write_text(
+        "mcp_servers:\n"
+        "  moondream:\n"
+        "    url: http://192.168.1.20:8000/sse\n"
+        "    transport: sse\n"
+        "    headers:\n"
+        "      Authorization: Bearer secret-token\n",
+        encoding="utf-8",
+    )
+    field = {f["key"]: f for f in vision.config_schema(tmp_path)}["vision_mcp_server"]
+    assert field["choices"] == ["manuel", "moondream"]
+    server = field["servers"][0]
+    assert server["name"] == "moondream" and server["usable"]
+    assert server["headers"] == ["Authorization"]
+    assert "secret-token" not in repr(field)
 
 
 def test_path_mapping():

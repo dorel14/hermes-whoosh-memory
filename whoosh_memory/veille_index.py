@@ -93,6 +93,28 @@ def _as_list(value: Any) -> list[str]:
     return out
 
 
+#: Fiche de veille telle qu'elle est enregistrée (une par URL), pour l'affichage :
+#: ``(champ, type, rempli par, description)``. Le schéma est fixe : les mêmes champs pour
+#: toutes les collections de veille, remplis par ``whoosh_veille_add``.
+RECORD_FIELDS: tuple[tuple[str, str, str, str], ...] = (
+    ("url", "texte", "agent", "Adresse de la source, normalisée (sans utm_*, fbclid ni www.) : "
+     "une seule fiche par URL."),
+    ("title", "texte", "agent", "Titre de la source."),
+    ("summary", "texte", "agent", "Résumé de 2 à 5 phrases écrit par l'agent avec ses mots."),
+    ("key_points", "liste", "agent", "Points clés, un par ligne (facultatif)."),
+    ("topics", "mots-clés", "agent", "Thèmes courts, fusionnés quand la source est revue ; "
+     "filtrables."),
+    ("published_at", "date", "agent", "Date de publication si l'agent la connaît (sinon la "
+     "fraîcheur se calcule sur la dernière collecte)."),
+    ("lang", "texte", "agent", "Langue de la source (ex. fr, en ; facultatif)."),
+    ("first_seen", "date", "automatique", "Première collecte."),
+    ("last_seen", "date", "automatique", "Dernière collecte : sert à la purge."),
+    ("seen_count", "nombre", "automatique", "Nombre de fois où la source a été revue : indice "
+     "de tendance."),
+    ("collected_by", "texte", "automatique", "Contexte de l'agent qui l'a enregistrée (ex. cron)."),
+)
+
+
 def _schema():
     from whoosh.analysis import CharsetFilter, StandardAnalyzer
     from whoosh.fields import ID, KEYWORD, NUMERIC, STORED, TEXT, Schema

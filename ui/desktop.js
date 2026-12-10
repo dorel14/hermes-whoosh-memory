@@ -8,8 +8,28 @@
 // - Paramètres › Plugins › Whoosh Memory : modèle de vision et règles des collections ;
 // - les données viennent de dashboard/plugin_api.py par ctx.rest (profil de l'agent actif) ;
 // - l'avancement arrive par l'évènement plugin.whoosh-memory.progress, avec un relevé régulier
-//   en secours.
-import { Badge, Button, ROUTES_AREA, SIDEBAR_NAV_AREA, host, pluginSettingsHref } from '@hermes/plugin-sdk'
+//   en secours ;
+// - champs de formulaire du SDK (Input, Select, Textarea, Switch, ListRow) : même apparence que
+//   les réglages de Hermes, thème clair ou sombre ;
+// - langue : celle de Hermes (useI18n), français ou anglais.
+import {
+  Badge,
+  Button,
+  Input,
+  ListRow,
+  ROUTES_AREA,
+  SIDEBAR_NAV_AREA,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Switch,
+  Textarea,
+  host,
+  pluginSettingsHref,
+  useI18n
+} from '@hermes/plugin-sdk'
 import * as React from 'react'
 
 const PLUGIN_ID = 'whoosh-memory'
@@ -113,30 +133,90 @@ function toStyle(className) {
   return out
 }
 
-const FIELD = {
-  width: '100%',
-  boxSizing: 'border-box',
-  border: '1px solid ' + STROKE,
-  borderRadius: '4px',
-  background: 'var(--ui-bg-input, transparent)',
-  color: 'var(--ui-text-primary)',
-  padding: '0.375rem 0.5rem',
-  fontSize: '0.8125rem'
+// Les champs du cœur (input, select, textarea, case à cocher) deviennent ceux du SDK : mêmes
+// couleurs, focus et tailles que le reste de Hermes. Les évènements sont rendus sous la forme
+// attendue par le cœur (e.target.value / e.target.checked).
+const EMPTY = '__whoosh_memory_empty__'
+
+function fieldEvent(value, type) {
+  return { target: { value, checked: value, type: type || 'text' }, preventDefault() {} }
+}
+
+function optionsOf(children) {
+  const out = []
+  React.Children.forEach(children, child => {
+    if (Array.isArray(child)) out.push(...optionsOf(child))
+    else if (child && child.props) {
+      const v = child.props.value === undefined ? '' : String(child.props.value)
+      out.push({ value: v === '' ? EMPTY : v, label: child.props.children })
+    }
+  })
+  return out
+}
+
+function selectControl(props, children) {
+  const value = props.value === undefined || props.value === null || props.value === '' ? EMPTY : String(props.value)
+  const onChange = props.onChange
+  return React.createElement(
+    Select,
+    {
+      value,
+      disabled: props.disabled,
+      onValueChange: v => onChange && onChange(fieldEvent(v === EMPTY ? '' : v))
+    },
+    React.createElement(SelectTrigger, { 'aria-label': props['aria-label'] }, React.createElement(SelectValue, null)),
+    React.createElement(
+      SelectContent,
+      null,
+      optionsOf(children).map(o => React.createElement(SelectItem, { key: o.value, value: o.value }, o.label))
+    )
+  )
+}
+
+function control(type, props, children) {
+  const next = { ...props }
+  delete next.className
+  if (type === 'select') return selectControl(props, children)
+  if (type === 'input' && props.type === 'checkbox') {
+    return React.createElement(Switch, {
+      checked: !!props.checked,
+      disabled: props.disabled,
+      'aria-label': props['aria-label'],
+      onCheckedChange: on => props.onChange && props.onChange(fieldEvent(on, 'checkbox'))
+    })
+  }
+  if (type === 'textarea') return React.createElement(Textarea, next)
+  return React.createElement(Input, next)
 }
 
 function h(type, props, ...children) {
+  if (type === 'select' || type === 'input' || type === 'textarea') return control(type, props || {}, children)
   if (typeof type === 'string' && props) {
     const next = { ...props }
     let style = props.className ? toStyle(props.className) : {}
-    if (type === 'input' || type === 'select' || type === 'textarea') {
-      if (props.type !== 'checkbox') style = { ...FIELD, ...style }
-    }
-    if (type === 'button' && !props.style) style = { cursor: 'pointer', background: 'transparent', color: 'inherit', ...style }
+    if (type === 'button' && !props.style) style = { cursor: 'pointer', background: 'transparent', color: 'inherit', border: 0, ...style }
     delete next.className
     next.style = { ...style, ...(props.style || {}) }
     return React.createElement(type, next, ...children)
   }
   return React.createElement(type, props, ...children)
+}
+
+// Ligne de réglage native (libellé et description à gauche, champ à droite ou dessous).
+function SettingRow(props) {
+  return React.createElement(ListRow, {
+    title: props.label,
+    description: props.help || undefined,
+    hint: props.hint || undefined,
+    action: props.wide ? undefined : props.control,
+    below: props.wide ? h('div', { style: { marginTop: '0.5rem' } }, props.control) : undefined,
+    wide: props.wide
+  })
+}
+
+function useLang() {
+  const i18n = useI18n()
+  return (i18n && i18n.locale) || 'en'
 }
 
 function Card(props) {
@@ -169,6 +249,8 @@ function SmallBadge(props) {
   return React.createElement(Badge, { variant: 'muted' }, props.children)
 }
 
+/*@@I18N@@*/
+
 /*@@CORE@@*/
 
 function makeUI(ctx, { inlineSettings }) {
@@ -176,6 +258,9 @@ function makeUI(ctx, { inlineSettings }) {
     React,
     h,
     components: { Card, CardHeader, CardTitle, CardContent, Badge: SmallBadge },
+    messages: WM_EN,
+    useLang,
+    SettingRow: inlineSettings ? SettingRow : null,
     button(props, active, children) {
       const p = { ...props, size: 'sm', variant: active ? 'secondary' : 'outline' }
       delete p.className

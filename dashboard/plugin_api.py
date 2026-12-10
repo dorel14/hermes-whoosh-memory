@@ -34,7 +34,7 @@ import threading
 from pathlib import Path
 from typing import Any, Optional
 
-from fastapi import APIRouter, Body, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -70,6 +70,30 @@ def _progress_mod():
     return importlib.import_module(f"{_PKG}.progress")
 
 
+def _i18n():
+    _engine()
+    return importlib.import_module(f"{_PKG}.i18n")
+
+
+#: Langue de la requête (paramètre ``lang`` envoyé par la page) : libellés et messages.
+_LANG: contextvars.ContextVar[str] = contextvars.ContextVar("whoosh_memory_lang", default="fr")
+
+
+async def _request_lang(lang: str = Query("")) -> None:
+    # Dépendance asynchrone : elle s'exécute dans le contexte de la requête, que les routes
+    # ``def`` (lancées dans un thread avec une copie de ce contexte) voient ensuite.
+    _LANG.set(lang or _i18n().hermes_language(_home()))
+
+
+def _t(message: str) -> str:
+    """Message traduit dans la langue de la requête."""
+    return _i18n().tr_message(message, _LANG.get())
+
+
+def _http(status_code: int, message: str) -> HTTPException:
+    return HTTPException(status_code, _t(message))
+
+
 def _provider():
     _engine()
     module = importlib.import_module(f"{_PKG}.provider")
@@ -93,14 +117,14 @@ def _coerce(field: dict[str, Any], value: Any) -> Any:
             number = int(value) if kind == "integer" else float(value)
             low, high = field.get("minimum"), field.get("maximum")
             if (low is not None and number < low) or (high is not None and number > high):
-                raise HTTPException(400, f"{key} : hors des bornes [{low}, {high}]")
+                raise _http(400, f"{key} : hors des bornes [{low}, {high}]")
             return number
     except (TypeError, ValueError) as exc:
-        raise HTTPException(400, f"{key} : valeur invalide {value!r}") from exc
+        raise _http(400, f"{key} : valeur invalide {value!r}") from exc
     text = "" if value is None else str(value)
     choices = field.get("choices")
     if choices and text not in [str(c) for c in choices]:
-        raise HTTPException(400, f"{key} : valeur hors liste ({', '.join(map(str, choices))})")
+        raise _http(400, f"{key} : valeur hors liste ({', '.join(map(str, choices))})")
     return text
 
 
@@ -180,13 +204,11 @@ def _inside(path: Path, roots: list[Path]) -> bool:
 def _resolve(raw: str, roots: list[Path]) -> Path:
     path = Path(os.path.realpath(os.path.expanduser(raw.strip())))
     if not _inside(path, roots):
-        raise HTTPException(
-            403, "chemin hors des racines autorisées (réglage collections_allowed_roots)"
-        )
+        raise _http(403, "chemin hors des racines autorisées (réglage collections_allowed_roots)")
     return path
 
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(_request_lang)])
 
 _MAX_ENTRIES = 5000
 _jobs: dict[str, threading.Thread] = {}
@@ -203,14 +225,14 @@ def browse(path: str = Query(default="")) -> dict[str, Any]:
         ], "images": 0, "sample": []}
     folder = _resolve(path, roots)
     if not folder.is_dir():
-        raise HTTPException(404, "dossier introuvable")
+        raise _http(404, "dossier introuvable")
     exts = set(photo_index.PHOTO_EXTENSIONS)
     dirs: list[dict[str, Any]] = []
     images: list[str] = []
     try:
         entries = sorted(os.scandir(folder), key=lambda e: e.name.lower())
     except OSError as exc:
-        raise HTTPException(403, f"lecture impossible : {exc}") from exc
+        raise _http(403, f"lecture impossible : {exc}") from exc
     for entry in entries[:_MAX_ENTRIES]:
         if entry.name.startswith("."):
             continue
@@ -246,11 +268,29 @@ def status() -> dict[str, Any]:
         "indexes": {
             "memory": _doc_count(data / "index"),
             "skills": _doc_count(data / "skills"),
-            "veille": _doc_count(data / "veille"),
+            "veille": _veille_count(),
         },
         "jobs": jobs,
-        "codemode": _codemode_status(),
+        "codemode": _localized_codemode(_codemode_status()),
     }
+
+
+def _veille_count() -> Optional[int]:
+    """Fiches de toutes les collections de veille (la veille n'est plus un index à part)."""
+    try:
+        colls, _cfg = _collections()
+        counts = [_doc_count(colls.base_dir / n) for n in colls.names()
+                  if colls.get(n).get("kind") == "veille"]
+    except Exception:
+        return None
+    counts = [c for c in counts if c is not None]
+    return sum(counts) if counts else None
+
+
+def _localized_codemode(status: dict[str, Any]) -> dict[str, Any]:
+    if status.get("hint"):
+        status = {**status, "hint": _t(status["hint"])}
+    return status
 
 
 @router.post("/codemode/connect")
@@ -258,18 +298,18 @@ def codemode_connect() -> dict[str, Any]:
     """Ajoute les outils whoosh-memory à ``extra_tools`` de codemode (s'il est activé)."""
     status = _codemode_status()
     if not status.get("enabled"):
-        raise HTTPException(400, status.get("hint") or "codemode n'est pas activé")
+        raise _http(400, status.get("hint") or "codemode n'est pas activé")
     if status.get("restart_required"):
-        raise HTTPException(409, status.get("hint") or "redémarrer Hermes")
+        raise _http(409, status.get("hint") or "redémarrer Hermes")
     result = _code_tools().connect_codemode(status)
     if result.get("error"):
-        raise HTTPException(400, result.get("hint") or result["error"])
+        raise _http(400, result.get("hint") or result["error"])
     return result
 
 
 @router.get("/settings")
 def get_settings() -> dict[str, Any]:
-    sections = _provider().tab_settings_schema()
+    sections = _provider().tab_settings_schema(_LANG.get())
     config = _config()
     values: dict[str, Any] = {}
     secrets: dict[str, bool] = {}
@@ -294,16 +334,14 @@ def put_settings(body: dict = Body(...)) -> dict[str, Any]:
     secrets = body.get("secrets") or {}
     clear = body.get("clear_secrets") or []
     if not isinstance(values, dict) or not isinstance(secrets, dict) or not isinstance(clear, list):
-        raise HTTPException(400, "values et secrets sont des objets, clear_secrets une liste")
+        raise _http(400, "values et secrets sont des objets, clear_secrets une liste")
     unknown = sorted((set(values) | set(secrets) | set(clear)) - set(fields))
     if unknown:
-        raise HTTPException(
-            400, f"réglage(s) inconnu(s) ou hors de l'onglet : {', '.join(unknown)}"
-        )
+        raise _http(400, f"réglage(s) inconnu(s) ou hors de l'onglet : {', '.join(unknown)}")
     plain = {}
     for key, value in values.items():
         if fields[key].get("secret"):
-            raise HTTPException(400, f"{key} est un secret : le passer dans secrets")
+            raise _http(400, f"{key} est un secret : le passer dans secrets")
         plain[key] = _coerce(fields[key], value)
     if plain:
         provider.save_config(plain, str(_home()))
@@ -314,7 +352,7 @@ def put_settings(body: dict = Body(...)) -> dict[str, Any]:
         for key, value in secrets.items():
             field = fields[key]
             if not field.get("secret") or not field.get("env_var"):
-                raise HTTPException(400, f"{key} n'est pas un secret")
+                raise _http(400, f"{key} n'est pas un secret")
             if str(value).strip():
                 hermes_config.save_env_value(field["env_var"], str(value).strip())
                 changed_secrets.append(key)
@@ -324,15 +362,15 @@ def put_settings(body: dict = Body(...)) -> dict[str, Any]:
                 hermes_config.remove_env_value(field["env_var"])
                 changed_secrets.append(key)
     return {"saved": sorted(plain), "secrets": changed_secrets,
-            "note": "Appliqué aux scans lancés depuis l'onglet ; l'agent les prend à sa "
-                    "prochaine session."}
+            "note": _t("Appliqué aux scans lancés depuis l'onglet ; l'agent les prend à sa "
+                       "prochaine session.")}
 
 
 def _thumb_file(path: str) -> Path:
     _c, _cfg, _j, photo_index = _engine()
     file = _resolve(path, _roots(_config()))
     if file.suffix.lower() not in photo_index.PHOTO_EXTENSIONS or not file.is_file():
-        raise HTTPException(404, "image introuvable")
+        raise _http(404, "image introuvable")
     return file
 
 
@@ -387,13 +425,17 @@ def list_collections() -> dict[str, Any]:
     return {
         "collections": [_summary(colls, n) for n in colls.names()],
         "veille_defaults": sys.modules[f"{_PKG}.collections"].VEILLE_DEFAULTS,
+        "veille_fields": [
+            {"name": n, "type": _t(t), "filled_by": _t(by), "description": _t(d)}
+            for n, t, by, d in importlib.import_module(f"{_PKG}.veille_index").RECORD_FIELDS
+        ],
         "vision_backend": str(config.get("vision_backend") or "none"),
         "photos_batch_size": int(config.get("photos_batch_size", 200)),
     }
 
 
 def _error(exc: Exception) -> HTTPException:
-    return HTTPException(400, str(exc))
+    return _http(400, str(exc))
 
 
 @router.post("/collections")
@@ -403,7 +445,7 @@ def create_collection(body: dict = Body(...)) -> dict[str, Any]:
     photo_schema = body.get("photo_schema")
     kind = str(body.get("kind") or "files")
     if kind == "photos" and not photo_schema:
-        raise HTTPException(400, "photo_schema est obligatoire pour une collection de photos")
+        raise _http(400, "photo_schema est obligatoire pour une collection de photos")
     try:
         return colls.create(
             str(body.get("name") or ""),
@@ -450,7 +492,7 @@ def update_collection(name: str, body: dict = Body(...)) -> dict[str, Any]:
 @router.delete("/collections/{name}")
 def drop_collection(name: str, confirm: str = Query(default="")) -> dict[str, Any]:
     if confirm != name:
-        raise HTTPException(400, "confirmation requise : confirm doit être égal au nom")
+        raise _http(400, "confirmation requise : confirm doit être égal au nom")
     colls, _config_values = _collections()
     collections_mod = sys.modules[f"{_PKG}.collections"]
     try:
@@ -478,7 +520,7 @@ def index_collection(name: str, body: dict = Body(default={})) -> dict[str, Any]
     try:
         entry = colls.get(name)
     except collections_mod.CollectionError as exc:
-        raise HTTPException(404, str(exc)) from exc
+        raise _http(404, str(exc)) from exc
     full = bool(body.get("full", False))
     limit = body.get("limit")
     notes: list[str] = []
@@ -489,7 +531,7 @@ def index_collection(name: str, body: dict = Body(default={})) -> dict[str, Any]
     with _jobs_lock:
         job = _jobs.get(key)
         if job is not None and job.is_alive():
-            return {"running": True, "hint": "un passage est déjà en cours"}
+            return {"running": True, "hint": _t("un passage est déjà en cours")}
 
         def run() -> None:
             try:
@@ -504,4 +546,4 @@ def index_collection(name: str, body: dict = Body(default={})) -> dict[str, Any]
                                name=f"whoosh-memory-dash-{name}", daemon=True)
         _jobs[key] = job
         job.start()
-    return {"queued": True, "notes": notes}
+    return {"queued": True, "notes": [_t(n) for n in notes]}

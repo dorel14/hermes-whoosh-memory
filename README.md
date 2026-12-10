@@ -15,7 +15,8 @@ appel réseau (voir « Transparence » pour les options qui en font).
 **English summary.** Local memory provider for Hermes Agent built on whoosh-ng: it indexes conversation
 turns, `MEMORY.md` / `USER.md` writes and agent notes, plus optional indexes for skills, saved web
 research ("veille"), folders of files and photo folders described by a vision model, with a page in the Hermes Webapp / Desktop (and the legacy dashboard).
-The UI, tool descriptions and bundled agent skills are in French.
+The web UI and the settings follow Hermes' language (French or English; English for any other
+language). Tool descriptions and bundled agent skills are in French.
 
 | What | When | Details |
 |---|---|---|
@@ -369,7 +370,15 @@ Contenu de la page :
   collections (racines autorisées, contextes d'agent gestionnaires). Ces réglages ne sont pas dans
   Configuration › Mémoire ; les clés d'API sont enregistrées dans le `.env` du profil, jamais dans
   `config.json` ;
+- pour une collection de veille, le formulaire montre la fiche enregistrée pour chaque source (champs
+  remplis par l'agent et champs tenus à jour automatiquement) ;
 - une bulle d'aide (« ? » ou survol) sur chaque champ et chaque bouton.
+
+**Langue** : la page suit la langue choisie dans Hermes (Paramètres › Apparence du Webapp et de
+Desktop ; navigateur pour l'ancien dashboard), en français ou en anglais (anglais pour toute autre
+langue). Les libellés de Configuration › Mémoire suivent `display.language` de Hermes. Les textes de
+l'interface sont dans `ui/core.js` (français) et `ui/i18n_en.js` (anglais), ceux renvoyés par le
+serveur dans `whoosh_memory/i18n.py` ; un test vérifie que tout texte a sa traduction.
 
 **Activer l'interface**
 
@@ -389,8 +398,12 @@ autorisées. Les indexations lancées depuis la page tournent en arrière-plan p
 
 ## Backend vision (pour les photos)
 
-Le modèle qui décrit les photos se choisit avec `vision_backend`, dans la section **Réglages** de
-la page Whoosh Memory (Paramètres › Plugins › Whoosh Memory dans le Webapp et Desktop). Les champs qui ne concernent pas le backend choisi sont masqués.
+Le modèle qui décrit les photos se choisit avec `vision_backend`, dans **Paramètres › Plugins ›
+Whoosh Memory** (Webapp, Hermes Desktop) ou la section **Réglages** de l'onglet de l'ancien dashboard.
+Seuls les champs utiles au choix en cours s'affichent : avec un serveur MCP déclaré dans Hermes, la
+page indique l'URL, le transport et les en-têtes repris et ne demande aucune authentification ; les
+champs d'authentification n'apparaissent qu'en saisie manuelle ou pour une API OpenAI, et seulement
+ceux du mode choisi.
 
 | `vision_backend` | Quoi | Réglages |
 |---|---|---|

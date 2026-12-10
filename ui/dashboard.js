@@ -11,11 +11,18 @@
   var C = SDK.components || {};
   var Button = C.Button || "button";
 
+  /*@@I18N@@*/
+
   /*@@CORE@@*/
 
   var ui = createWhooshMemoryUI({
     React: React,
     h: React.createElement,
+    messages: WM_EN,
+    // L'ancien dashboard n'expose pas sa langue : celle du navigateur.
+    useLang: function () {
+      return navigator.language || document.documentElement.lang || "en";
+    },
     components: {
       Card: C.Card || "div",
       CardHeader: C.CardHeader || "div",
