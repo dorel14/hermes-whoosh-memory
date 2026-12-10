@@ -358,6 +358,8 @@ var WM_EN = {
   "minuscules, chiffres, - ou _": "lowercase, digits, - or _",
   "Mise à jour en direct pendant un travail (relevé toutes les 3 s en secours).": "Live updates while a job runs (checked every 3 s as a fallback).",
   "Mise à jour toutes les 1,5 s pendant un travail.": "Updated every 1.5 s while a job runs.",
+  "Modifications annulées.": "Changes discarded.",
+  "Modifications non enregistrées.": "Unsaved changes.",
   "Modifier": "Edit",
   "Modifier « {0} »": "Edit \"{0}\"",
   "Modèle de vision : {0}": "Vision model: {0}",
@@ -1167,18 +1169,26 @@ function createWhooshMemoryUI(env) {
             onChange: function (v) {
               if (f.secret) { var s2 = Object.assign({}, secrets); s2[f.key] = v; setSecrets(s2); }
               else { var v2 = Object.assign({}, values); v2[f.key] = v; setValues(v2); }
+              setMsg("");
             },
             onClear: function () { save(f.key); }
           });
         });
     }
 
+    // Modifications en cours : Annuler et Enregistrer ne servent qu'à ce moment-là.
+    var dirty = shown.some(function (section) {
+      return section.fields.some(function (f) {
+        return f.secret ? !!secrets[f.key] : values[f.key] !== data.values[f.key];
+      });
+    });
+    var status = msg || (dirty ? T("Modifications non enregistrées.") : "");
     var actions = h("div", { className: "flex items-center justify-end gap-2" },
-      msg ? h("span", { className: "flex-1 text-sm text-muted-foreground" }, msg) : null,
-      h(Btn, { help: T("Revenir aux valeurs enregistrées."), onClick: function () {
-        setValues(Object.assign({}, data.values)); setSecrets({}); setMsg(""); } }, T("Annuler")),
+      status ? h("span", { className: "flex-1 text-sm text-muted-foreground" }, status) : null,
+      h(Btn, { help: T("Revenir aux valeurs enregistrées."), disabled: !dirty || busy, onClick: function () {
+        setValues(Object.assign({}, data.values)); setSecrets({}); setMsg(T("Modifications annulées.")); } }, T("Annuler")),
       h(Btn, { help: stacked ? T("Enregistrer les réglages.") : T("Enregistrer les réglages de cette section."),
-        disabled: busy, onClick: function () { save(null); } }, busy ? "…" : T("Enregistrer")));
+        disabled: !dirty || busy, onClick: function () { save(null); } }, busy ? "…" : T("Enregistrer")));
 
     if (stacked) {
       return h("div", { className: "flex flex-col gap-6" },
