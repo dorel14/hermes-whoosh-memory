@@ -110,8 +110,11 @@ et les tags, puis les titres de section, puis le texte, et renvoie un résultat 
 
 - Les répertoires sont ceux de Hermes (`skills/` du profil et `skills.external_dirs`), et les
   skills désactivés sont exclus.
-- L'index est mis à jour en incrémental, au démarrage puis avant une recherche (au plus toutes
-  les 5 s) : un skill ajouté, modifié ou supprimé est pris en compte sans redémarrage.
+- L'index est mis à jour en incrémental, sans redémarrage : au début de chaque conversation, avant
+  une recherche (au plus toutes les 5 s), à l'ouverture de la page Whoosh Memory (au plus une fois par
+  minute) et avec ses boutons **Mettre à jour les skills** et **Reconstruire**. Le chargement du
+  plugin par la passerelle ne lance rien : avant la première conversation ou la première ouverture de
+  la page, l'index n'existe pas encore.
 - Ces résultats ne sont jamais injectés automatiquement : Hermes a déjà la liste des skills dans son
   prompt, et l'outil sert à trouver le bon skill et la bonne section, à charger ensuite avec `skill_view`.
 
@@ -232,9 +235,12 @@ toolset `memory` activé** pour que les outils du plugin lui soient proposés. E
 
 ## Skills fournis
 
-Le plugin livre six skills à l'agent (en lecture seule, non copiés dans `~/.hermes/skills/`). Ils
-apparaissent dans la liste des skills tant que le plugin est actif et se chargent avec
-`skill_view(name="whoosh-memory:<nom>")` :
+Le plugin livre sept skills à l'agent (en lecture seule, non copiés dans `~/.hermes/skills/`) quand
+whoosh-memory est le fournisseur de mémoire actif (`memory.provider`). L'agent les voit dans sa liste
+de skills (`<available_skills>` du prompt, `skills_list`) et les charge avec
+`skill_view(name="whoosh-memory:<nom>")`. Ils n'apparaissent pas dans la page **Skills** du Webapp
+ni de Desktop : comme pour tout plugin, Hermes n'y liste que les skills installés sur le disque.
+`code-mode` n'est proposé que si le plugin codemode est activé.
 
 | Skill | Rôle |
 |---|---|

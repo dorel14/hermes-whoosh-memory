@@ -100,6 +100,7 @@
     "indexation en cours…": "indexing…",
     "Indexation lancée.": "Indexing started.",
     "Indexations": "Indexing",
+    "Indexe les skills ajoutés ou modifiés depuis le dernier passage. Fait aussi automatiquement à l'ouverture de cette page et au début de chaque conversation.": "Indexes skills added or changed since the last run. Also done automatically when this page opens and at the start of each conversation.",
     "Indexer": "Index",
     "Indexer les nouveautés : seules les images ou fichiers nouveaux ou modifiés sont traités ; les photos déjà décrites viennent du cache.": "Index what is new: only new or changed images or files are processed; photos already described come from the cache.",
     "Injecte les fiches récentes les plus proches du message dans le contexte de l'agent, sans qu'il ait à chercher. Coûte des tokens à chaque tour.": "Injects the recent entries closest to the message into the agent's context, without it having to search. Costs tokens on every turn.",
@@ -115,6 +116,7 @@
     "Limite le rappel automatique aux fiches récentes.": "Limits the automatic recall to recent entries.",
     "lot par défaut : {0} images": "default batch: {0} images",
     "Masquer l'aperçu": "Hide the preview",
+    "Mettre à jour les skills": "Update skills",
     "minuscules, chiffres, - ou _": "lowercase, digits, - or _",
     "Mise à jour en direct pendant un travail (relevé toutes les 3 s en secours).": "Live updates while a job runs (checked every 3 s as a fallback).",
     "Mise à jour toutes les 1,5 s pendant un travail.": "Updated every 1.5 s while a job runs.",
@@ -147,6 +149,7 @@
     "Racines": "Roots",
     "Racines autorisées (HERMES_HOME et collections_allowed_roots).": "Allowed roots (HERMES_HOME and collections_allowed_roots).",
     "Rappel automatique avant chaque tour": "Automatic recall before each turn",
+    "Reconstruire": "Rebuild",
     "Remonter d'un dossier.": "Go up one folder.",
     "Rempli par": "Filled by",
     "Repris de Hermes : {0} ({1}){2}. Rien à ressaisir ici.": "Taken from Hermes: {0} ({1}){2}. Nothing to enter again here.",
@@ -179,6 +182,7 @@
     "veille": "research",
     "Veille (sources web enregistrées par l'agent)": "Research (web sources saved by the agent)",
     "vide : réglage photos_batch_size": "empty: photos_batch_size setting",
+    "Vide l'index des skills et réindexe tous les skills.": "Empties the skills index and reindexes every skill.",
     "Vider l'index et tout réindexer. Pour les photos, les descriptions en cache sont réutilisées (pas de nouvel appel au modèle si les champs et la consigne n'ont pas changé).": "Empty the index and reindex everything. For photos, cached descriptions are reused (no new model call if the fields and instructions have not changed).",
     "Visibilité": "Visibility",
     "{0} (documents)": "{0} (documents)",
@@ -357,6 +361,8 @@
       purge: "Supprime les fiches plus anciennes que l'âge maximal de la collection (fait aussi au démarrage de l'agent).",
       settings: "Réglages propres à whoosh-memory : modèle de vision des photos et règles des collections. Les réglages de la mémoire elle-même (rappel, skills, admins) restent dans Configuration › Mémoire. Les scans lancés ici les appliquent tout de suite ; l'agent les prend à sa prochaine session.",
       secret_clear: "Supprime le secret du .env du profil.",
+      skills_update: "Indexe les skills ajoutés ou modifiés depuis le dernier passage. Fait aussi automatiquement à l'ouverture de cette page et au début de chaque conversation.",
+      skills_rebuild: "Vide l'index des skills et réindexe tous les skills.",
       veille_schema: "Le schéma est le même pour toutes les collections de veille : l'agent remplit les champs « agent » avec whoosh_veille_add, les autres sont tenus à jour automatiquement. La recherche porte sur le titre, le résumé, les points clés et les thèmes.",
       secret: "Secret rangé dans le .env du profil par Hermes ; jamais affiché ici."
     };
@@ -728,9 +734,20 @@
         return j.state !== "done" || Date.now() / 1000 - (j.updated_at || 0) < 86400;
       }) : [];
       function count(v) { return v === null || v === undefined ? "—" : String(v); }
+      var _k = useState(""), skillsMsg = _k[0], setSkillsMsg = _k[1];
+      function indexSkills(full) {
+        setSkillsMsg("");
+        api("/skills/index", "POST", { full: !!full })
+          .then(function (r) { setSkillsMsg(r.running ? T("Un passage est déjà en cours.") : ""); load(); })
+          .catch(function (e) { setSkillsMsg(errText(e)); });
+      }
       return h(Card, null,
-        h(CardHeader, null, h(CardTitle, { className: "flex items-center" }, T("Indexations"),
-          h(Help, { text: HELP.indexing }))),
+        h(CardHeader, null, h("div", { className: "flex flex-wrap items-center justify-between gap-2" },
+          h(CardTitle, { className: "flex items-center" }, T("Indexations"), h(Help, { text: HELP.indexing })),
+          h("div", { className: "flex flex-wrap items-center gap-2" },
+            h(Btn, { help: HELP.skills_update, onClick: function () { indexSkills(false); } }, T("Mettre à jour les skills")),
+            h(Btn, { help: HELP.skills_rebuild, onClick: function () { indexSkills(true); } }, T("Reconstruire")))),
+          skillsMsg ? h("div", { className: "text-xs text-muted-foreground" }, skillsMsg) : null),
         h(CardContent, { className: "flex flex-col gap-4" },
           error ? h("div", { className: "text-sm text-destructive" }, error) : null,
           data ? h("div", { className: "grid grid-cols-3 gap-2 text-center" },

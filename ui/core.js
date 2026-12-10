@@ -152,6 +152,8 @@ function createWhooshMemoryUI(env) {
     purge: "Supprime les fiches plus anciennes que l'âge maximal de la collection (fait aussi au démarrage de l'agent).",
     settings: "Réglages propres à whoosh-memory : modèle de vision des photos et règles des collections. Les réglages de la mémoire elle-même (rappel, skills, admins) restent dans Configuration › Mémoire. Les scans lancés ici les appliquent tout de suite ; l'agent les prend à sa prochaine session.",
     secret_clear: "Supprime le secret du .env du profil.",
+    skills_update: "Indexe les skills ajoutés ou modifiés depuis le dernier passage. Fait aussi automatiquement à l'ouverture de cette page et au début de chaque conversation.",
+    skills_rebuild: "Vide l'index des skills et réindexe tous les skills.",
     veille_schema: "Le schéma est le même pour toutes les collections de veille : l'agent remplit les champs « agent » avec whoosh_veille_add, les autres sont tenus à jour automatiquement. La recherche porte sur le titre, le résumé, les points clés et les thèmes.",
     secret: "Secret rangé dans le .env du profil par Hermes ; jamais affiché ici."
   };
@@ -523,9 +525,20 @@ function createWhooshMemoryUI(env) {
       return j.state !== "done" || Date.now() / 1000 - (j.updated_at || 0) < 86400;
     }) : [];
     function count(v) { return v === null || v === undefined ? "—" : String(v); }
+    var _k = useState(""), skillsMsg = _k[0], setSkillsMsg = _k[1];
+    function indexSkills(full) {
+      setSkillsMsg("");
+      api("/skills/index", "POST", { full: !!full })
+        .then(function (r) { setSkillsMsg(r.running ? T("Un passage est déjà en cours.") : ""); load(); })
+        .catch(function (e) { setSkillsMsg(errText(e)); });
+    }
     return h(Card, null,
-      h(CardHeader, null, h(CardTitle, { className: "flex items-center" }, T("Indexations"),
-        h(Help, { text: HELP.indexing }))),
+      h(CardHeader, null, h("div", { className: "flex flex-wrap items-center justify-between gap-2" },
+        h(CardTitle, { className: "flex items-center" }, T("Indexations"), h(Help, { text: HELP.indexing })),
+        h("div", { className: "flex flex-wrap items-center gap-2" },
+          h(Btn, { help: HELP.skills_update, onClick: function () { indexSkills(false); } }, T("Mettre à jour les skills")),
+          h(Btn, { help: HELP.skills_rebuild, onClick: function () { indexSkills(true); } }, T("Reconstruire")))),
+        skillsMsg ? h("div", { className: "text-xs text-muted-foreground" }, skillsMsg) : null),
       h(CardContent, { className: "flex flex-col gap-4" },
         error ? h("div", { className: "text-sm text-destructive" }, error) : null,
         data ? h("div", { className: "grid grid-cols-3 gap-2 text-center" },

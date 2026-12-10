@@ -28,14 +28,18 @@ from __future__ import annotations
 import contextvars
 import importlib
 import importlib.util
+import logging
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
+
+logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[1]
 _PKG = "whoosh_memory_dashboard"
@@ -258,6 +262,7 @@ def browse(path: str = Query(default="")) -> dict[str, Any]:
 
 @router.get("/status")
 def status() -> dict[str, Any]:
+    _maybe_scan_skills()
     data = _data_dir()
     jobs = _progress_mod().read_all(data)
     for job in jobs:
@@ -291,6 +296,78 @@ def _localized_codemode(status: dict[str, Any]) -> dict[str, Any]:
     if status.get("hint"):
         status = {**status, "hint": _t(status["hint"])}
     return status
+
+
+# -- index des skills ---------------------------------------------------------------
+# L'agent met l'index des skills à jour au début d'une conversation et avant ses recherches.
+# La page le fait aussi : à l'ouverture (au plus une fois par minute, rien d'écrit si rien n'a
+# changé) et avec le bouton « Mettre à jour les skills » (avancement toujours affiché).
+
+_SKILLS_RECHECK = 60.0
+_skills_checked: dict[str, float] = {}
+
+
+def _skills_index():
+    _engine()
+    module = importlib.import_module(f"{_PKG}.skills_index")
+    config = _config()
+    home = _home()
+    return module.SkillsIndex(
+        _data_dir() / "skills",
+        module.default_skills_dirs(home),
+        disabled=module.default_disabled_skills,
+        max_file_kb=int(config.get("skills_max_file_kb", 256)),
+    )
+
+
+def _start_skills_scan(*, full: bool, announce: bool) -> bool:
+    """Lance le scan des skills en arrière-plan ; ``False`` s'il tourne déjà ou est désactivé."""
+    if not _config().get("skills_index", True):
+        return False
+    key = f"{_home()}:skills"
+    progress = _progress_mod().Progress(_data_dir(), "skills", "Index des skills")
+
+    def run() -> None:
+        try:
+            stats = _skills_index().scan(full=full, progress=progress)
+            if announce and progress.state.get("state") == "idle":
+                progress.start(0, unit="skills")  # rien n'avait changé : le dire quand même
+                progress.finish(stats)
+        except Exception as exc:  # index tenu par l'agent, whoosh-ng absent…
+            logger.info("whoosh-memory: index des skills non mis à jour depuis la page: %s", exc)
+            if announce:
+                progress.fail(str(exc))
+
+    with _jobs_lock:
+        job = _jobs.get(key)
+        if job is not None and job.is_alive():
+            return False
+        _skills_checked[key] = time.monotonic()
+        job = threading.Thread(target=contextvars.copy_context().run, args=(run,),
+                               name="whoosh-memory-dash-skills", daemon=True)
+        _jobs[key] = job
+        job.start()
+    return True
+
+
+def _maybe_scan_skills() -> None:
+    """À l'ouverture de la page : index absent, ou vérifié il y a plus d'une minute."""
+    key = f"{_home()}:skills"
+    missing = _doc_count(_data_dir() / "skills") is None
+    if missing or time.monotonic() - _skills_checked.get(key, 0.0) > _SKILLS_RECHECK:
+        try:
+            _start_skills_scan(full=False, announce=missing)
+        except Exception as exc:
+            logger.debug("whoosh-memory: scan des skills non lancé: %s", exc)
+
+
+@router.post("/skills/index")
+def index_skills(body: dict = Body(default={})) -> dict[str, Any]:
+    """Met l'index des skills à jour (``{"full": true}`` : tout reconstruire)."""
+    if not _config().get("skills_index", True):
+        raise _http(400, "l'index des skills est désactivé (réglage skills_index)")
+    started = _start_skills_scan(full=bool(body.get("full")), announce=True)
+    return {"queued": started, "running": not started}
 
 
 @router.post("/codemode/connect")
