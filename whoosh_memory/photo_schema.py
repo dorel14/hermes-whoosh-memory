@@ -149,44 +149,44 @@ def schema_hash(fields: list[PhotoField]) -> str:
 PROMPT_MODES = ("complete", "replace")
 
 
-def build_prompt(fields: list[PhotoField], instructions: str = "", mode: str = "complete") -> str:
+def build_prompt(fields: list[PhotoField], instructions: str = "", mode: str = "complete",
+                 language: str = "French") -> str:
     """Consigne envoyée au modèle de vision.
 
     ``instructions`` : consigne propre à la collection. ``mode="complete"`` (défaut) la place
     avant les consignes générées pour les champs ; ``mode="replace"`` l'envoie seule (utile pour
     un petit modèle comme moondream, qui répond en texte libre : la réponse va alors dans le champ
-    « description… »). Le marqueur ``{champs}`` dans la consigne est remplacé par la liste des
-    champs.
+    « description… »). Les marqueurs ``{fields}`` et ``{champs}`` de la consigne sont remplacés par
+    la liste des champs. ``language`` : langue des valeurs écrites par le modèle (ex. « French »).
     """
     instructions = (instructions or "").strip()
     names = ", ".join(f.name for f in fields)
+    instructions = instructions.replace("{fields}", names).replace("{champs}", names)
     if instructions and mode == "replace":
-        return instructions.replace("{champs}", names)
-    generated = _field_prompt(fields)
+        return instructions
+    generated = _field_prompt(fields, language)
     if not instructions:
         return generated
-    return instructions.replace("{champs}", names) + "\n\n" + generated
+    return instructions + "\n\n" + generated
 
 
-def _field_prompt(fields: list[PhotoField]) -> str:
+def _field_prompt(fields: list[PhotoField], language: str = "French") -> str:
     lines = [
-        "Décris cette image pour l'indexer. Réponds UNIQUEMENT par un objet JSON, en français, "
-        "avec exactement ces clés :",
+        "Describe this image for indexing. Answer ONLY with a JSON object with exactly these "
+        f"keys; write the text values in {language or 'French'}:",
     ]
     for f in fields:
         if f.type == "choice":
-            rule = "une seule valeur parmi : " + " | ".join(f.values)
+            rule = "exactly one value among: " + " | ".join(f.values)
         elif f.type == "keywords":
-            rule = "liste de 3 à 12 mots-clés courts"
+            rule = "list of 3 to 12 short keywords"
         elif f.type == "number":
-            rule = "nombre"
+            rule = "number"
         else:
-            rule = "texte court"
+            rule = "short text"
         hint = f" — {f.description}" if f.description else ""
         lines.append(f'- "{f.name}" ({rule}){hint}')
-    lines.append(
-        "Si une information n'est pas visible, mets une chaîne vide (ou [] pour une liste)."
-    )
+    lines.append("If something is not visible, use an empty string (or [] for a list).")
     return "\n".join(lines)
 
 

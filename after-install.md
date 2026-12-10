@@ -1,26 +1,27 @@
-## whoosh-memory installé
+## whoosh-memory installed
 
-Mémoire locale de l'agent (conversations, skills, veille, collections de fichiers et de photos), sur
-whoosh-ng.
+Local memory for the agent (conversations, skills, research, collections of files and photos), on
+whoosh-ng. The interface follows Hermes' language (English or French).
 
-**Pour l'utiliser dans ce profil**
+**To use it in this profile**
 
 1. `hermes plugins enable whoosh-memory`
 2. `hermes config set memory.provider whoosh-memory`
-3. Redémarrer la passerelle (`hermes gateway restart`).
-4. Interface : dans le Webapp ou Hermes Desktop, activer la partie interface du plugin dans
-   **Capacités › Plugins** ; le bouton **Whoosh Memory** apparaît dans la barre latérale et les
-   réglages dans **Paramètres › Plugins**. Avec l'ancien dashboard, l'onglet apparaît dans la section
-   « Plugins » après `curl http://127.0.0.1:9119/api/dashboard/plugins/rescan`.
+3. Restart the gateway (`hermes gateway restart`).
+4. Interface: in the Webapp or Hermes Desktop, turn on the plugin's interface in
+   **Capabilities › Plugins**; the **Whoosh Memory** button appears in the sidebar and its settings
+   in **Settings › Plugins**. Opening the page builds the skills index. With the legacy dashboard,
+   the tab appears in the "Plugins" section after
+   `curl http://127.0.0.1:9119/api/dashboard/plugins/rescan`.
 
-Le toolset `memory` doit être actif pour que l'agent reçoive les outils `whoosh_*`.
+The `memory` toolset must be enabled for the agent to get the `whoosh_*` tools.
 
-**Code mode (facultatif, recommandé)**
+**Code mode (optional, recommended)**
 
-Si le plugin **codemode** est activé, whoosh-memory le détecte au démarrage et lui ajoute ses outils de
-recherche (`wm_skill_search`, `wm_collection_search`, `wm_veille_search`, `wm_veille_add`) :
-l'agent peut alors enchaîner appels MCP et recherches dans un seul script et ne renvoyer que le résultat
-(moins de tokens et d'allers-retours).
+If the **codemode** plugin is enabled, whoosh-memory detects it at startup and adds its search tools
+(`wm_skill_search`, `wm_collection_search`, `wm_veille_search`, `wm_veille_add`): the agent can then
+chain MCP calls and searches in a single script and return only the result (fewer tokens and round
+trips).
 
-Sans codemode, tout fonctionne normalement. Pour l'ajouter :
-`hermes plugins install junbo-hh/hermes-codemode --enable`, puis redémarrer Hermes.
+Without codemode, everything works as usual. To add it:
+`hermes plugins install junbo-hh/hermes-codemode --enable`, then restart Hermes.

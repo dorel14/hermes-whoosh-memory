@@ -1,6 +1,6 @@
 ---
 name: memoire
-description: "Retrouver ce qui a été dit ou décidé dans les conversations passées et mémoriser une information durable avec la mémoire locale whoosh-memory."
+description: "Find what was said or decided in past conversations, and remember durable information, with the local whoosh-memory store."
 version: 0.13.0
 author: David Orel (dorel14)
 license: MIT
@@ -10,55 +10,55 @@ metadata:
     related_skills: [whoosh-memory:collections, whoosh-memory:veille, whoosh-memory:diagnostic]
 ---
 
-# Mémoire locale (whoosh-memory)
+# Local memory (whoosh-memory)
 
-La mémoire locale indexe les échanges des conversations, les entrées de `MEMORY.md` / `USER.md` et les
-notes enregistrées avec `whoosh_add`. Avant chaque tour, les extraits les plus proches du message sont
-déjà injectés dans ton contexte (bloc « Souvenirs ») : ne relance pas une recherche pour ce qui y figure.
+The local memory indexes conversation turns, `MEMORY.md` / `USER.md` entries and notes saved with
+`whoosh_add`. Before each turn, the excerpts closest to the message are already injected into your
+context (block "Context recalled from local memory"): do not search again for what is already there.
 
-## Quand chercher
+## When to search
 
-- L'utilisateur fait référence au passé : « comme la dernière fois », « tu te souviens », « ce qu'on a
-  décidé pour… », « le fichier dont je t'ai parlé ».
-- Tu as besoin d'un détail précis (nom, chiffre, commande, date) que le bloc « Souvenirs » ne donne pas.
-- Avant de reposer une question à l'utilisateur sur un sujet déjà traité.
+- The user refers to the past: "like last time", "do you remember", "what we decided about…", "the
+  file I told you about".
+- You need a precise detail (name, number, command, date) that the recalled block does not give.
+- Before asking the user again about something already discussed.
 
-Ne cherche pas pour une question générale qui ne dépend pas de l'historique.
+Do not search for a general question that does not depend on the history.
 
-## Procédure
+## Procedure
 
-1. **Chercher** : `whoosh_search(query="mots précis du sujet", limit=5)`.
-   - Utilise des mots qui figureraient dans le texte d'origine (noms propres, termes techniques), pas
-     une question entière.
-   - Filtres : `platform="telegram"`, `author="david"` (identifiant ou nom), `since="2026-11-01"`,
-     `until="2026-11-30"`, `this_chat=true` (seulement cette conversation).
-   - Pas de résultat : reformule une fois avec d'autres mots (synonymes, terme anglais), élargis la
-     période, puis dis honnêtement que tu ne retrouves rien.
-2. **Lire** : un résultat est un extrait. Pour le contexte complet, `whoosh_open(id="...")`, puis
-   `offset` pour la suite d'un long document (`max_chars` jusqu'à 20000).
-3. **Répondre** en citant ce que tu as retrouvé (date, conversation) ; distingue ce qui vient de la
-   mémoire de ce que tu déduis.
+1. **Search**: `whoosh_search(query="precise words of the topic", limit=5)`.
+   - Use words that would appear in the original text (proper nouns, technical terms), not a whole
+     question. Search in the language the conversation was held in.
+   - Filters: `platform="telegram"`, `author="david"` (ID or name), `since="2026-11-01"`,
+     `until="2026-11-30"`, `this_chat=true` (this conversation only).
+   - No result: rephrase once with other words (synonyms, the term in another language), widen the
+     period, then say honestly that you cannot find it.
+2. **Read**: a result is an excerpt. For the full context, `whoosh_open(id="...")`, then `offset` for
+   the rest of a long document (`max_chars` up to 20000).
+3. **Answer** citing what you found (date, conversation); keep what comes from memory apart from what
+   you infer.
 
-## Mémoriser
+## Remember
 
-- `whoosh_add(title="Décision serveur photos", content="...")` pour une information durable que
-  l'utilisateur te demande de retenir ou qui servira plus tard (décision, réglage, procédure validée).
-- Écris une note autonome : qui, quoi, quand, pourquoi, compréhensible sans la conversation.
-- Les préférences et faits personnels stables vont plutôt dans `MEMORY.md` / `USER.md` (outil mémoire
-  de Hermes) : ils sont indexés automatiquement.
-- Pour un corpus (documents, synthèses d'un sujet), utilise une collection
-  (skill `whoosh-memory:collections`) plutôt que des notes isolées.
+- `whoosh_add(title="Photo server decision", content="...")` for durable information the user asks
+  you to keep or that will be useful later (decision, setting, approved procedure).
+- Write a self-contained note: who, what, when, why, understandable without the conversation.
+- Stable preferences and personal facts rather belong in `MEMORY.md` / `USER.md` (Hermes' memory
+  tool): they are indexed automatically.
+- For a body of content (documents, summaries on a topic), use a collection
+  (skill `whoosh-memory:collections`) rather than separate notes.
 
-## Oublier
+## Forget
 
-`whoosh_forget(id="...")` supprime un document ; `whoosh_forget(path="...")` tous ceux d'un chemin.
-Fais-le quand l'utilisateur demande d'oublier quelque chose, après avoir retrouvé l'id avec
-`whoosh_search`, et confirme ce qui a été supprimé.
+`whoosh_forget(id="...")` deletes a document; `whoosh_forget(path="...")` all documents of a path.
+Do it when the user asks you to forget something, after finding the id with `whoosh_search`, and
+confirm what was deleted.
 
-## Confidentialité (appliquée par le plugin)
+## Privacy (enforced by the plugin)
 
-- Dans une conversation partagée (groupe, canal, fil), tu ne retrouves que ce qui a été dit **dans
-  cette conversation**, même pour un admin : tout le groupe lit ta réponse.
-- En privé, un utilisateur non admin ne retrouve que ses propres échanges ; un admin voit tout.
-- Ne contourne pas ces règles (par exemple en lisant les fichiers d'index) et ne répète pas dans un
-  groupe ce qu'un utilisateur t'a confié en privé.
+- In a shared conversation (group, channel, thread), you only find what was said **in that
+  conversation**, even for an admin: the whole group reads your answer.
+- In a private chat, a non-admin user only finds their own exchanges; an admin sees everything.
+- Do not work around these rules (for instance by reading the index files) and never repeat in a
+  group what a user told you privately.

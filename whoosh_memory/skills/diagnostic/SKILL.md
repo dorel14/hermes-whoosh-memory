@@ -1,6 +1,6 @@
 ---
 name: diagnostic
-description: "Vérifier l'état de whoosh-memory (index, mode dégradé, avancement) et configurer ou dépanner le modèle de vision utilisé pour les photos."
+description: "Check whoosh-memory's state (indexes, degraded mode, progress) and set up or troubleshoot the vision model used for photos."
 version: 0.13.0
 author: David Orel (dorel14)
 license: MIT
@@ -10,54 +10,53 @@ metadata:
     related_skills: [whoosh-memory:photos, whoosh-memory:memoire]
 ---
 
-# Diagnostic et configuration
+# Diagnostics and configuration
 
-## État de la mémoire
+## Memory state
 
-`whoosh_stats` donne le moteur utilisé et le nombre de documents par type.
+`whoosh_stats` gives the engine in use and the number of documents per type.
 
-- `backend: bm25_pure` (ou mention de mode dégradé) : la bibliothèque whoosh-ng n'est pas chargée dans
-  l'environnement de la passerelle. Ne l'installe pas toi-même avec pip dans l'environnement de Hermes :
-  signale-le à l'admin, qui doit désactiver puis réactiver le plugin, ou lancer `hermes pm repair`, puis
-  redémarrer la passerelle.
-- Les outils `whoosh_*` n'existent que si le toolset `memory` est activé et que `memory.provider`
-  vaut `whoosh-memory` pour ce profil. S'ils manquent, dis-le plutôt que de lire les index à la main.
-- L'avancement des indexations (skills, collections, photos) et la taille des index sont visibles dans
-  la page **Whoosh Memory** (barre latérale du Webapp ou de Hermes Desktop, ou section « Plugins » de
-  l'ancien dashboard).
+- `backend: bm25_pure` (or a degraded-mode note): the whoosh-ng library is not loaded in the
+  gateway's environment. Do not install it yourself with pip in Hermes' environment: tell the admin,
+  who must disable then re-enable the plugin, or run `hermes pm repair`, then restart the gateway.
+- The `whoosh_*` tools only exist if the `memory` toolset is enabled and `memory.provider` is
+  `whoosh-memory` for this profile. If they are missing, say so rather than reading the indexes by
+  hand.
+- Indexing progress (skills, collections, photos) and index sizes are shown on the **Whoosh Memory**
+  page (sidebar of the Webapp or Hermes Desktop, or the "Plugins" section of the legacy dashboard).
+  Opening the page also updates the skills index.
+- Tools missing in a chat (Telegram…): by default (`tools_profile = compact`), the diagnostic tools
+  (`whoosh_vision_test`, `whoosh_vision_mcp_list`, `whoosh_reindex`) are only offered in local
+  sessions (CLI, TUI, desktop) and `whoosh_veille_add` only in cron, sub-agents or local sessions.
+  `diagnostic_tools = always` or `tools_profile = full` makes them visible everywhere.
+- `whoosh_stats` contains `codemode`: `enabled`, `restart_required` (codemode enabled but not loaded
+  yet: Hermes must be restarted), missing tools (`missing`) and, if codemode is absent, what
+  installing it would bring (`hint`) — pass it on to the admin, do not install it yourself.
 
-- Outils absents en conversation (Telegram…) : par défaut (`tools_profile = compact`), les outils de
-  diagnostic (`whoosh_vision_test`, `whoosh_vision_mcp_list`, `whoosh_reindex`) ne sont proposés qu'en
-  session locale (CLI, TUI, desktop) et `whoosh_veille_add` qu'en cron, sous-agent ou session locale.
-  `diagnostic_tools = always` ou `tools_profile = full` les rend visibles partout.
+## Vision model
 
-- `whoosh_stats` contient `codemode` : `enabled`, `restart_required` (codemode activé mais pas encore
-  chargé : il faut redémarrer Hermes), outils manquants (`missing`) et, si codemode est
-  absent, ce que son installation apporterait (`hint`) — à transmettre à l'admin, pas à installer
-  toi-même.
+The backend is set in **Settings › Plugins › Whoosh Memory** (Webapp, Hermes Desktop) or in the
+**Settings** section of the legacy dashboard tab (`vision_backend`): `hermes` (Hermes' vision
+model), `mcp` (MCP server, e.g. moondream) or `openai` (OpenAI-compatible API), `none` to disable.
 
-## Modèle de vision
+1. **Test**: `whoosh_vision_test(path="/absolute/path/photo.jpg")` returns the description or an
+   explicit error.
+2. **MCP server**:
+   - `whoosh_vision_mcp_list()` lists the MCP servers declared in Hermes;
+     `whoosh_vision_mcp_list(server="linas-vision")` lists its tools and their parameters.
+   - Settings: `vision_mcp_server` (reuses the URL and authentication declared in Hermes: nothing to
+     enter again), `vision_mcp_tool` (tool that describes the image), `vision_mcp_image_arg`
+     (parameter that receives the image), `vision_mcp_image_mode` (`base64`, `data_url`, `path` or
+     `url`), `vision_mcp_prompt_arg` (parameter that receives the instructions, e.g. `question`;
+     empty = no instructions sent), `vision_mcp_prompt` (default instructions).
+   - If the server runs on another machine and receives paths, `vision_mcp_path_map` maps the
+     folders.
+3. **Common errors**: 401/403 → token or authentication header; timeout → raise `vision_timeout` or
+   use smaller batches; "unknown tool" → check `vision_mcp_tool` with
+   `whoosh_vision_mcp_list(server=…)`; empty answer → the tool did not receive the image (parameter
+   or mode).
+4. **Description language**: `photos_language` (`auto` = Hermes' language, or a language name such
+   as `German`). Descriptions already cached are kept.
 
-Le backend se règle dans **Paramètres › Plugins › Whoosh Memory** (Webapp, Hermes Desktop) ou dans la
-section **Réglages** de l'onglet de l'ancien dashboard
-(`vision_backend`) : `hermes` (modèle vision de
-Hermes), `mcp` (serveur MCP, ex. moondream) ou `openai` (API compatible OpenAI), `none` pour désactiver.
-
-1. **Tester** : `whoosh_vision_test(path="/chemin/absolu/photo.jpg")` renvoie la description ou une
-   erreur explicite.
-2. **Serveur MCP** :
-   - `whoosh_vision_mcp_list()` liste les serveurs MCP déclarés dans Hermes ;
-     `whoosh_vision_mcp_list(server="linas-vision")` liste ses outils et leurs paramètres.
-   - Réglages : `vision_mcp_server` (réutilise l'URL et l'authentification déclarées dans Hermes),
-     `vision_mcp_tool` (outil qui décrit l'image), `vision_mcp_image_arg` (paramètre qui reçoit
-     l'image), `vision_mcp_image_mode` (`base64`, `data_url`, `path` ou `url`), `vision_mcp_prompt_arg` (paramètre qui
-     reçoit la consigne, ex. `question` ; vide = aucune consigne envoyée), `vision_mcp_prompt` (texte de
-     la consigne par défaut).
-   - Si le serveur tourne sur une autre machine et reçoit des chemins, `vision_mcp_path_map` fait la
-     correspondance des dossiers.
-3. **Erreurs courantes** : 401/403 → jeton ou en-tête d'authentification ; délai dépassé → augmenter
-   `vision_timeout` ou réduire la taille des lots ; « outil inconnu » → vérifier `vision_mcp_tool` avec
-   `whoosh_vision_mcp_list(server=…)` ; réponse vide → l'outil n'a pas reçu l'image (paramètre ou mode).
-
-Ne modifie pas la configuration toi-même sans accord : propose les valeurs à régler dans l'interface
-(onglet Whoosh Memory › Réglages ; les clés d'API y sont enregistrées dans le `.env` de Hermes).
+Do not change the configuration yourself without approval: suggest the values to set in the
+interface (Settings › Plugins › Whoosh Memory; API keys are stored there in the profile's `.env`).

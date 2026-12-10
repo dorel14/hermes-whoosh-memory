@@ -1,62 +1,62 @@
 ---
 name: veille
-description: "Enregistrer des sources de veille (articles, annonces, tendances) dans l'index whoosh-memory, typiquement depuis une tâche cron, et les retrouver par thème ou par date."
+description: "Save research sources (articles, announcements, trends) in whoosh-memory research (veille) collections, typically from a cron job, and find them by topic or date."
 version: 0.13.0
 author: David Orel (dorel14)
 license: MIT
 metadata:
   hermes:
     tags: [Memory, Research, Trends, Cron]
-    related_skills: [whoosh-memory:memoire, whoosh-memory:code-mode]
+    related_skills: [whoosh-memory:memoire, whoosh-memory:collections, whoosh-memory:code-mode]
 ---
 
-# Veille
+# Research (veille)
 
-La veille est un type de collection (`kind="veille"`). Chaque collection de veille garde une fiche
-par URL : titre, résumé, points clés, thèmes, date de publication. Les fiches récentes sont favorisées
-dans les recherches, et les plus pertinentes peuvent être injectées avant les tours (réglage
-`prefetch` de la collection). Les fiches trop anciennes sont purgées (`max_age_days`).
+Research is a collection kind (`kind="veille"`; "veille" is French for technology watch). Each
+research collection keeps one entry per URL: title, summary, key points, topics, publication date.
+Recent entries rank higher in searches, and the most relevant ones can be injected before turns (the
+collection's `prefetch` setting). Entries that are too old are purged (`max_age_days`).
 
-## Choisir ou créer la collection
+## Choose or create the collection
 
-- `whoosh_collections(action="list")` montre les collections de veille (`kind: veille`).
-- Plusieurs sujets ? Une collection par sujet :
-  `whoosh_collections(action="create", name="veille-ia", kind="veille", description="IA locale",
-  settings={"half_life_days": 14, "prefetch": true})` (admin ou agent autorisé).
-- Sans collection précisée, la fiche va dans la seule collection de veille ; s'il y en a plusieurs,
-  passe `collection=…`.
+- `whoosh_collections(action="list")` shows the research collections (`kind: veille`).
+- Several topics? One collection per topic:
+  `whoosh_collections(action="create", name="research-ai", kind="veille", description="Local AI",
+  settings={"half_life_days": 14, "prefetch": true})` (admin or allowed agent).
+- Without a collection given, the entry goes into the only research collection; if there are
+  several, pass `collection=…`.
 
-## Enregistrer (agent de veille, souvent en cron)
+## Save (research agent, often in cron)
 
-Pour chaque source retenue :
+For each source you keep:
 
 ```
 whoosh_veille_add(url="https://…", title="…",
-  summary="2 à 5 phrases avec tes propres mots",
-  key_points=["fait 1", "fait 2"], topics=["ia", "raspberry"],
-  published_at="2026-12-05", lang="fr",
-  collection="veille-ia")
+  summary="2 to 5 sentences in your own words",
+  key_points=["fact 1", "fact 2"], topics=["ai", "raspberry"],
+  published_at="2026-12-05", lang="en",
+  collection="research-ai")
 ```
 
-- Résume, ne recopie pas l'article ; pas de citation longue.
-- `topics` : quelques thèmes courts et stables (toujours les mêmes mots d'une fois sur l'autre), en
-  minuscules ; ce sont les filtres de recherche.
-- `published_at` : date de publication de la source, pas la date du jour, si elle est connue.
-- Renvoyer la même URL met la fiche à jour et augmente son compteur de mentions : c'est un signal de
-  tendance, inutile de vérifier les doublons avant.
-- Avant d'ajouter, `whoosh_veille_search(query=…, since_days=7)` évite de résumer deux fois le même
-  sujet sous des URL différentes ; dans ce cas, enrichis plutôt la fiche existante (même URL).
+- Summarize, do not copy the article; no long quotes. Write the summary in the language the user
+  reads.
+- `topics`: a few short, stable topics (always the same words from one run to the next), lowercase;
+  they are the search filters.
+- `published_at`: the source's publication date, not today's date, when known.
+- Sending the same URL again updates the entry and increases its mention counter: it is a trend
+  signal, no need to check for duplicates first.
+- Before adding, `whoosh_veille_search(query=…, since_days=7)` avoids summarizing the same story twice
+  under different URLs; in that case, enrich the existing entry (same URL) instead.
 
-Une tâche cron typique : « Cherche les nouveautés de la semaine sur <thèmes>, retiens les 5 à 10
-sources les plus utiles et enregistre chacune avec whoosh_veille_add. » Le toolset `memory` doit être
-activé pour la tâche.
+A typical cron job: "Look for this week's news on <topics>, keep the 5 to 10 most useful sources and
+save each one with whoosh_veille_add." The `memory` toolset must be enabled for the job.
 
-Avec le plugin codemode, enregistre toutes les sources du passage dans un seul script avec
-`wm_veille_add` (skill `whoosh-memory:code-mode`) : un appel au lieu d'un par source.
+With the codemode plugin, save all of a run's sources in one script with `wm_veille_add` (skill
+`whoosh-memory:code-mode`): one call instead of one per source.
 
-## Retrouver
+## Find
 
-- `whoosh_veille_search(query="modèles vision légers", since_days=30)`.
-- Sans `query` : les fiches les plus récentes, filtrables par `topics=["ia"]` et `since_days`.
-- Pour une synthèse (« quoi de neuf sur… »), regroupe par thème, signale les sujets mentionnés plusieurs
-  fois (compteur) et donne l'URL de chaque source.
+- `whoosh_veille_search(query="lightweight vision models", since_days=30)`.
+- Without `query`: the most recent entries, filterable by `topics=["ai"]` and `since_days`.
+- For a summary ("what's new on…"), group by topic, point out the stories mentioned several times
+  (counter) and give each source's URL.

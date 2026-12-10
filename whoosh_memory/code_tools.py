@@ -209,8 +209,8 @@ _LIM = {"type": "integer", "minimum": 1, "maximum": 20}
 SCHEMAS: dict[str, dict[str, Any]] = {
     "wm_skill_search": {
         "name": "wm_skill_search",
-        "description": "whoosh-memory : cherche dans le contenu des skills installés "
-                       "(skill, section, extrait).",
+        "description": "whoosh-memory: search the content of installed skills "
+                       "(skill, section, excerpt).",
         "parameters": {"type": "object", "properties": {
             "query": _STR, "limit": {"type": "integer", "minimum": 1, "maximum": 10},
             "category": _STR,
@@ -218,9 +218,9 @@ SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "wm_collection_search": {
         "name": "wm_collection_search",
-        "description": "whoosh-memory : cherche dans les collections non privées ; where filtre "
-                       "les champs des photos ({champ: valeur | [valeurs] | {min, max}}), fields "
-                       "limite les champs renvoyés.",
+        "description": "whoosh-memory: search non-private collections; where filters photo "
+                       "fields ({field: value | [values] | {min, max}}), fields limits the "
+                       "returned fields.",
         "parameters": {"type": "object", "properties": {
             "query": _STR, "collections": _LIST, "tags": _LIST, "where": {"type": "object"},
             "fields": _LIST, "limit": _LIM,
@@ -228,8 +228,8 @@ SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "wm_veille_search": {
         "name": "wm_veille_search",
-        "description": "whoosh-memory : cherche dans la veille (récentes favorisées) ; sans query, "
-                       "les plus récentes.",
+        "description": "whoosh-memory: search saved research (recent first); without query, "
+                       "the most recent.",
         "parameters": {"type": "object", "properties": {
             "query": _STR, "topics": _LIST, "since_days": {"type": "integer", "minimum": 1},
             "collections": _LIST, "limit": _LIM,
@@ -237,8 +237,8 @@ SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "wm_veille_add": {
         "name": "wm_veille_add",
-        "description": "whoosh-memory : enregistre une source de veille (une URL = une fiche, "
-                       "résumé avec tes mots).",
+        "description": "whoosh-memory: save a research source (one URL = one entry, summary "
+                       "in your own words).",
         "parameters": {"type": "object", "properties": {
             "url": _STR, "title": _STR, "summary": _STR, "key_points": _LIST, "topics": _LIST,
             "published_at": _STR, "lang": _STR, "collection": _STR,

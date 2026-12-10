@@ -1,6 +1,6 @@
 ---
 name: photos
-description: "Indexer un dossier de photos décrites par un modèle de vision selon des champs choisis (tenue, lieu, niveau…), suivre la description par lots et retrouver des images par critères."
+description: "Index a folder of photos described by a vision model with chosen fields (outfit, place, level…), follow batch descriptions and find images by criteria."
 version: 0.13.0
 author: David Orel (dorel14)
 license: MIT
@@ -10,80 +10,82 @@ metadata:
     related_skills: [whoosh-memory:collections, whoosh-memory:diagnostic, whoosh-memory:code-mode]
 ---
 
-# Collections de photos
+# Photo collections
 
-Une collection de photos associe à chaque image une **fiche** dont les champs sont choisis par
-l'utilisateur. Le modèle de vision configuré (Hermes, serveur MCP comme moondream, ou API compatible
-OpenAI) remplit la fiche ; elle est ensuite indexée et filtrable.
+A photo collection gives each image an **entry** whose fields are chosen by the user. The configured
+vision model (Hermes, an MCP server such as moondream, or an OpenAI-compatible API) fills the entry;
+it is then indexed and filterable. The model writes the values in the language set by
+`photos_language` (by default, Hermes' language).
 
-## Créer
+## Create
 
-1. Vérifie que le modèle de vision répond : `whoosh_vision_test(path="/chemin/une_photo.jpg")`.
-   En cas d'erreur, voir le skill `whoosh-memory:diagnostic`.
-2. Fais préciser à l'utilisateur les informations utiles (ou propose-en, puis fais valider) et donne une
-   **fiche d'exemple** dans `photo_schema` :
+1. Check that the vision model answers: `whoosh_vision_test(path="/path/a_photo.jpg")`. On error,
+   see the skill `whoosh-memory:diagnostic`.
+2. Have the user say which information matters (or suggest some, then get it approved) and give an
+   **example entry** in `photo_schema`:
 
    ```
    whoosh_collections(action="create", name="lina",
-     description="Photos de Lina (personnage IA) : tenues, lieux, ambiance",
+     description="Photos of Lina (AI character): outfits, places, mood",
      paths=["/opt/data/photos/lina"],
-     photo_schema={"contexte": "cabine / extérieur / lit / etc.",
-                   "tenue": "description de la tenue",
-                   "niveau": "soft / suggestif / sensuel / nsfw",
-                   "mots_cles": ["hiver", "selfie"],
-                   "description_courte": "une phrase"},
-     prompt="La personne sur les photos est Lina, un personnage IA. Réponds en français.",
+     photo_schema={"setting": "cabin / outdoor / bed / etc.",
+                   "outfit": "outfit description",
+                   "level": "soft / suggestive / sensual / nsfw",
+                   "keywords": ["winter", "selfie"],
+                   "short_description": "one sentence"},
+     prompt="The person in the photos is Lina, an AI character.",
      limit=20)
    ```
 
-   | Valeur d'exemple | Type | Recherche |
+   | Example value | Type | Search |
    |---|---|---|
-   | `"a / b / c"` | liste de choix | valeur exacte |
-   | `"a / b / etc."` ou autre texte | texte libre (le texte guide le modèle) | mots dans le champ |
-   | liste `[...]` | mots-clés | tous les mots demandés |
-   | nombre | nombre | valeur ou intervalle |
+   | `"a / b / c"` | list of choices | exact value |
+   | `"a / b / etc."` or other text | free text (the text guides the model) | words in the field |
+   | list `[...]` | keywords | all requested words |
+   | number | number | value or range |
 
-   - Préfère des listes de choix pour ce qui sert à filtrer (niveau, saison, cadrage) : le modèle ne
-     peut répondre qu'une des valeurs.
-   - Une collection a au plus 30 champs ; `filename` et `path` sont ajoutés automatiquement.
-3. **Consigne** (`prompt`) : contexte et style. `prompt_mode="complete"` (défaut) l'ajoute avant les
-   consignes des champs ; `prompt_mode="replace"` l'envoie seule, pour un petit modèle (moondream) qui
-   répond en texte libre : la réponse va alors dans le champ dont le nom contient « description ».
-   `{champs}` dans la consigne est remplacé par la liste des champs.
+   - Prefer lists of choices for what is used to filter (level, season, framing): the model can only
+     answer one of the values.
+   - A collection has at most 30 fields; `filename` and `path` are added automatically.
+   - Field names and choice values are kept as written: write them in the language the users will
+     search with.
+3. **Instructions** (`prompt`): context and style. `prompt_mode="complete"` (default) puts them
+   before the field instructions; `prompt_mode="replace"` sends them alone, for a small model
+   (moondream) that answers in free text: the answer then goes into the field whose name contains
+   "description". `{fields}` in the instructions is replaced by the list of fields.
 
-## Décrire par lots
+## Describe in batches
 
-- `whoosh_collections(action="index", name="lina", limit=50)` décrit au plus `limit` images (défaut :
-  réglage `photos_batch_size`). En session normale le lot tourne en arrière-plan ; en cron, il se fait
-  pendant l'appel.
-- Suis l'avancement avec `whoosh_collections(action="list")` (`last_scan` : `described`, `cached`,
-  `pending`, `errors`) ou dans la page Whoosh Memory (Webapp, Hermes Desktop).
-- Relance tant que `pending` > 0. Pour un gros dossier, propose une tâche cron qui appelle
-  `whoosh_collections(action="index", name="lina", limit=100)` toutes les heures.
-- Les descriptions sont mises en cache par empreinte : une photo renommée ou déplacée n'est pas
-  redécrite. Ajouter un champ ou changer la consigne (`action="update"`) relance les descriptions ;
-  changer le type d'un champ est refusé (créer un nouveau champ).
-- `errors` : images illisibles ou modèle injoignable ; elles sont réessayées au passage suivant.
-  Des `warnings` signalent une valeur hors liste ou une réponse en texte libre.
+- `whoosh_collections(action="index", name="lina", limit=50)` describes at most `limit` images
+  (default: `photos_batch_size` setting). In a normal session the batch runs in the background; in
+  cron, it runs during the call.
+- Follow the progress with `whoosh_collections(action="list")` (`last_scan`: `described`, `cached`,
+  `pending`, `errors`) or on the Whoosh Memory page (Webapp, Hermes Desktop).
+- Run it again while `pending` > 0. For a large folder, suggest a cron job that calls
+  `whoosh_collections(action="index", name="lina", limit=100)` every hour.
+- Descriptions are cached by content hash: a renamed or moved photo is not described again. Adding a
+  field or changing the instructions (`action="update"`) redoes the descriptions; changing a field's
+  type is refused (create a new field).
+- `errors`: unreadable images or unreachable model; they are retried on the next run. `warnings`
+  report a value outside the list or a free-text answer.
 
-## Chercher
+## Search
 
-- Par critères : `whoosh_collection_search(collections=["lina"], where={"niveau": "soft",
-  "mots_cles": ["plage"]})`. Liste de choix : une valeur ou une liste (l'une d'elles) ; mots-clés : un
-  mot ou une liste (tous) ; nombre : `{"min": 2, "max": 5}`.
-- Par texte : `query="robe rouge coucher de soleil"`, combinable avec `where`.
-- Sans `query`, les résultats sont triés de la plus récente à la plus ancienne.
-- Le résultat donne `path`, `filename` et `fields`. Pour montrer une image, utilise son `path` avec
-  l'outil d'envoi de fichier de la plateforme.
+- By criteria: `whoosh_collection_search(collections=["lina"], where={"level": "soft",
+  "keywords": ["beach"]})`. List of choices: one value or a list (any of them); keywords: a word or a
+  list (all of them); number: `{"min": 2, "max": 5}`.
+- By text: `query="red dress sunset"`, can be combined with `where`.
+- Without `query`, results are sorted from newest to oldest.
+- The result gives `path`, `filename` and `fields`. To show an image, use its `path` with the
+  platform's file sending tool.
 
-Pour parcourir beaucoup de résultats ou enchaîner plusieurs recherches, passe par un script codemode
-(skill `whoosh-memory:code-mode`, outil `wm_collection_search`) et ne renvoie que les champs utiles
-(`fields`).
+To go through many results or chain several searches, use a codemode script (skill
+`whoosh-memory:code-mode`, tool `wm_collection_search`) and only return the useful fields (`fields`).
 
-## Règles
+## Rules
 
-- N'invente jamais une valeur de champ : réponds avec ce que contient la fiche, ou dis qu'elle est vide.
-- Respecte le niveau demandé : si l'utilisateur ou la conversation (groupe, mineurs possibles) impose une
-  limite, filtre avec `where` et ne propose pas d'images au-delà.
-- Créer, modifier ou indexer une collection demande un admin ou un agent autorisé (cron, sous-agent) ;
-  les collections de photos ne sont jamais injectées automatiquement dans le contexte.
+- Never invent a field value: answer with what the entry holds, or say it is empty.
+- Respect the requested level: if the user or the conversation (group, possible minors) sets a
+  limit, filter with `where` and do not offer images beyond it.
+- Creating, changing or indexing a collection requires an admin or an allowed agent (cron,
+  sub-agent); photo collections are never injected into the context automatically.
