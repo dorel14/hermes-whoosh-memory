@@ -105,6 +105,8 @@ var WM_EN = {
   "minuscules, chiffres, - ou _": "lowercase, digits, - or _",
   "Mise à jour en direct pendant un travail (relevé toutes les 3 s en secours).": "Live updates while a job runs (checked every 3 s as a fallback).",
   "Mise à jour toutes les 1,5 s pendant un travail.": "Updated every 1.5 s while a job runs.",
+  "Modifications annulées.": "Changes discarded.",
+  "Modifications non enregistrées.": "Unsaved changes.",
   "Modifier": "Edit",
   "Modifier « {0} »": "Edit \"{0}\"",
   "Modèle de vision : {0}": "Vision model: {0}",
