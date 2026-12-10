@@ -1500,17 +1500,26 @@ class WhooshMemoryProvider(MemoryProvider):
         """Réglages de la mémoire (page Configuration › Mémoire de Hermes). Les réglages des
         collections, des photos et du modèle de vision sont dans l'onglet Whoosh Memory du
         dashboard (:meth:`tab_settings_schema`) ; ceux de la veille sont propres à chaque
-        collection de veille."""
-        return [f for f in self._all_settings() if not _is_tab_key(f["key"])]
+        collection de veille. Libellés dans la langue choisie dans Hermes (``display.language``)."""
+        from . import i18n
 
-    def tab_settings_schema(self) -> list[dict[str, Any]]:
-        """Sections de réglages de l'onglet du dashboard : ``[{id, title, fields}]``."""
-        fields = [f for f in self._all_settings() if _is_tab_key(f["key"])]
+        fields = [f for f in self._all_settings() if not _is_tab_key(f["key"])]
+        return i18n.localize_fields(fields, i18n.hermes_language(self._hermes_home))
+
+    def tab_settings_schema(self, lang: str = "fr") -> list[dict[str, Any]]:
+        """Sections de réglages de la page Whoosh Memory : ``[{id, title, fields}]``, libellés
+        en ``lang`` (fr, sinon anglais)."""
+        from . import i18n
+
+        fields = i18n.localize_fields(
+            [f for f in self._all_settings() if _is_tab_key(f["key"])], lang)
         sections = []
         for section_id, title, prefixes in TAB_SECTIONS:
-            chosen = [f for f in fields if f["key"].startswith(prefixes)]
+            # Dans l'ordre des préfixes : le modèle de vision avant les réglages des photos.
+            chosen = [f for prefix in prefixes for f in fields if f["key"].startswith(prefix)]
             if chosen:
-                sections.append({"id": section_id, "title": title, "fields": chosen})
+                sections.append({"id": section_id, "title": i18n.tr(title, lang),
+                                 "fields": chosen})
         return sections
 
     def _all_settings(self) -> list[dict[str, Any]]:
@@ -1640,6 +1649,7 @@ class WhooshMemoryProvider(MemoryProvider):
                 "default": 200,
                 "minimum": 1,
                 "maximum": 100000,
+                "when": {"vision_backend": ["hermes", "mcp", "openai"]},
             },
             *vision.config_schema(self._hermes_home),
         ]

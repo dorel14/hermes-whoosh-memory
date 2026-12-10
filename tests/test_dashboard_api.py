@@ -28,6 +28,7 @@ def client(tmp_path, monkeypatch):
     (home / "photos" / ".cache").mkdir()
     (tmp_path / "outside").mkdir()
     monkeypatch.setenv("WHOOSH_MEMORY_DASHBOARD_HOME", str(home))
+    (home / "config.yaml").write_text("display:\n  language: fr\n", encoding="utf-8")
     spec = importlib.util.spec_from_file_location(
         "whoosh_dash_api", ROOT / "dashboard" / "plugin_api.py"
     )
@@ -234,3 +235,24 @@ def test_thumb_json_for_desktop(client):
     out = client.get("/api/plugins/whoosh-memory/thumb.json",
                      params={"path": str(client.outside / "x.jpg")})
     assert out.status_code == 403
+
+
+def test_language_follows_the_page_then_hermes(client):
+    """lang= de la page, sinon display.language de Hermes ; anglais pour toute autre langue."""
+    api = "/api/plugins/whoosh-memory"
+    bad = {"name": "x y", "description": "d"}
+    assert "nom invalide" in client.post(api + "/collections", json=bad).json()["detail"]
+    en = client.post(api + "/collections?lang=en", json=bad).json()["detail"]
+    assert en.startswith("invalid name")
+    de = client.post(api + "/collections?lang=de-DE", json=bad).json()["detail"]
+    assert de == en
+    sections = client.get(api + "/settings?lang=en").json()["sections"]
+    assert sections[0]["title"] == "Vision model (photos)"
+    backend = sections[0]["fields"][0]
+    assert backend["label"] == "Vision model" and backend["choice_labels"]["mcp"] == "MCP server"
+    fields = client.get(api + "/collections?lang=en").json()["veille_fields"]
+    url = next(f for f in fields if f["name"] == "url")
+    assert url["filled_by"] == "agent" and url["description"].startswith("Source address")
+    missing = client.get(api + "/thumb.json",
+                         params={"path": str(client.home / "x.jpg"), "lang": "en"})
+    assert missing.json()["detail"] == "image not found"

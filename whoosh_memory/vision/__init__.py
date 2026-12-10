@@ -144,67 +144,59 @@ def load_image(path: str | os.PathLike[str], *, max_side: int = 1280) -> tuple[b
 
 
 def config_schema(hermes_home: Optional[Path] = None) -> list[dict[str, Any]]:
-    """Champs du formulaire (dashboard / ``hermes memory setup``) ; ``when`` masque les
-    champs qui ne concernent pas le backend choisi. La liste des serveurs MCP proposés est
-    lue dans la configuration Hermes à chaque appel."""
-    servers = [hermes_mcp.MANUAL, *sorted(hermes_mcp.usable_servers(hermes_home))]
-    # ``when`` n'accepte qu'une valeur (comparaison de chaînes côté Hermes) : les champs
-    # d'authentification, communs à mcp et openai, restent donc toujours visibles.
+    """Champs du formulaire de réglage du modèle de vision (page Whoosh Memory).
+
+    Ces champs ne sont affichés que par l'interface du plugin (onglet, page Webapp / Desktop),
+    qui comprend deux conditions d'affichage :
+
+    - ``when`` : toutes les clés doivent valoir la valeur indiquée (une liste = une des valeurs) ;
+    - ``show_if`` : liste de conditions ``when`` ; le champ est affiché si l'une est vraie.
+
+    ``choice_labels`` donne un libellé lisible à chaque valeur de ``choices``. Le champ
+    ``vision_mcp_server`` porte ``servers`` : les serveurs MCP déclarés dans Hermes (sans secret),
+    pour afficher d'où viennent l'URL et l'authentification quand on en choisit un.
+    """
+    usable = hermes_mcp.usable_servers(hermes_home)
+    servers = [hermes_mcp.MANUAL, *sorted(usable)]
     mcp = {"vision_backend": "mcp"}
     mcp_manual = {"vision_backend": "mcp", "vision_mcp_server": hermes_mcp.MANUAL}
     openai = {"vision_backend": "openai"}
+    # L'authentification ne se saisit ici que pour un serveur MCP manuel ou une API OpenAI :
+    # un serveur déclaré dans Hermes apporte ses propres en-têtes (jeton compris).
+    own_auth = [mcp_manual, openai]
+
+    def with_auth(modes: list[str]) -> list[dict[str, Any]]:
+        return [dict(cond, vision_auth=modes) for cond in own_auth]
+
     return [
         {
             "key": "vision_backend",
-            "label": "Backend vision",
+            "label": "Modèle de vision",
             "description": (
-                "Modèle qui décrit les photos. none : désactivé ; hermes : modèle vision de "
-                "Hermes (tâche auxiliaire whoosh_memory_vision) ; mcp : serveur MCP ; "
-                "openai : API compatible OpenAI (Ollama, LM Studio, vLLM…)."
+                "Modèle qui décrit les photos des collections. Hermes : le modèle vision configuré "
+                "dans Hermes ; serveur MCP : un outil de description d'image (ex. moondream) ; "
+                "API compatible OpenAI : Ollama, LM Studio, vLLM…"
             ),
             "choices": list(BACKENDS),
+            "choice_labels": {
+                "none": "Aucun (photos non décrites)",
+                "hermes": "Modèle vision de Hermes",
+                "mcp": "Serveur MCP",
+                "openai": "API compatible OpenAI",
+            },
             "default": "none",
-        },
-        {
-            "key": "vision_timeout",
-            "label": "Délai max par image (s)",
-            "type": "integer",
-            "default": 120,
-            "minimum": 5,
-            "maximum": 900,
-        },
-        {
-            "key": "vision_auth",
-            "label": "Authentification (mcp manuel / openai)",
-            "choices": list(AUTH_MODES),
-            "default": "none",
-        },
-        {
-            "key": "vision_token",
-            "label": "Jeton / clé / mot de passe",
-            "description": f"Rangé dans le .env du profil ({SECRET_ENV}).",
-            "secret": True,
-            "env_var": SECRET_ENV,
-        },
-        {
-            "key": "vision_auth_header",
-            "label": "Nom de l'en-tête (mode header)",
-            "placeholder": "X-API-Key",
-            "default": "",
-        },
-        {
-            "key": "vision_auth_username",
-            "label": "Utilisateur (mode basic)",
-            "default": "",
         },
         {
             "key": "vision_mcp_server",
             "label": "Serveur MCP",
             "description": (
                 "Un serveur déjà déclaré dans Hermes (mcp_servers) : son URL, son transport et "
-                "ses en-têtes (jeton compris) sont repris. « manuel » pour tout saisir ici."
+                "son authentification sont repris, rien à ressaisir. « Saisie manuelle » pour un "
+                "serveur que Hermes ne connaît pas."
             ),
             "choices": servers,
+            "choice_labels": {hermes_mcp.MANUAL: "Saisie manuelle"},
+            "servers": describe_servers_safe(hermes_home),
             "default": hermes_mcp.MANUAL,
             "when": mcp,
         },
@@ -219,62 +211,9 @@ def config_schema(hermes_home: Optional[Path] = None) -> list[dict[str, Any]]:
             "key": "vision_mcp_transport",
             "label": "Transport MCP",
             "choices": list(TRANSPORTS),
+            "choice_labels": {"sse": "SSE", "streamable-http": "Streamable HTTP"},
             "default": "sse",
             "when": mcp_manual,
-        },
-        {"key": "vision_mcp_tool", "label": "Outil MCP", "default": "caption", "when": mcp},
-        {
-            "key": "vision_mcp_image_arg",
-            "label": "Argument image de l'outil (vide : détection automatique)",
-            "default": "",
-            "when": mcp,
-        },
-        {
-            "key": "vision_mcp_image_mode",
-            "label": "Format de l'image",
-            "description": "base64, data_url (data:image/...;base64,...), path (chemin vu par le "
-            "serveur) ou url (vision_mcp_url_base + chemin).",
-            "choices": list(IMAGE_MODES),
-            "default": "base64",
-            "when": mcp,
-        },
-        {
-            "key": "vision_mcp_prompt_arg",
-            "label": "Argument consigne (vide si l'outil n'en prend pas)",
-            "description": "Nom du paramètre de l'outil qui reçoit la consigne (ex. question, "
-            "prompt). Sans lui, aucune consigne n'est envoyée.",
-            "default": "",
-            "when": mcp,
-        },
-        {
-            "key": "vision_mcp_prompt",
-            "label": "Consigne envoyée à l'outil (vide : consigne par défaut)",
-            "description": "Texte passé dans l'argument consigne pour décrire une image "
-            "(whoosh_vision_test, index d'images). Une collection de photos peut avoir sa "
-            "propre consigne.",
-            "placeholder": "Describe this photo in detail: setting, outfit, pose.",
-            "default": "",
-            "when": mcp,
-        },
-        {
-            "key": "vision_mcp_extra_args",
-            "label": "Arguments fixes (JSON)",
-            "placeholder": '{"length": "normal"}',
-            "default": "",
-            "when": mcp,
-        },
-        {
-            "key": "vision_mcp_path_map",
-            "label": "Correspondance de chemins (mode path/url)",
-            "placeholder": "/opt/data/photos=/srv/photos",
-            "default": "",
-            "when": mcp,
-        },
-        {
-            "key": "vision_mcp_url_base",
-            "label": "URL de base des images (mode url)",
-            "default": "",
-            "when": mcp,
         },
         {
             "key": "vision_openai_base_url",
@@ -291,10 +230,131 @@ def config_schema(hermes_home: Optional[Path] = None) -> list[dict[str, Any]]:
             "when": openai,
         },
         {
+            "key": "vision_auth",
+            "label": "Authentification",
+            "choices": list(AUTH_MODES),
+            "choice_labels": {
+                "none": "Aucune",
+                "bearer": "Jeton (Authorization: Bearer)",
+                "header": "Clé dans un en-tête",
+                "basic": "Utilisateur et mot de passe",
+            },
+            "default": "none",
+            "show_if": own_auth,
+        },
+        {
+            "key": "vision_auth_header",
+            "label": "Nom de l'en-tête",
+            "placeholder": "X-API-Key",
+            "default": "",
+            "show_if": with_auth(["header"]),
+        },
+        {
+            "key": "vision_auth_username",
+            "label": "Utilisateur",
+            "default": "",
+            "show_if": with_auth(["basic"]),
+        },
+        {
+            "key": "vision_token",
+            "label": "Jeton, clé ou mot de passe",
+            "description": f"Rangé dans le .env du profil ({SECRET_ENV}), jamais affiché.",
+            "secret": True,
+            "env_var": SECRET_ENV,
+            "show_if": with_auth(["bearer", "header", "basic"]),
+        },
+        {
+            "key": "vision_mcp_tool",
+            "label": "Outil MCP",
+            "description": "Nom de l'outil du serveur qui décrit une image.",
+            "default": "caption",
+            "when": mcp,
+        },
+        {
+            "key": "vision_mcp_image_arg",
+            "label": "Argument image de l'outil",
+            "description": "Vide : détection automatique (image, image_url, image_base64, path…).",
+            "default": "",
+            "when": mcp,
+        },
+        {
+            "key": "vision_mcp_image_mode",
+            "label": "Format de l'image",
+            "description": "Ce que l'outil attend dans l'argument image.",
+            "choices": list(IMAGE_MODES),
+            "choice_labels": {
+                "base64": "Base64",
+                "data_url": "Data URL (data:image/…;base64,…)",
+                "path": "Chemin du fichier vu par le serveur",
+                "url": "URL de l'image",
+            },
+            "default": "base64",
+            "when": mcp,
+        },
+        {
+            "key": "vision_mcp_path_map",
+            "label": "Correspondance de chemins",
+            "description": "Chemin local=chemin vu par le serveur, si les photos y sont montées "
+            "ailleurs.",
+            "placeholder": "/opt/data/photos=/srv/photos",
+            "default": "",
+            "when": {"vision_backend": "mcp", "vision_mcp_image_mode": ["path", "url"]},
+        },
+        {
+            "key": "vision_mcp_url_base",
+            "label": "URL de base des images",
+            "placeholder": "http://192.168.1.20:8080/photos",
+            "default": "",
+            "when": {"vision_backend": "mcp", "vision_mcp_image_mode": "url"},
+        },
+        {
+            "key": "vision_mcp_prompt_arg",
+            "label": "Argument consigne de l'outil",
+            "description": "Nom du paramètre qui reçoit la consigne (ex. question, prompt). Vide "
+            "si l'outil n'en prend pas : aucune consigne n'est alors envoyée.",
+            "default": "",
+            "when": mcp,
+        },
+        {
+            "key": "vision_mcp_prompt",
+            "label": "Consigne par défaut",
+            "description": "Texte envoyé pour décrire une image (vide : consigne intégrée). Une "
+            "collection de photos peut avoir sa propre consigne.",
+            "placeholder": "Describe this photo in detail: setting, outfit, pose.",
+            "default": "",
+            "multiline": True,
+            "when": mcp,
+        },
+        {
+            "key": "vision_mcp_extra_args",
+            "label": "Arguments fixes (JSON)",
+            "description": "Arguments ajoutés à chaque appel de l'outil.",
+            "placeholder": '{"length": "normal"}',
+            "default": "",
+            "when": mcp,
+        },
+        {
             "key": "vision_openai_json_mode",
             "label": "Demander une réponse JSON (response_format)",
             "type": "boolean",
             "default": True,
             "when": openai,
         },
+        {
+            "key": "vision_timeout",
+            "label": "Délai max par image (s)",
+            "type": "integer",
+            "default": 120,
+            "minimum": 5,
+            "maximum": 900,
+            "when": {"vision_backend": ["hermes", "mcp", "openai"]},
+        },
     ]
+
+
+def describe_servers_safe(hermes_home: Optional[Path] = None) -> list[dict[str, Any]]:
+    """Serveurs MCP déclarés dans Hermes, sans secret (noms d'en-têtes seulement)."""
+    try:
+        return hermes_mcp.describe_servers(hermes_home)
+    except Exception:  # configuration illisible : le formulaire reste utilisable
+        return []

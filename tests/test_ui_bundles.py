@@ -34,3 +34,38 @@ def test_both_interfaces_use_the_same_backend():
     core = (ROOT / "ui" / "core.js").read_text(encoding="utf-8")
     for route in ("/status", "/collections", "/settings", "/browse?path=", "/codemode/connect"):
         assert route in core
+
+
+def test_every_interface_text_has_an_english_translation():
+    core = (ROOT / "ui" / "core.js").read_text(encoding="utf-8")
+    catalog_src = (ROOT / "ui" / "i18n_en.js").read_text(encoding="utf-8")
+    catalog = json.loads(catalog_src[catalog_src.index("= {") + 2: catalog_src.rindex("}") + 1])
+    keys = [json.loads(m) for m in re.findall(r'\bT\(("(?:[^"\\]|\\.)*")', core)]
+    start = core.index("var HELP_FR = {")
+    help_block = core[start: core.index("  };", start)]
+    string = r'("(?:[^"\\]|\\.)*")'
+    keys += [json.loads(m) for m in re.findall(r"^\s+\w+: " + string + ",?$", help_block, re.M)]
+    start = core.index("var VEILLE_FIELDS")
+    veille = core[start: core.index("];", start)]
+    keys += [json.loads(m) for m in re.findall(r'(?:label|help): ("(?:[^"\\]|\\.)*")', veille)]
+    for lookup in re.findall(r"T\(\(\{(.*?)\}\)\[", core, re.S):  # T(({ clé: "texte" })[k])
+        keys += [json.loads(m) for m in re.findall(r':\s*("(?:[^"\\]|\\.)*")', lookup)]
+    for envelope in ("dashboard.js", "desktop.js"):
+        src = (ROOT / "ui" / envelope).read_text(encoding="utf-8")
+        for key in ("liveText", "settingsWhere"):
+            match = re.search(key + r""":\s*['"]([^'"]+)['"]""", src)
+            if match:
+                keys.append(match.group(1))
+    assert len(keys) > 150
+    missing = sorted({k for k in keys if k not in catalog})
+    assert not missing, missing
+    unused = sorted(set(catalog) - set(keys) - {"Index des skills", "Collection {0}", "fichiers",
+                                                "skills", "images", "photos"})
+    assert not unused, unused
+
+
+def test_english_catalog_keeps_placeholders():
+    src = (ROOT / "ui" / "i18n_en.js").read_text(encoding="utf-8")
+    catalog = json.loads(src[src.index("= {") + 2: src.rindex("}") + 1])
+    for fr, en in catalog.items():
+        assert sorted(re.findall(r"\{\w+\}", fr)) == sorted(re.findall(r"\{\w+\}", en)), fr

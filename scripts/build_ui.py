@@ -1,6 +1,7 @@
 """Génère les deux interfaces du plugin à partir d'une seule source.
 
-``ui/core.js`` (l'interface) est inséré dans deux enveloppes :
+``ui/core.js`` (l'interface) et ``ui/i18n_en.js`` (catalogue anglais, clé = texte français) sont
+insérés dans deux enveloppes :
 
 - ``ui/dashboard.js`` -> ``dashboard/dist/index.js`` : onglet de l'ancien dashboard
   (``window.__HERMES_PLUGIN_SDK__``) ;
@@ -18,7 +19,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MARK = "/*@@CORE@@*/"
+MARKS = {
+    "/*@@CORE@@*/": ROOT / "ui" / "core.js",
+    "/*@@I18N@@*/": ROOT / "ui" / "i18n_en.js",
+}
 TARGETS = {
     ROOT / "ui" / "dashboard.js": ROOT / "dashboard" / "dist" / "index.js",
     ROOT / "ui" / "desktop.js": ROOT / "desktop" / "plugin.js",
@@ -30,19 +34,20 @@ def _indent(text: str, prefix: str) -> str:
 
 
 def render(wrapper: Path) -> str:
-    """Contenu généré pour une enveloppe : le cœur remplace la ligne ``/*@@CORE@@*/``."""
-    core = (ROOT / "ui" / "core.js").read_text(encoding="utf-8").rstrip("\n")
+    """Contenu généré pour une enveloppe : chaque marqueur est remplacé par son fichier."""
     out = []
-    found = False
+    found = set()
     for line in wrapper.read_text(encoding="utf-8").splitlines():
-        if line.strip() == MARK:
-            prefix = line[: len(line) - len(line.lstrip())]
-            out.append(_indent(core, prefix))
-            found = True
-        else:
+        source = MARKS.get(line.strip())
+        if source is None:
             out.append(line)
-    if not found:
-        raise SystemExit(f"{wrapper}: marqueur {MARK} absent")
+            continue
+        prefix = line[: len(line) - len(line.lstrip())]
+        out.append(_indent(source.read_text(encoding="utf-8").rstrip("\n"), prefix))
+        found.add(line.strip())
+    missing = set(MARKS) - found
+    if missing:
+        raise SystemExit(f"{wrapper}: marqueur(s) absent(s) : {', '.join(sorted(missing))}")
     return "\n".join(out) + "\n"
 
 
