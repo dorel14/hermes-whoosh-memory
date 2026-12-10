@@ -23,7 +23,7 @@ indexes: installed skills (`whoosh_skill_search`), saved web research written by
 and on-demand collections of files or photos (photos are described by a vision model into
 user-defined fields, then filtered with `where`). A Webapp / Hermes Desktop page manages
 collections (server folder browser, live indexing progress). The UI follows Hermes' language
-(English or French); tool descriptions and bundled agent skills are in French."""
+(English or French); tool descriptions and bundled agent skills are in English."""
 
 SURFACES = """\
 - `ctx.register_memory_provider` (14 `whoosh_*` tools through `get_tool_schemas`, `prefetch`,

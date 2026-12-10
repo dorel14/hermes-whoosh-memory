@@ -145,6 +145,12 @@ EN: dict[str, str] = {
     "Images décrites au plus par passage": "Images described per run, at most",
     "Collections de photos : images décrites au plus par passage.": "Photo collections: images "
     "described per run, at most.",
+    "Langue des descriptions": "Description language",
+    "Langue dans laquelle le modèle de vision remplit les champs des photos. auto : celle de "
+    "Hermes (français ou anglais) ; sinon un nom de langue, ex. German. Ne change pas les "
+    "descriptions déjà en cache.": "Language in which the vision model fills the photo fields. "
+    "auto: Hermes' language (French or English); otherwise a language name, e.g. German. "
+    "Descriptions already cached are not changed.",
     # -- réglages du modèle de vision ---------------------------------------------------------
     "Modèle de vision": "Vision model",
     "Modèle qui décrit les photos des collections. Hermes : le modèle vision configuré dans "

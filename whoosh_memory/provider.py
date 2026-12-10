@@ -58,13 +58,13 @@ _SKILLS_CHECK_INTERVAL = 5.0
 
 
 BUNDLED_SKILLS = {
-    "memoire": "Retrouver le passé des conversations et mémoriser une information durable.",
-    "collections": "Créer, alimenter et interroger des index dédiés à des dossiers de fichiers.",
-    "photos": "Indexer des photos décrites par un modèle de vision et les retrouver par critères.",
-    "veille": "Enregistrer et retrouver des sources de veille (souvent depuis une tâche cron).",
-    "recherche-skills": "Trouver le bon skill et la bonne section via l'index des skills.",
-    "diagnostic": "Vérifier l'état de whoosh-memory et configurer ou dépanner le modèle de vision.",
-    "code-mode": "Regrouper appels MCP et recherches dans un script codemode pour économiser.",
+    "memoire": "Recall past conversations and remember durable information (memory).",
+    "collections": "Create, fill and query dedicated indexes of file folders (collections).",
+    "photos": "Index photos described by a vision model and find them by criteria.",
+    "veille": "Save and find research sources (veille), often from a cron job.",
+    "recherche-skills": "Find the right skill and section through the skills index.",
+    "diagnostic": "Check whoosh-memory's state and set up or troubleshoot the vision model.",
+    "code-mode": "Batch MCP calls and searches in one codemode script to save tokens.",
 }
 
 
@@ -106,28 +106,28 @@ def _is_tab_key(key: str) -> bool:
 
 _COMPACT_DESCRIPTIONS = {
     "whoosh_search": (
-        "Cherche dans la mémoire locale (conversations, notes). Skill whoosh-memory:memoire."
+        "Search local memory (conversations, notes). Skill whoosh-memory:memoire."
     ),
-    "whoosh_open": "Lit un document de la mémoire par id ou path, page par page.",
-    "whoosh_add": "Mémorise une note.",
-    "whoosh_forget": "Supprime un document par id (ou tous ceux d'un path).",
-    "whoosh_skill_search": "Cherche le skill et la section utiles, puis skill_view.",
-    "whoosh_reindex": "Réindexe les skills (full=true : tout).",
-    "whoosh_vision_test": "Teste le modèle de vision sur une image locale.",
-    "whoosh_vision_mcp_list": "Serveurs MCP de Hermes ; avec server, leurs outils et paramètres.",
+    "whoosh_open": "Read a memory document by id or path, page by page.",
+    "whoosh_add": "Remember a note.",
+    "whoosh_forget": "Delete a document by id (or all documents of a path).",
+    "whoosh_skill_search": "Find the useful skill and section, then skill_view.",
+    "whoosh_reindex": "Reindex skills (full=true: everything).",
+    "whoosh_vision_test": "Test the vision model on a local image.",
+    "whoosh_vision_mcp_list": "Hermes MCP servers; with server, its tools and parameters.",
     "whoosh_collections": (
-        "Collections (fichiers, photos ou veille) : list, create, update, index, drop "
-        "(confirm = nom). Skills whoosh-memory:collections et whoosh-memory:photos."
+        "Collections (files, photos or veille research): list, create, update, index, drop "
+        "(confirm = name). Skills whoosh-memory:collections and whoosh-memory:photos."
     ),
-    "whoosh_collection_add": "Dépose un contenu dans une collection (même path : remplace).",
+    "whoosh_collection_add": "Put content into a collection (same path: replaces).",
     "whoosh_collection_search": (
-        "Cherche dans les collections ; where filtre les champs des photos (query facultatif)."
+        "Search collections; where filters photo fields (query optional)."
     ),
     "whoosh_veille_add": (
-        "Enregistre une source de veille (une URL = une fiche). Skill whoosh-memory:veille."
+        "Save a research source (one URL = one entry). Skill whoosh-memory:veille."
     ),
-    "whoosh_veille_search": "Cherche dans la veille (récentes favorisées).",
-    "whoosh_stats": "État et taille de la mémoire locale.",
+    "whoosh_veille_search": "Search saved research (recent sources first).",
+    "whoosh_stats": "State and size of local memory.",
 }
 _KEEP_PARAM_DESCRIPTIONS = {"where", "photo_schema", "since", "until", "settings"}
 
@@ -432,9 +432,9 @@ class WhooshMemoryProvider(MemoryProvider):
 
     def system_prompt_block(self) -> str:
         block = (
-            "Une mémoire locale whoosh-memory indexe les conversations passées et les "
-            "entrées de mémoire. Utilise whoosh_search pour y retrouver une information "
-            "ancienne, puis whoosh_open pour lire un résultat en entier."
+            "A local whoosh-memory store indexes past conversations and memory entries. "
+            "Use whoosh_search to find older information, then whoosh_open to read a result "
+            "in full."
         )
         names = self._visible_collections()
         if names and self._collections is not None:
@@ -442,17 +442,17 @@ class WhooshMemoryProvider(MemoryProvider):
             for name in names[:12]:
                 try:
                     entry = self._collections.get(name)
-                    line = f"- {name} : {entry['description'][:160]}"
+                    line = f"- {name}: {entry['description'][:160]}"
                     if entry.get("kind") == "photos":
-                        champs = ", ".join(f["name"] for f in entry.get("fields") or [])
-                        line += f" (photos ; filtres where : {champs})"
+                        fields = ", ".join(f["name"] for f in entry.get("fields") or [])
+                        line += f" (photos; where filters: {fields})"
                     elif entry.get("kind") == "veille":
-                        line += " (veille : whoosh_veille_search / whoosh_veille_add)"
+                        line += " (research: whoosh_veille_search / whoosh_veille_add)"
                     lines.append(line)
                 except CollectionError:
                     continue
             block += (
-                "\nCollections dédiées (cherche-y avec whoosh_collection_search) :\n"
+                "\nDedicated collections (search them with whoosh_collection_search):\n"
                 + "\n".join(lines)
             )
         return block
@@ -473,7 +473,7 @@ class WhooshMemoryProvider(MemoryProvider):
         except Exception as exc:  # le rappel ne doit jamais bloquer un tour
             logger.debug("whoosh-memory: prefetch échoué: %s", exc)
             hits = []
-        lines = ["Contexte retrouvé dans la mémoire locale (whoosh-memory) :"]
+        lines = ["Context recalled from local memory (whoosh-memory):"]
         used = len(lines[0])
         for hit in hits:
             label = _hit_label(hit.meta)
@@ -519,10 +519,10 @@ class WhooshMemoryProvider(MemoryProvider):
             logger.debug("whoosh-memory: prefetch collections échoué: %s", exc)
             return "", 0
         budget = int(self._config.get("collections_prefetch_max_chars", 1500))
-        lines = ["Extraits de collections (whoosh-memory) :"]
+        lines = ["Collection excerpts (whoosh-memory):"]
         used = len(lines[0])
         for hit in hits:
-            line = f"- [{hit['collection']}] {hit['title']} : {hit['snippet'][:400]}"
+            line = f"- [{hit['collection']}] {hit['title']}: {hit['snippet'][:400]}"
             if used + len(line) > budget:
                 break
             lines.append(line)
@@ -552,8 +552,8 @@ class WhooshMemoryProvider(MemoryProvider):
             with self._collections_lock:
                 self._collections.adopt_veille_index(
                     "veille", legacy, settings,
-                    "Veille : sources web (articles, annonces, tendances) "
-                    "enregistrées par l'agent.",
+                    "Research: web sources (articles, announcements, trends) saved by the "
+                    "agent.",
                 )
             logger.info("whoosh-memory: ancien index de veille repris comme collection 'veille'")
         except Exception as exc:
@@ -591,8 +591,8 @@ class WhooshMemoryProvider(MemoryProvider):
                                   "(whoosh_collections action=create kind=veille)")
         self._collections.create(
             "veille", kind="veille", created_by=self._turn_author_id or self._platform,
-            description="Veille : sources web (articles, annonces, tendances) enregistrées "
-                        "par l'agent.",
+            description="Research: web sources (articles, announcements, trends) saved by "
+                        "the agent.",
         )
         return "veille"
 
@@ -623,11 +623,11 @@ class WhooshMemoryProvider(MemoryProvider):
         if not items:
             return "", 0
         items.sort(key=lambda i: float(i.get("score") or 0), reverse=True)
-        lines = ["Veille récente (whoosh-memory) :"]
+        lines = ["Recent research (whoosh-memory):"]
         used = len(lines[0])
         for item in items:
             date = item.get("published_at") or item.get("last_seen")
-            line = f"- {item['title']} ({item['source']}, {date}) : {item['summary'][:300]}"
+            line = f"- {item['title']} ({item['source']}, {date}): {item['summary'][:300]}"
             if used + len(line) > budget:
                 break
             lines.append(line)
@@ -778,29 +778,29 @@ class WhooshMemoryProvider(MemoryProvider):
             {
                 "name": "whoosh_search",
                 "description": (
-                    "Recherche plein texte (BM25) dans la mémoire locale whoosh-memory "
-                    "(conversations, mémoire, notes), filtrable par plateforme, auteur et date."
+                    "Full-text search (BM25) in whoosh-memory's local store (conversations, "
+                    "memory, notes), filterable by platform, author and date."
                 ),
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "query": {"type": "string", "description": "Texte recherché."},
+                        "query": {"type": "string", "description": "Text to search for."},
                         "limit": {
                             "type": "integer",
-                            "description": "Nombre de résultats (1 à 20, défaut 5).",
+                            "description": "Number of results (1 to 20, default 5).",
                             "minimum": 1,
                             "maximum": 20,
                         },
                         "platform": {
                             "type": "string",
-                            "description": "telegram, discord, cli… (plateforme d'origine).",
+                            "description": "telegram, discord, cli… (source platform).",
                         },
-                        "author": {"type": "string", "description": "Identifiant ou nom."},
-                        "since": {"type": "string", "description": "Date AAAA-MM-JJ."},
-                        "until": {"type": "string", "description": "Date AAAA-MM-JJ (incluse)."},
+                        "author": {"type": "string", "description": "ID or name."},
+                        "since": {"type": "string", "description": "Date YYYY-MM-DD."},
+                        "until": {"type": "string", "description": "Date YYYY-MM-DD (inclusive)."},
                         "this_chat": {
                             "type": "boolean",
-                            "description": "Seulement cette conversation.",
+                            "description": "Only this conversation.",
                         },
                     },
                     "required": ["query"],
@@ -809,18 +809,18 @@ class WhooshMemoryProvider(MemoryProvider):
             },
             {
                 "name": "whoosh_open",
-                "description": "Lit un document de la mémoire par id (ou path), page par page.",
+                "description": "Read a memory document by id (or path), page by page.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "id": {"type": "string", "description": "id renvoyé par whoosh_search."},
-                        "path": {"type": "string", "description": "path du document."},
-                        "offset": {"type": "integer", "minimum": 0, "description": "Défaut 0."},
+                        "id": {"type": "string", "description": "id returned by whoosh_search."},
+                        "path": {"type": "string", "description": "Document path."},
+                        "offset": {"type": "integer", "minimum": 0, "description": "Default 0."},
                         "max_chars": {
                             "type": "integer",
                             "minimum": 1,
                             "maximum": 20000,
-                            "description": "Défaut 4000.",
+                            "description": "Default 4000.",
                         },
                     },
                     "additionalProperties": False,
@@ -828,12 +828,12 @@ class WhooshMemoryProvider(MemoryProvider):
             },
             {
                 "name": "whoosh_add",
-                "description": "Enregistre explicitement une note dans la mémoire locale.",
+                "description": "Explicitly save a note in local memory.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "title": {"type": "string", "description": "Titre court."},
-                        "content": {"type": "string", "description": "Texte à mémoriser."},
+                        "title": {"type": "string", "description": "Short title."},
+                        "content": {"type": "string", "description": "Text to remember."},
                     },
                     "required": ["content"],
                     "additionalProperties": False,
@@ -841,7 +841,7 @@ class WhooshMemoryProvider(MemoryProvider):
             },
             {
                 "name": "whoosh_forget",
-                "description": "Supprime un document par id (ou tous ceux d'un path).",
+                "description": "Delete a document by id (or all documents of a path).",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -854,18 +854,18 @@ class WhooshMemoryProvider(MemoryProvider):
             {
                 "name": "whoosh_skill_search",
                 "description": (
-                    "Cherche dans le contenu des skills installés (procédures, commandes, "
-                    "exemples, fichiers annexes) et renvoie le skill et la section pertinents. "
-                    "Ensuite, charge le skill avec skill_view."
+                    "Search the content of installed skills (procedures, commands, examples, "
+                    "attached files) and return the relevant skill and section. Then load the "
+                    "skill with skill_view."
                 ),
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "query": {"type": "string", "description": "Ce que tu cherches."},
+                        "query": {"type": "string", "description": "What you are looking for."},
                         "limit": {"type": "integer", "minimum": 1, "maximum": 10},
                         "category": {
                             "type": "string",
-                            "description": "Catégorie (dossier parent), ex. devops.",
+                            "description": "Category (parent folder), e.g. devops.",
                         },
                     },
                     "required": ["query"],
@@ -874,7 +874,7 @@ class WhooshMemoryProvider(MemoryProvider):
             },
             {
                 "name": "whoosh_reindex",
-                "description": "Réindexe un index dédié (skills). full=true reconstruit tout.",
+                "description": "Reindex a dedicated index (skills). full=true rebuilds everything.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -888,13 +888,13 @@ class WhooshMemoryProvider(MemoryProvider):
             {
                 "name": "whoosh_vision_test",
                 "description": (
-                    "Teste le backend vision configuré sur une image locale et renvoie sa "
-                    "description (légende, tags, texte visible). Sert à valider la configuration."
+                    "Test the configured vision backend on a local image and return its "
+                    "description (caption, tags, visible text). Used to check the setup."
                 ),
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "path": {"type": "string", "description": "Chemin absolu de l'image."},
+                        "path": {"type": "string", "description": "Absolute path of the image."},
                     },
                     "required": ["path"],
                     "additionalProperties": False,
@@ -903,9 +903,9 @@ class WhooshMemoryProvider(MemoryProvider):
             {
                 "name": "whoosh_vision_mcp_list",
                 "description": (
-                    "Liste les serveurs MCP déclarés dans Hermes (utilisables ou non par le "
-                    "backend vision) ; avec server, liste aussi les outils de ce serveur et leurs "
-                    "paramètres, pour remplir vision_mcp_tool et vision_mcp_image_arg."
+                    "List the MCP servers declared in Hermes (usable or not by the vision "
+                    "backend); with server, also list that server's tools and their parameters, "
+                    "to fill vision_mcp_tool and vision_mcp_image_arg."
                 ),
                 "parameters": {
                     "type": "object",
@@ -916,12 +916,12 @@ class WhooshMemoryProvider(MemoryProvider):
             {
                 "name": "whoosh_collections",
                 "description": (
-                    "Gère les collections (index dédiés à un contenu précis). action=list : "
-                    "collections et état ; create / update : définir nom, description, dossiers "
-                    "sources, filtres ; index : (ré)indexer les sources ; drop : supprimer "
-                    "(confirm = nom). Collection de photos : donner photo_schema (champs à "
-                    "remplir par le modèle de vision) ; index décrit les images par lots. "
-                    "Voir le skill whoosh-memory:collections."
+                    "Manage collections (indexes dedicated to specific content). action=list: "
+                    "collections and state; create / update: set name, description, source "
+                    "folders, filters; index: (re)index the sources; drop: delete (confirm = "
+                    "name). Photo collection: give photo_schema (fields the vision model fills); "
+                    "index describes images in batches. Research collection (kind=veille): "
+                    "filled by whoosh_veille_add. See skill whoosh-memory:collections."
                 ),
                 "parameters": {
                     "type": "object",
@@ -943,42 +943,42 @@ class WhooshMemoryProvider(MemoryProvider):
                         "photo_schema": {
                             "type": "object",
                             "description": (
-                                "Champs d'une collection de photos : fiche d'exemple "
-                                "({\"niveau\": \"soft / suggestif / nsfw\", \"mots_cles\": [], "
-                                "\"description_courte\": \"...\"}) ou forme explicite "
-                                "{nom: {type: text|choice|keywords|number, values, description}}."
+                                "Fields of a photo collection: example entry "
+                                "({\"level\": \"soft / suggestive / nsfw\", \"keywords\": [], "
+                                "\"short_description\": \"...\"}) or explicit form "
+                                "{name: {type: text|choice|keywords|number, values, description}}."
                             ),
                         },
                         "prompt": {
                             "type": "string",
                             "description": (
-                                "Photos : consigne propre à la collection (contexte, style). "
-                                "{champs} est remplacé par la liste des champs."
+                                "Photos: the collection's own instructions (context, style). "
+                                "{fields} is replaced by the list of fields."
                             ),
                         },
                         "kind": {
                             "type": "string",
                             "enum": ["files", "photos", "veille"],
-                            "description": "create : files (défaut), photos (avec photo_schema) "
-                            "ou veille (sources web, alimentée par whoosh_veille_add).",
+                            "description": "create: files (default), photos (with photo_schema) "
+                            "or veille (web research, filled by whoosh_veille_add).",
                         },
                         "settings": {
                             "type": "object",
-                            "description": "Veille : half_life_days, max_age_days, prefetch, "
-                            "prefetch_top_k, prefetch_days, prefetch_max_chars.",
+                            "description": "Research (veille): half_life_days, max_age_days, "
+                            "prefetch, prefetch_top_k, prefetch_days, prefetch_max_chars.",
                         },
                         "prompt_mode": {
                             "type": "string",
                             "enum": ["complete", "replace"],
                             "description": (
-                                "complete : consigne + consignes des champs (défaut) ; replace : "
-                                "consigne seule (petit modèle en texte libre)."
+                                "complete: instructions + field instructions (default); replace: "
+                                "instructions only (small model answering in free text)."
                             ),
                         },
                         "limit": {
                             "type": "integer",
                             "minimum": 0,
-                            "description": "index (photos) : nombre maximal d'images à décrire.",
+                            "description": "index (photos): maximum number of images to describe.",
                         },
                         "confirm": {"type": "string"},
                     },
@@ -989,8 +989,8 @@ class WhooshMemoryProvider(MemoryProvider):
             {
                 "name": "whoosh_collection_add",
                 "description": (
-                    "Dépose dans une collection un contenu que tu as produit (synthèse, procédure, "
-                    "compte rendu). Même path = remplacement."
+                    "Put content you produced (summary, procedure, report) into a collection. "
+                    "Same path = replacement."
                 ),
                 "parameters": {
                     "type": "object",
@@ -999,7 +999,7 @@ class WhooshMemoryProvider(MemoryProvider):
                         "title": {"type": "string"},
                         "content": {"type": "string"},
                         "tags": {"type": "array", "items": {"type": "string"}},
-                        "path": {"type": "string", "description": "Clé stable optionnelle."},
+                        "path": {"type": "string", "description": "Optional stable key."},
                     },
                     "required": ["collection", "title", "content"],
                     "additionalProperties": False,
@@ -1008,10 +1008,9 @@ class WhooshMemoryProvider(MemoryProvider):
             {
                 "name": "whoosh_collection_search",
                 "description": (
-                    "Cherche dans une ou plusieurs collections (toutes celles accessibles si "
-                    "collections est omis). Renvoie fichier ou note, extrait et score ; pour une "
-                    "collection de photos, chemin et valeurs des champs. where filtre les champs "
-                    "des photos (query alors facultatif)."
+                    "Search one or more collections (all accessible ones if collections is "
+                    "omitted). Returns file or note, excerpt and score; for a photo collection, "
+                    "path and field values. where filters photo fields (query then optional)."
                 ),
                 "parameters": {
                     "type": "object",
@@ -1022,15 +1021,15 @@ class WhooshMemoryProvider(MemoryProvider):
                         "where": {
                             "type": "object",
                             "description": (
-                                "Photos : {champ: valeur}. choice : valeur exacte ou liste (l'une "
-                                "d'elles) ; keywords : mot ou liste (tous) ; number : nombre ou "
-                                "{min, max} ; text : mots cherchés dans ce champ."
+                                "Photos: {field: value}. choice: exact value or list (any of "
+                                "them); keywords: word or list (all of them); number: number or "
+                                "{min, max}; text: words searched in that field."
                             ),
                         },
                         "fields": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "Photos : champs à renvoyer (tous par défaut).",
+                            "description": "Photos: fields to return (all by default).",
                         },
                         "limit": {"type": "integer", "minimum": 1, "maximum": 20},
                     },
@@ -1041,31 +1040,32 @@ class WhooshMemoryProvider(MemoryProvider):
             {
                 "name": "whoosh_veille_add",
                 "description": (
-                    "Enregistre une source de veille (article, annonce, tendance) dans l'index de "
-                    "veille. Une URL = une fiche : la renvoyer met la fiche à jour et augmente son "
-                    "compteur. Résume avec tes propres mots, sans recopier l'article."
+                    "Save a research source (article, announcement, trend) in a research "
+                    "(veille) collection. One URL = one entry: sending it again updates the entry "
+                    "and increases its counter. Summarize in your own words, never copy the "
+                    "article."
                 ),
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "url": {"type": "string"},
                         "title": {"type": "string"},
-                        "summary": {"type": "string", "description": "2 à 5 phrases."},
+                        "summary": {"type": "string", "description": "2 to 5 sentences."},
                         "key_points": {"type": "array", "items": {"type": "string"}},
                         "topics": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "Thèmes courts, ex. ia, erp, raspberry.",
+                            "description": "Short topics, e.g. ai, erp, raspberry.",
                         },
                         "published_at": {
                             "type": "string",
-                            "description": "Date de publication AAAA-MM-JJ si connue.",
+                            "description": "Publication date YYYY-MM-DD if known.",
                         },
                         "lang": {"type": "string"},
                         "collection": {
                             "type": "string",
                             "description": (
-                                "Collection de veille (facultatif s'il n'y en a qu'une)."
+                                "Research collection (optional if there is only one)."
                             ),
                         },
                     },
@@ -1076,8 +1076,8 @@ class WhooshMemoryProvider(MemoryProvider):
             {
                 "name": "whoosh_veille_search",
                 "description": (
-                    "Cherche dans la veille enregistrée (les sources récentes sont favorisées). "
-                    "Sans query : les fiches les plus récentes, filtrables par thème et par date."
+                    "Search saved research (recent sources rank higher). Without query: the "
+                    "most recent entries, filterable by topic and date."
                 ),
                 "parameters": {
                     "type": "object",
@@ -1093,7 +1093,7 @@ class WhooshMemoryProvider(MemoryProvider):
             },
             {
                 "name": "whoosh_stats",
-                "description": "Statistiques de la mémoire locale (nombre de documents par type).",
+                "description": "Local memory statistics (number of documents per type).",
                 "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
             },
         ]
@@ -1649,6 +1649,15 @@ class WhooshMemoryProvider(MemoryProvider):
                 "default": 200,
                 "minimum": 1,
                 "maximum": 100000,
+                "when": {"vision_backend": ["hermes", "mcp", "openai"]},
+            },
+            {
+                "key": "photos_language",
+                "label": "Langue des descriptions",
+                "description": "Langue dans laquelle le modèle de vision remplit les champs "
+                "des photos. auto : celle de Hermes (français ou anglais) ; sinon un nom de "
+                "langue, ex. German. Ne change pas les descriptions déjà en cache.",
+                "default": "auto",
                 "when": {"vision_backend": ["hermes", "mcp", "openai"]},
             },
             *vision.config_schema(self._hermes_home),

@@ -378,7 +378,7 @@ def test_veille_prefetch_is_opt_in(plugin, tmp_path):
     assert "Proxmox" not in p.prefetch("quoi de neuf pour proxmox ?")
     _call(p, "whoosh_collections", action="update", name="veille", settings={"prefetch": True})
     context = p.prefetch("quoi de neuf pour proxmox ?")
-    assert "Veille récente" in context and "Proxmox 9" in context
+    assert "Recent research" in context and "Proxmox 9" in context
     assert p.recall_status().count == 1
     p.shutdown()
 
@@ -406,7 +406,7 @@ def test_admin_creates_and_indexes_a_collection(plugin, tmp_path):
     assert hits[0]["collection"] == "acme" and hits[0]["title"] == "cgv.md"
     listing = _call(p, "whoosh_collections", action="list")["collections"]
     assert listing[0]["documents"] == 1 and listing[0]["last_scan"]["indexed"] == 1
-    assert "acme : Contrats ACME" in p.system_prompt_block()
+    assert "acme: Contrats ACME" in p.system_prompt_block()
     p.shutdown()
 
 
@@ -482,7 +482,7 @@ def test_recall_collections_in_prefetch(plugin, tmp_path):
     _call(p, "whoosh_collection_add", collection="faq", title="Horaires",
           content="Le dépôt de Caen ouvre à 7 h 30.")
     context = p.prefetch("à quelle heure ouvre le dépôt de Caen ?")
-    assert "Extraits de collections" in context and "7 h 30" in context
+    assert "Collection excerpts" in context and "7 h 30" in context
     p.shutdown()
 
 
@@ -519,3 +519,16 @@ def test_register_ships_the_bundled_skills(plugin, monkeypatch):
     monkeypatch.setattr(module.code_tools, "codemode_status", lambda *a, **k: {"enabled": False})
     plugin.register(Ctx())
     assert "code-mode" not in seen and "photos" in seen  # sans codemode : mode normal
+
+
+def test_every_setting_text_has_an_english_translation(provider):
+    from whoosh_memory.i18n import EN
+
+    texts = set()
+    for field in provider._all_settings():
+        texts |= {field.get("label"), field.get("description")}
+        texts |= set((field.get("choice_labels") or {}).values())
+    for section in provider.tab_settings_schema():
+        texts.add(section["title"])
+    missing = sorted(t for t in texts - {None} if t not in EN and t.upper() != t)
+    assert not missing, missing

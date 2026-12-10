@@ -1,62 +1,63 @@
 ---
 name: collections
-description: "Créer et alimenter des index whoosh-memory dédiés à un contenu précis (dossiers de fichiers, notes produites par l'agent) puis y chercher."
+description: "Create and fill whoosh-memory indexes dedicated to specific content (file folders, notes produced by the agent), then search them."
 version: 0.13.0
 author: David Orel (dorel14)
 license: MIT
 metadata:
   hermes:
     tags: [Memory, Search, Index, Documents]
-    related_skills: [whoosh-memory:photos, whoosh-memory:memoire]
+    related_skills: [whoosh-memory:photos, whoosh-memory:memoire, whoosh-memory:veille]
 ---
 
-# Collections whoosh-memory
+# whoosh-memory collections
 
-Une **collection** est un index dédié à un contenu précis : la documentation d'un client, les
-contrats d'un dossier, des notes de veille sur un sujet… Elle a un nom, une description (qui te dit
-quand y chercher), des sources (dossiers ou fichiers) et des filtres.
+A **collection** is an index dedicated to specific content: a client's documentation, the contracts
+of a folder, notes on a topic… It has a name, a description (which tells you when to search it),
+sources (folders or files) and filters. There are three kinds: `files` (default), `photos` (described
+by a vision model, skill `whoosh-memory:photos`) and `veille` (web research saved by the agent, skill
+`whoosh-memory:veille`).
 
-## Quand l'utiliser
+## When to use it
 
-- On te demande d'« indexer », de « rendre cherchable » ou de « mémoriser » un dossier ou un ensemble
-  de fichiers précis.
-- Tu dois retrouver une information dans un corpus déjà indexé : cherche d'abord avec
-  `whoosh_collection_search`, avant de relire les fichiers un par un.
-- Tu produis un contenu réutilisable (synthèse, procédure, compte rendu) qui doit pouvoir être
-  retrouvé plus tard : dépose-le avec `whoosh_collection_add`.
+- You are asked to "index", "make searchable" or "remember" a specific folder or set of files.
+- You need information from an already indexed body of content: search first with
+  `whoosh_collection_search`, before re-reading the files one by one.
+- You produce reusable content (summary, procedure, report) that must be findable later: put it in a
+  collection with `whoosh_collection_add`.
 
-## Procédure
+## Procedure
 
-1. **Lister l'existant** : `whoosh_collections(action="list")`. Réutilise une collection existante
-   si son objet correspond, plutôt que d'en créer une nouvelle.
-2. **Créer** : `whoosh_collections(action="create", name="clients-acme", description="Documentation
-   et échanges du client ACME : contrats, comptes rendus, procédures", paths=["/opt/data/docs/acme"],
+1. **List what exists**: `whoosh_collections(action="list")`. Reuse an existing collection when its
+   purpose fits, rather than creating a new one.
+2. **Create**: `whoosh_collections(action="create", name="client-acme", description="ACME client
+   documentation and exchanges: contracts, meeting notes, procedures", paths=["/opt/data/docs/acme"],
    extensions=[".pdf", ".docx", ".md"], exclude=["archives/*"])`.
-   - Nom : minuscules, chiffres, `-` ou `_`, de 2 à 40 caractères.
-   - La description doit dire **quoi** et **quand** : c'est elle que lira l'agent qui cherchera ensuite.
-   - Les chemins doivent se trouver sous une racine autorisée (`collections_allowed_roots`) ; en
-     Docker, un dossier de l'hôte doit d'abord être monté dans le conteneur.
-3. **Indexer** : `whoosh_collections(action="index", name="clients-acme")`. L'indexation est
-   incrémentale : seuls les fichiers nouveaux ou modifiés sont retraités. `full=true` reconstruit tout.
-4. **Vérifier** : `whoosh_collections(action="list")` affiche le nombre de documents et le dernier
-   scan (fichiers indexés, erreurs, fichiers vides).
-5. **Chercher** : `whoosh_collection_search(query="pénalités de retard", collections=["clients-acme"])`.
-   Sans `collections`, la recherche porte sur toutes les collections accessibles.
+   - Name: lowercase letters, digits, `-` or `_`, 2 to 40 characters.
+   - The description must say **what** and **when**: it is what the next agent reads before searching.
+   - Paths must be under an allowed root (`collections_allowed_roots`); with Docker, a host folder
+     must first be mounted in the container.
+3. **Index**: `whoosh_collections(action="index", name="client-acme")`. Indexing is incremental:
+   only new or changed files are processed again. `full=true` rebuilds everything.
+4. **Check**: `whoosh_collections(action="list")` shows the number of documents and the last scan
+   (indexed files, errors, empty files).
+5. **Search**: `whoosh_collection_search(query="late payment penalties", collections=["client-acme"])`.
+   Without `collections`, the search covers every accessible collection.
 
-## Collections de photos
+## Photo collections
 
-Pour des images décrites par un modèle de vision (champs choisis, description par lots, filtres
-`where`), suis le skill `whoosh-memory:photos`.
+For images described by a vision model (chosen fields, batch descriptions, `where` filters), follow
+the skill `whoosh-memory:photos`.
 
-## Règles
+## Rules
 
-- Créer, modifier, réindexer une collection ou y ajouter du contenu demande un **admin** (utilisateur
-  listé dans `admin_user_ids`, ou session locale CLI, TUI ou desktop) ou un **agent autorisé**
-  (contexte listé dans `collections_manager_contexts`, par défaut `cron` et `subagent`).
-  Supprimer une collection (`action="drop"`, avec `confirm` égal au nom) est réservé aux admins.
-- Les fichiers sensibles (`.env`, clés, `auth.json`, `credentials*`…) ne sont jamais indexés.
-- Une collection `private=true` n'est visible que des admins et des agents autorisés.
-- `recall=true` fait remonter automatiquement la collection avant chaque tour : réserve-le aux
-  corpus courts et souvent utiles, sinon le contexte se remplit pour rien.
-- Pour une réindexation régulière, crée une tâche cron qui appelle
-  `whoosh_collections(action="index", name=...)` (avec le toolset `memory` activé).
+- Creating, changing or reindexing a collection, or adding content to it, requires an **admin** (user
+  listed in `admin_user_ids`, or a local CLI, TUI or desktop session) or an **allowed agent** (context
+  listed in `collections_manager_contexts`, by default `cron` and `subagent`). Deleting a collection
+  (`action="drop"`, with `confirm` equal to the name) is reserved to admins.
+- Sensitive files (`.env`, keys, `auth.json`, `credentials*`…) are never indexed.
+- A `private=true` collection is only visible to admins and allowed agents.
+- `recall=true` brings the collection up automatically before each turn: keep it for short,
+  often-useful content, otherwise the context fills up for nothing.
+- For regular reindexing, create a cron job that calls `whoosh_collections(action="index", name=...)`
+  (with the `memory` toolset enabled).

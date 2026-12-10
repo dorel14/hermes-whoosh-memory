@@ -294,7 +294,7 @@ def test_provider_cron_creates_and_searches(plugin, tmp_path, monkeypatch):
     res = _call(cron, "whoosh_collection_search", where={"niveau": "sensuel"})
     assert [r["filename"] for r in res["results"]] == ["lit.png"]
     assert "query ou where" in _call(cron, "whoosh_collection_search")["error"]
-    assert "filtres where : contexte" in cron.system_prompt_block()
+    assert "where filters: contexte" in cron.system_prompt_block()
     assert cron.prefetch("plage") == "" or "Extraits de collections" not in cron.prefetch("plage")
     cron.shutdown()
 
@@ -384,3 +384,18 @@ def test_prompt_change_redescribes(colls, photos):
     colls.create("docs", description="d")
     with pytest.raises(CollectionError, match="photos"):
         colls.update("docs", prompt="x")
+
+
+def test_vision_prompt_language_and_fields_marker(tmp_path):
+    from whoosh_memory.photo_jobs import description_language
+    from whoosh_memory.photo_schema import build_prompt, normalize_schema
+
+    fields = normalize_schema({"lieu": "plage / ville", "mots": []})
+    prompt = build_prompt(fields, "Context ({fields}).", language="German")
+    assert prompt.startswith("Context (lieu, mots).") and "in German" in prompt
+    assert build_prompt(fields, "Lina ({champs}).", "replace") == "Lina (lieu, mots)."
+    (tmp_path / "config.yaml").write_text("display:\n  language: fr\n", encoding="utf-8")
+    assert description_language({"photos_language": "auto"}, tmp_path) == "French"
+    assert description_language({"photos_language": "Spanish"}, tmp_path) == "Spanish"
+    (tmp_path / "config.yaml").write_text("display:\n  language: ja\n", encoding="utf-8")
+    assert description_language({}, tmp_path) == "English"

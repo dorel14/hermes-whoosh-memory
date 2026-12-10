@@ -16,7 +16,8 @@ appel réseau (voir « Transparence » pour les options qui en font).
 turns, `MEMORY.md` / `USER.md` writes and agent notes, plus optional indexes for skills, saved web
 research ("veille"), folders of files and photo folders described by a vision model, with a page in the Hermes Webapp / Desktop (and the legacy dashboard).
 The web UI and the settings follow Hermes' language (French or English; English for any other
-language). Tool descriptions and bundled agent skills are in French.
+language). Tool descriptions, the system prompt block and the bundled agent skills are in English;
+the agent still answers in the user's language.
 
 | What | When | Details |
 |---|---|---|
@@ -235,7 +236,8 @@ toolset `memory` activé** pour que les outils du plugin lui soient proposés. E
 
 ## Skills fournis
 
-Le plugin livre sept skills à l'agent (en lecture seule, non copiés dans `~/.hermes/skills/`) quand
+Le plugin livre sept skills à l'agent, rédigés en anglais (noms inchangés pour ne pas casser les
+tâches cron qui les chargent) (en lecture seule, non copiés dans `~/.hermes/skills/`) quand
 whoosh-memory est le fournisseur de mémoire actif (`memory.provider`). L'agent les voit dans sa liste
 de skills (`<available_skills>` du prompt, `skills_list`) et les charge avec
 `skill_view(name="whoosh-memory:<nom>")`. Ils n'apparaissent pas dans la page **Skills** du Webapp
@@ -424,6 +426,11 @@ d'un serveur et leurs paramètres. En mode `manuel` et pour `openai`, l'authenti
 `header` avec `vision_auth_header`, ou `basic` avec `vision_auth_username`). Le secret est un champ
 masqué que Hermes range dans le `.env` du profil (`WHOOSH_MEMORY_VISION_TOKEN`) : il n'est jamais
 écrit dans `config.json`.
+
+La consigne générée pour les champs est en anglais ; le modèle écrit les valeurs dans la langue de
+`photos_language` (`auto` : celle de Hermes, français ou anglais ; sinon un nom de langue, ex.
+`German`). Changer ce réglage ne redécrit pas les photos déjà en cache. Dans la consigne d'une
+collection, `{fields}` (ou `{champs}`) est remplacé par la liste des champs.
 
 Les images sont réduites à 1280 px avant l'envoi si Pillow est installé. Le backend `mcp` demande le
 SDK `mcp`, fourni par l'extra `mcp` de Hermes.
