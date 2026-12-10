@@ -5,6 +5,30 @@ messages de commit. Les versions antérieures à 0.11.0 sont décrites dans les 
 
 <!-- version list -->
 
+## v0.14.0 (2026-12-10)
+
+### Bug Fixes
+
+- **dashboard**: Build the skills index without waiting for a conversation
+  ([`0592907`](https://github.com/dorel14/hermes-whoosh-memory/commit/05929073d8ff16d71d3f1515f37897d03853cec4))
+
+- **ui**: Settings Cancel and Save only act when something changed
+  ([`a3a7581`](https://github.com/dorel14/hermes-whoosh-memory/commit/a3a7581cf8b7f254b8810d3b21800c36483a880c))
+
+- **ui**: Settings Cancel and Save only act when something changed
+  ([`a8f208e`](https://github.com/dorel14/hermes-whoosh-memory/commit/a8f208eae51e78183fd26b84697052f82f06cd2f))
+
+### Documentation
+
+- Languages, vision form and veille schema
+  ([`807f234`](https://github.com/dorel14/hermes-whoosh-memory/commit/807f2348f64bfb78b833e5a1e282d678b444c87c))
+
+### Features
+
+- Native settings, simpler vision form, veille schema and English UI
+  ([`8dac410`](https://github.com/dorel14/hermes-whoosh-memory/commit/8dac410a34fd359ce587fcd393201d570f4fbdd2))
+
+
 ## v0.13.0 (2026-12-09)
 
 ### Bug Fixes

@@ -1,5 +1,5 @@
 name: whoosh-memory
-version: "0.13.0"
+version: "0.14.0"
 description: "Hybrid local memory (BM25 + optional vectors) on whoosh-ng: indexes conversations and MEMORY.md / USER.md entries, recalls relevant context before each turn; skills index, research (veille) collections, collections of files and of photos described by a vision model, Webapp / Hermes Desktop page in English or French. Local indexes."
 author: "David Orel (dorel14)"
 license: MIT

@@ -1,7 +1,7 @@
 ---
 name: veille
 description: "Save research sources (articles, announcements, trends) in whoosh-memory research (veille) collections, typically from a cron job, and find them by topic or date."
-version: 0.13.0
+version: 0.14.0
 author: David Orel (dorel14)
 license: MIT
 metadata:

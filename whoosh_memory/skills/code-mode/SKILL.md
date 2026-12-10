@@ -1,7 +1,7 @@
 ---
 name: code-mode
 description: "Save tokens: batch MCP calls and whoosh-memory searches in a single codemode script that filters the results and returns only what matters."
-version: 0.13.0
+version: 0.14.0
 author: David Orel (dorel14)
 license: MIT
 metadata:

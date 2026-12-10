@@ -1,7 +1,7 @@
 ---
 name: recherche-skills
 description: "Find the skill and section that answer a need (procedure, command, example) by searching the skills index instead of reading files one by one."
-version: 0.13.0
+version: 0.14.0
 author: David Orel (dorel14)
 license: MIT
 metadata:
