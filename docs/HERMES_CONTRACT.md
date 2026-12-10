@@ -319,5 +319,11 @@ configuration, lue par `hermes_cli.config.load_config_readonly()` (API publique)
   (module de `hermes_cli/data/plugin_api.json`) → `plugin.whoosh-memory.progress` pour les clients
   connectés au processus qui l'émet ; ailleurs (cron, CLI) l'appel ne fait rien. La page garde un relevé
   de `/status` en secours.
+- Langue : `useI18n().locale` (langue d'affichage de Hermes, `display.language`) ; la page envoie
+  `lang=` à chaque appel `ctx.rest`, et le serveur traduit libellés et messages
+  (`whoosh_memory/i18n.py`). `ctx.i18n.register` n'est pas utilisé : il résout des clés par chemin
+  pointé (`panel.title`), incompatible avec des clés en texte français. Champs du SDK : `Input`,
+  `Textarea`, `Select*` (Radix : pas de valeur vide, d'où une valeur sentinelle), `Switch`, `ListRow`
+  (ligne de réglage native).
 - Styles : variables du thème (`--ui-text-*`, `--ui-stroke-secondary`, `--ui-bg-card`, `--ui-bg-elevated`,
   `--ui-accent`, `--ui-red`, `--ui-green`) en styles en ligne ; composants `Button` et `Badge` du SDK.
