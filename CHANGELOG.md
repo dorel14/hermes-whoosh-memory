@@ -5,6 +5,14 @@ messages de commit. Les versions antérieures à 0.11.0 sont décrites dans les 
 
 <!-- version list -->
 
+## v0.14.2 (2026-12-11)
+
+### Bug Fixes
+
+- **vision**: Offer every MCP server declared in Hermes, stdio and OAuth included
+  ([`7eda4e3`](https://github.com/dorel14/hermes-whoosh-memory/commit/7eda4e3e455345db1a2a614a9b83bdf4d70e4980))
+
+
 ## v0.14.1 (2026-12-11)
 
 ### Bug Fixes
