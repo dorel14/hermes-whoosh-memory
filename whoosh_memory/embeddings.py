@@ -43,6 +43,8 @@ import threading
 import urllib.error
 import urllib.request
 
+from .http import open_url
+
 logger = logging.getLogger("hermes.plugins.whoosh-memory.embeddings")
 
 DEFAULT_DIM = 384
@@ -279,7 +281,8 @@ class OllamaProvider:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+        # Sans suivi des redirections, comme les autres appels sortants (whoosh_memory.http).
+        with open_url(req, timeout=self._timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         vec = data.get("embedding")
         if not isinstance(vec, list):

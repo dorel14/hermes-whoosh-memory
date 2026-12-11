@@ -1464,6 +1464,14 @@ class WhooshMemoryProvider(MemoryProvider):
     def _vision_test(self, path: str) -> dict[str, Any]:
         if not path:
             return {"error": "path est obligatoire"}
+        # Même confinement que les collections et la page : HERMES_HOME et
+        # collections_allowed_roots, liens symboliques résolus.
+        if self._collections is None:
+            return {"error": "collections indisponibles : chemin non vérifiable"}
+        try:
+            path = self._collections.check_path(path)
+        except CollectionError as exc:
+            return {"error": str(exc)}
         try:
             backend = vision.build_backend(self._config, self._hermes_home)
             if backend is None:
