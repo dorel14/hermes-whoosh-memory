@@ -5,6 +5,14 @@ messages de commit. Les versions antérieures à 0.11.0 sont décrites dans les 
 
 <!-- version list -->
 
+## v0.14.3 (2026-12-11)
+
+### Bug Fixes
+
+- **ui**: Pick the agent on the Webapp / Desktop page
+  ([`b8af10c`](https://github.com/dorel14/hermes-whoosh-memory/commit/b8af10ce5fbb97b65946304a789f427e07bf4d81))
+
+
 ## v0.14.2 (2026-12-11)
 
 ### Bug Fixes

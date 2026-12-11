@@ -1,7 +1,7 @@
 ---
 name: photos
 description: "Index a folder of photos described by a vision model with chosen fields (outfit, place, level…), follow batch descriptions and find images by criteria."
-version: 0.14.2
+version: 0.14.3
 author: David Orel (dorel14)
 license: MIT
 metadata:
