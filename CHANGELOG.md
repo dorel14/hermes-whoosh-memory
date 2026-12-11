@@ -5,6 +5,14 @@ messages de commit. Les versions antérieures à 0.11.0 sont décrites dans les 
 
 <!-- version list -->
 
+## v0.14.1 (2026-12-11)
+
+### Bug Fixes
+
+- **vision**: Never follow redirects with credentials, confine vision test paths
+  ([`38464b4`](https://github.com/dorel14/hermes-whoosh-memory/commit/38464b4810d464b304b0ad92b36ed7ef037b3c2d))
+
+
 ## v0.14.0 (2026-12-10)
 
 ### Bug Fixes

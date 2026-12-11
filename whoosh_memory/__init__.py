@@ -9,7 +9,7 @@ from .config import DEFAULTS, load_config
 from .search import SearchHit, index_documents, whoosh_search
 from .tools import whoosh_add, whoosh_forget, whoosh_open, whoosh_stats
 
-__version__ = "0.14.0"
+__version__ = "0.14.1"
 
 __all__ = [
     "__version__",
