@@ -287,10 +287,24 @@ def test_secret_never_written_to_config_json(provider, tmp_path):
 
 
 def test_vision_test_tool_errors_are_json(provider, tmp_path):
-    assert "aucun backend" in _call(provider, "whoosh_vision_test", path="/x.jpg")["error"]
+    img = tmp_path / "x.jpg"
+    img.write_bytes(b"\xff\xd8\xff")
+    assert "aucun backend" in _call(provider, "whoosh_vision_test", path=str(img))["error"]
     provider.save_config({"vision_backend": "openai"}, str(tmp_path))
-    err = _call(provider, "whoosh_vision_test", path=str(tmp_path / "absent.jpg"))
+    err = _call(provider, "whoosh_vision_test", path=str(img))
     assert "vision_openai_base_url" in err["error"]
+
+
+def test_vision_test_tool_is_confined_to_allowed_roots(provider, tmp_path, tmp_path_factory):
+    """Même règle que les collections : HERMES_HOME et collections_allowed_roots, liens résolus."""
+    outside = tmp_path_factory.mktemp("ailleurs") / "secret.jpg"
+    outside.write_bytes(b"\xff\xd8\xff")
+    err = _call(provider, "whoosh_vision_test", path=str(outside))["error"]
+    assert "hors des racines autorisées" in err
+    link = tmp_path / "lien.jpg"
+    link.symlink_to(outside)
+    assert "hors des racines autorisées" in _call(provider, "whoosh_vision_test",
+                                                  path=str(link))["error"]
 
 
 def test_vision_test_tool_round_trip(provider, tmp_path, monkeypatch):

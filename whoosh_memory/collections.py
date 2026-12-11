@@ -236,6 +236,10 @@ class Collections:
 
     # -- chemins --
 
+    def check_path(self, raw: str) -> str:
+        """Chemin réel (liens résolus) sous une racine autorisée, sinon :class:`CollectionError`."""
+        return self._check_path(raw)
+
     def _check_path(self, raw: str) -> str:
         path = Path(os.path.realpath(os.path.expanduser(str(raw).strip())))
         if not str(raw).strip():

@@ -1,6 +1,9 @@
 """Backend ``openai`` : toute API compatible OpenAI ``/chat/completions`` avec images
 (Ollama, LM Studio, vLLM, llama.cpp server, fournisseurs cloud). Bibliothèque
-standard uniquement (``urllib``), aucune dépendance."""
+standard uniquement (``urllib``), aucune dépendance.
+
+Les redirections ne sont pas suivies (:mod:`whoosh_memory.http`) : l'en-tête d'authentification ne
+peut pas partir vers un autre hôte."""
 
 from __future__ import annotations
 
@@ -8,6 +11,7 @@ import json
 import urllib.error
 import urllib.request
 
+from ..http import RedirectRefused, open_url
 from .base import DESCRIBE_PROMPT, VisionError, VisionResult, data_url, result_from_payload
 
 
@@ -64,8 +68,10 @@ class OpenAIVisionBackend:
             self._url, data=json.dumps(body).encode("utf-8"), headers=self._headers, method="POST"
         )
         try:
-            with urllib.request.urlopen(request, timeout=self._timeout) as response:
+            with open_url(request, timeout=self._timeout) as response:
                 data = json.loads(response.read().decode("utf-8"))
+        except RedirectRefused as exc:
+            raise VisionError(f"backend 'openai' : HTTP {exc.code}, {exc.reason}") from exc
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:300]
             raise VisionError(f"backend 'openai' : HTTP {exc.code} {detail}") from exc
