@@ -253,6 +253,74 @@ function SmallBadge(props) {
 
 /*@@CORE@@*/
 
+// -- agent choisi --------------------------------------------------------------------
+// La page n'est pas une conversation : sans chat au premier plan, ctx.rest viserait l'agent
+// « général » de la fenêtre. L'agent est donc choisi sur la page (par défaut celui de la
+// conversation en cours, choix retenu) et envoyé explicitement : un ?profile= déjà présent
+// dans le chemin l'emporte sur la portée ambiante (Desktop comme Webapp).
+const PROFILE_KEY = 'whoosh-memory.profile'
+const profileListeners = new Set()
+let chosenProfile = readStoredProfile()
+
+function readStoredProfile() {
+  try {
+    return window.localStorage.getItem(PROFILE_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+function focusedProfile() {
+  try {
+    return (host.state && host.state.profile && host.state.profile.get()) || ''
+  } catch {
+    return ''
+  }
+}
+
+function currentProfile() {
+  return chosenProfile || focusedProfile()
+}
+
+function setProfile(name) {
+  chosenProfile = name || ''
+  try {
+    window.localStorage.setItem(PROFILE_KEY, chosenProfile)
+  } catch {
+    // stockage indisponible : le choix vaut pour cette session
+  }
+  profileListeners.forEach(fn => fn())
+}
+
+function useCurrentProfile() {
+  const [, bump] = React.useState(0)
+  React.useEffect(() => {
+    const fn = () => bump(n => n + 1)
+    profileListeners.add(fn)
+    return () => profileListeners.delete(fn)
+  }, [])
+  return currentProfile()
+}
+
+function withProfile(path) {
+  const profile = currentProfile()
+  if (!profile) return path
+  return path + (path.includes('?') ? '&' : '?') + 'profile=' + encodeURIComponent(profile)
+}
+
+const profiles = {
+  list() {
+    return Promise.resolve(host.profiles.list()).then(rows =>
+      (Array.isArray(rows) ? rows : (rows && rows.profiles) || []).map(p => ({
+        name: p.name,
+        label: p.display_name || p.bot_title || p.name
+      }))
+    )
+  },
+  useCurrent: useCurrentProfile,
+  set: setProfile
+}
+
 function makeUI(ctx, { inlineSettings }) {
   return createWhooshMemoryUI({
     React,
@@ -269,11 +337,12 @@ function makeUI(ctx, { inlineSettings }) {
     api(path, method, body) {
       const opts = { method: method || 'GET' }
       if (body !== undefined) opts.body = body
-      return ctx.rest(path, opts)
+      return ctx.rest(withProfile(path), opts)
     },
+    profiles,
     thumb(path) {
       return ctx
-        .rest('/thumb.json?path=' + encodeURIComponent(path))
+        .rest(withProfile('/thumb.json?path=' + encodeURIComponent(path)))
         .then(r => (r && r.data_url ? { url: r.data_url } : null))
     },
     confirm: text => window.confirm(text),

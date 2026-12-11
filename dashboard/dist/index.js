@@ -21,6 +21,8 @@
     "activé": "on",
     "Afficher quelques images du dossier pour vérifier que c'est le bon.": "Show a few images from the folder to check it is the right one.",
     "Affichée à l'agent dans son prompt : c'est elle qui lui dit quand chercher dans cette collection. Dis quoi et quand.": "Shown to the agent in its prompt: it tells the agent when to search this collection. Say what it holds and when to use it.",
+    "Agent": "Agent",
+    "Agent (profil Hermes) dont la page affiche et modifie la mémoire, les collections et les réglages, serveurs MCP compris. Par défaut, celui de la conversation en cours ; le choix est retenu.": "Agent (Hermes profile) whose memory, collections and settings, MCP servers included, the page shows and edits. By default, the agent of the current conversation; the choice is remembered.",
     "Aide": "Help",
     "Ajoute wm_skill_search, wm_collection_search, wm_veille_search et wm_veille_add à la liste extra_tools de codemode, sans toucher au reste. Effet au prochain appel codemode.": "Adds wm_skill_search, wm_collection_search, wm_veille_search and wm_veille_add to codemode's extra_tools list, leaving the rest unchanged. Takes effect on the next codemode call.",
     "Ajouter ce dossier (et ses sous-dossiers) aux sources de la collection.": "Add this folder (and its subfolders) to the collection's sources.",
@@ -368,6 +370,7 @@
       purge: "Supprime les fiches plus anciennes que l'âge maximal de la collection (fait aussi au démarrage de l'agent).",
       settings: "Réglages propres à whoosh-memory : modèle de vision des photos et règles des collections. Les réglages de la mémoire elle-même (rappel, skills, admins) restent dans Configuration › Mémoire. Les scans lancés ici les appliquent tout de suite ; l'agent les prend à sa prochaine session.",
       secret_clear: "Supprime le secret du .env du profil.",
+      agent: "Agent (profil Hermes) dont la page affiche et modifie la mémoire, les collections et les réglages, serveurs MCP compris. Par défaut, celui de la conversation en cours ; le choix est retenu.",
       skills_update: "Indexe les skills ajoutés ou modifiés depuis le dernier passage. Fait aussi automatiquement à l'ouverture de cette page et au début de chaque conversation.",
       skills_rebuild: "Vide l'index des skills et réindexe tous les skills.",
       veille_schema: "Le schéma est le même pour toutes les collections de veille : l'agent remplit les champs « agent » avec whoosh_veille_add, les autres sont tenus à jour automatiquement. La recherche porte sur le titre, le résumé, les points clés et les thèmes.",
@@ -1100,7 +1103,38 @@
         })));
     }
 
-    return { Page: WhooshMemoryPage, Settings: SettingsPanel, Indexing: IndexingPanel };
+    // -- agent (profil Hermes) dont la page montre les données ---------------------
+    // env.profiles (Webapp / Desktop) : list() -> Promise<[{name, label}]>, useCurrent() (hook),
+    // set(name). Le contenu est remonté à chaque changement d'agent (clé = profil).
+    function AgentPicker() {
+      var p = env.profiles;
+      var current = p.useCurrent();
+      var _l = useState([]), list = _l[0], setList = _l[1];
+      useEffect(function () { p.list().then(setList).catch(function () {}); }, []);
+      var options = list.slice();
+      if (current && !options.some(function (o) { return o.name === current; })) {
+        options.unshift({ name: current, label: current });
+      }
+      return h("div", { className: "flex flex-wrap items-center gap-2 text-sm" },
+        h("span", { className: "font-medium" }, T("Agent")), h(Help, { text: HELP.agent }),
+        h("div", { className: "w-72" },
+          h("select", { className: inputCls, value: current, "aria-label": T("Agent"),
+            onChange: function (e) { p.set(e.target.value); } },
+            options.map(function (o) { return h("option", { key: o.name, value: o.name }, o.label || o.name); }))));
+    }
+
+    function withAgent(Inner) {
+      return function AgentScoped(props) {
+        useLang();
+        if (!env.profiles) return h(Inner, props);
+        var current = env.profiles.useCurrent();
+        return h("div", { className: "flex flex-col gap-4" },
+          h(AgentPicker, null),
+          h(Inner, Object.assign({ key: current || "-" }, props)));
+      };
+    }
+
+    return { Page: withAgent(WhooshMemoryPage), Settings: withAgent(SettingsPanel), Indexing: IndexingPanel };
   }
 
   var ui = createWhooshMemoryUI({
