@@ -336,3 +336,19 @@ configuration, lue par `hermes_cli.config.load_config_readonly()` (API publique)
   (ligne de réglage native).
 - Styles : variables du thème (`--ui-text-*`, `--ui-stroke-secondary`, `--ui-bg-card`, `--ui-bg-elevated`,
   `--ui-accent`, `--ui-red`, `--ui-green`) en styles en ligne ; composants `Button` et `Badge` du SDK.
+
+## 19. Règles d'affichage des skills (hermes-agent 59e88db4)
+
+- `agent/skill_utils.py` : `get_disabled_skill_names(platform)` = `skills.disabled` ∪
+  `skills.platform_disabled.<platform>` (plateforme de la session, sinon `HERMES_PLATFORM` /
+  `HERMES_SESSION_PLATFORM`) ; `skill_matches_platform` compare `platforms:` à `sys.platform`
+  (`macos`→`darwin`, `windows`→`win32`) ; `extract_skill_conditions` lit `metadata.hermes`
+  (`requires_toolsets`, `requires_tools`, `fallback_for_toolsets`, `fallback_for_tools`,
+  `session_platforms`).
+- `agent/prompt_builder.py:_skill_should_show` : `session_platforms` masque un skill hors de ces
+  canaux (plateforme inconnue : affiché) ; `requires_*` le masque s'il manque un outil,
+  `fallback_for_*` s'il est présent.
+- Le fournisseur de mémoire reçoit `platform` à `initialize()` mais pas les toolsets de l'agent :
+  le plugin applique désactivation, système et canal, et signale les conditions d'outils
+  (`conditions` dans les résultats de `whoosh_skill_search`). Les règles sont gardées dans le
+  manifeste de l'index (`visibility`), relu une fois s'il vient d'une version antérieure.

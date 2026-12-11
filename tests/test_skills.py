@@ -203,3 +203,64 @@ def test_support_dirs_are_excluded(tmp_path):
     assert _is_excluded(root / ".git" / "a" / "SKILL.md", root)
     assert not _is_excluded(root / "scripts" / "SKILL.md", root)  # pas de SKILL.md au-dessus
     assert not _is_excluded(root / "outil" / "SKILL.md", root)
+
+
+def _skill(name: str, hermes: str = "", top: str = "") -> str:
+    meta = f"metadata:\n  hermes:\n{hermes}" if hermes else ""
+    return (f"---\nname: {name}\ndescription: Sauvegarde des photos {name}.\n{top}{meta}---\n"
+            f"# {name}\n## Usage\nSauvegarder les photos du serveur.\n")
+
+
+def test_skills_follow_hermes_visibility_rules(tmp_path, monkeypatch):
+    """Comme la liste de skills de Hermes : désactivés pour le canal, autre système, autres
+    canaux écartés ; conditions d'outils signalées."""
+    import sys
+
+    root = tmp_path / "skills"
+    _write(root / "a" / "partout" / "SKILL.md", _skill("partout"))
+    _write(root / "a" / "mac-only" / "SKILL.md", _skill("mac-only", top="platforms: [macos]\n"))
+    _write(root / "a" / "telegram-only" / "SKILL.md",
+           _skill("telegram-only", "    session_platforms: [telegram]\n"))
+    _write(root / "a" / "needs-browser" / "SKILL.md",
+           _skill("needs-browser", "    requires_toolsets: [browser]\n"))
+    monkeypatch.setattr(sys, "platform", "linux")
+    ix = SkillsIndex(tmp_path / "idx", lambda: [root],
+                     disabled=lambda platform=None: {"partout"} if platform == "discord" else set())
+    ix.scan()
+    on_telegram = _skills(ix.search("sauvegarde photos", limit=10, platform="telegram"))
+    assert sorted(on_telegram) == ["needs-browser", "partout", "telegram-only"]
+    on_discord = _skills(ix.search("sauvegarde photos", limit=10, platform="discord"))
+    assert sorted(on_discord) == ["needs-browser"]
+    hit = next(r for r in ix.search("sauvegarde photos", limit=10) if r["skill"] == "needs-browser")
+    assert hit["conditions"] == ["requires toolsets: browser"]
+
+
+def test_old_manifest_is_upgraded_once(tmp_path, skills_root):
+    """Un index d'une version antérieure (sans règles d'affichage) est relu au scan suivant."""
+    ix = SkillsIndex(tmp_path / "idx", lambda: [skills_root], disabled=lambda: set())
+    ix.scan()
+    manifest = tmp_path / "idx" / "manifest.json"
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    for entry in data.values():
+        entry.pop("visibility")
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    again = SkillsIndex(tmp_path / "idx", lambda: [skills_root], disabled=lambda: set())
+    assert again.scan()["indexed"] == 2
+    assert again.scan()["indexed"] == 0
+
+
+def test_platform_disabled_uses_the_session_platform(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    from whoosh_memory import skills_index
+
+    cfg = {"skills": {"disabled": ["vieux"], "platform_disabled": {"telegram": ["lourd"]}}}
+    fake = types.ModuleType("hermes_cli.config")
+    fake.load_config_readonly = lambda: cfg
+    monkeypatch.setitem(sys.modules, "hermes_cli", types.ModuleType("hermes_cli"))
+    monkeypatch.setitem(sys.modules, "hermes_cli.config", fake)
+    monkeypatch.delenv("HERMES_PLATFORM", raising=False)
+    monkeypatch.delenv("HERMES_SESSION_PLATFORM", raising=False)
+    assert skills_index.default_disabled_skills("telegram") == {"vieux", "lourd"}
+    assert skills_index.default_disabled_skills("discord") == {"vieux"}
