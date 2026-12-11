@@ -8,6 +8,8 @@ var WM_EN = {
   "activé": "on",
   "Afficher quelques images du dossier pour vérifier que c'est le bon.": "Show a few images from the folder to check it is the right one.",
   "Affichée à l'agent dans son prompt : c'est elle qui lui dit quand chercher dans cette collection. Dis quoi et quand.": "Shown to the agent in its prompt: it tells the agent when to search this collection. Say what it holds and when to use it.",
+  "Agent": "Agent",
+  "Agent (profil Hermes) dont la page affiche et modifie la mémoire, les collections et les réglages, serveurs MCP compris. Par défaut, celui de la conversation en cours ; le choix est retenu.": "Agent (Hermes profile) whose memory, collections and settings, MCP servers included, the page shows and edits. By default, the agent of the current conversation; the choice is remembered.",
   "Aide": "Help",
   "Ajoute wm_skill_search, wm_collection_search, wm_veille_search et wm_veille_add à la liste extra_tools de codemode, sans toucher au reste. Effet au prochain appel codemode.": "Adds wm_skill_search, wm_collection_search, wm_veille_search and wm_veille_add to codemode's extra_tools list, leaving the rest unchanged. Takes effect on the next codemode call.",
   "Ajouter ce dossier (et ses sous-dossiers) aux sources de la collection.": "Add this folder (and its subfolders) to the collection's sources.",

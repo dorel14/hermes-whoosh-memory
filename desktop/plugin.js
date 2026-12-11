@@ -259,6 +259,8 @@ var WM_EN = {
   "activé": "on",
   "Afficher quelques images du dossier pour vérifier que c'est le bon.": "Show a few images from the folder to check it is the right one.",
   "Affichée à l'agent dans son prompt : c'est elle qui lui dit quand chercher dans cette collection. Dis quoi et quand.": "Shown to the agent in its prompt: it tells the agent when to search this collection. Say what it holds and when to use it.",
+  "Agent": "Agent",
+  "Agent (profil Hermes) dont la page affiche et modifie la mémoire, les collections et les réglages, serveurs MCP compris. Par défaut, celui de la conversation en cours ; le choix est retenu.": "Agent (Hermes profile) whose memory, collections and settings, MCP servers included, the page shows and edits. By default, the agent of the current conversation; the choice is remembered.",
   "Aide": "Help",
   "Ajoute wm_skill_search, wm_collection_search, wm_veille_search et wm_veille_add à la liste extra_tools de codemode, sans toucher au reste. Effet au prochain appel codemode.": "Adds wm_skill_search, wm_collection_search, wm_veille_search and wm_veille_add to codemode's extra_tools list, leaving the rest unchanged. Takes effect on the next codemode call.",
   "Ajouter ce dossier (et ses sous-dossiers) aux sources de la collection.": "Add this folder (and its subfolders) to the collection's sources.",
@@ -606,6 +608,7 @@ function createWhooshMemoryUI(env) {
     purge: "Supprime les fiches plus anciennes que l'âge maximal de la collection (fait aussi au démarrage de l'agent).",
     settings: "Réglages propres à whoosh-memory : modèle de vision des photos et règles des collections. Les réglages de la mémoire elle-même (rappel, skills, admins) restent dans Configuration › Mémoire. Les scans lancés ici les appliquent tout de suite ; l'agent les prend à sa prochaine session.",
     secret_clear: "Supprime le secret du .env du profil.",
+    agent: "Agent (profil Hermes) dont la page affiche et modifie la mémoire, les collections et les réglages, serveurs MCP compris. Par défaut, celui de la conversation en cours ; le choix est retenu.",
     skills_update: "Indexe les skills ajoutés ou modifiés depuis le dernier passage. Fait aussi automatiquement à l'ouverture de cette page et au début de chaque conversation.",
     skills_rebuild: "Vide l'index des skills et réindexe tous les skills.",
     veille_schema: "Le schéma est le même pour toutes les collections de veille : l'agent remplit les champs « agent » avec whoosh_veille_add, les autres sont tenus à jour automatiquement. La recherche porte sur le titre, le résumé, les points clés et les thèmes.",
@@ -1338,7 +1341,106 @@ function createWhooshMemoryUI(env) {
       })));
   }
 
-  return { Page: WhooshMemoryPage, Settings: SettingsPanel, Indexing: IndexingPanel };
+  // -- agent (profil Hermes) dont la page montre les données ---------------------
+  // env.profiles (Webapp / Desktop) : list() -> Promise<[{name, label}]>, useCurrent() (hook),
+  // set(name). Le contenu est remonté à chaque changement d'agent (clé = profil).
+  function AgentPicker() {
+    var p = env.profiles;
+    var current = p.useCurrent();
+    var _l = useState([]), list = _l[0], setList = _l[1];
+    useEffect(function () { p.list().then(setList).catch(function () {}); }, []);
+    var options = list.slice();
+    if (current && !options.some(function (o) { return o.name === current; })) {
+      options.unshift({ name: current, label: current });
+    }
+    return h("div", { className: "flex flex-wrap items-center gap-2 text-sm" },
+      h("span", { className: "font-medium" }, T("Agent")), h(Help, { text: HELP.agent }),
+      h("div", { className: "w-72" },
+        h("select", { className: inputCls, value: current, "aria-label": T("Agent"),
+          onChange: function (e) { p.set(e.target.value); } },
+          options.map(function (o) { return h("option", { key: o.name, value: o.name }, o.label || o.name); }))));
+  }
+
+  function withAgent(Inner) {
+    return function AgentScoped(props) {
+      useLang();
+      if (!env.profiles) return h(Inner, props);
+      var current = env.profiles.useCurrent();
+      return h("div", { className: "flex flex-col gap-4" },
+        h(AgentPicker, null),
+        h(Inner, Object.assign({ key: current || "-" }, props)));
+    };
+  }
+
+  return { Page: withAgent(WhooshMemoryPage), Settings: withAgent(SettingsPanel), Indexing: IndexingPanel };
+}
+
+// -- agent choisi --------------------------------------------------------------------
+// La page n'est pas une conversation : sans chat au premier plan, ctx.rest viserait l'agent
+// « général » de la fenêtre. L'agent est donc choisi sur la page (par défaut celui de la
+// conversation en cours, choix retenu) et envoyé explicitement : un ?profile= déjà présent
+// dans le chemin l'emporte sur la portée ambiante (Desktop comme Webapp).
+const PROFILE_KEY = 'whoosh-memory.profile'
+const profileListeners = new Set()
+let chosenProfile = readStoredProfile()
+
+function readStoredProfile() {
+  try {
+    return window.localStorage.getItem(PROFILE_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+function focusedProfile() {
+  try {
+    return (host.state && host.state.profile && host.state.profile.get()) || ''
+  } catch {
+    return ''
+  }
+}
+
+function currentProfile() {
+  return chosenProfile || focusedProfile()
+}
+
+function setProfile(name) {
+  chosenProfile = name || ''
+  try {
+    window.localStorage.setItem(PROFILE_KEY, chosenProfile)
+  } catch {
+    // stockage indisponible : le choix vaut pour cette session
+  }
+  profileListeners.forEach(fn => fn())
+}
+
+function useCurrentProfile() {
+  const [, bump] = React.useState(0)
+  React.useEffect(() => {
+    const fn = () => bump(n => n + 1)
+    profileListeners.add(fn)
+    return () => profileListeners.delete(fn)
+  }, [])
+  return currentProfile()
+}
+
+function withProfile(path) {
+  const profile = currentProfile()
+  if (!profile) return path
+  return path + (path.includes('?') ? '&' : '?') + 'profile=' + encodeURIComponent(profile)
+}
+
+const profiles = {
+  list() {
+    return Promise.resolve(host.profiles.list()).then(rows =>
+      (Array.isArray(rows) ? rows : (rows && rows.profiles) || []).map(p => ({
+        name: p.name,
+        label: p.display_name || p.bot_title || p.name
+      }))
+    )
+  },
+  useCurrent: useCurrentProfile,
+  set: setProfile
 }
 
 function makeUI(ctx, { inlineSettings }) {
@@ -1357,11 +1459,12 @@ function makeUI(ctx, { inlineSettings }) {
     api(path, method, body) {
       const opts = { method: method || 'GET' }
       if (body !== undefined) opts.body = body
-      return ctx.rest(path, opts)
+      return ctx.rest(withProfile(path), opts)
     },
+    profiles,
     thumb(path) {
       return ctx
-        .rest('/thumb.json?path=' + encodeURIComponent(path))
+        .rest(withProfile('/thumb.json?path=' + encodeURIComponent(path)))
         .then(r => (r && r.data_url ? { url: r.data_url } : null))
     },
     confirm: text => window.confirm(text),
