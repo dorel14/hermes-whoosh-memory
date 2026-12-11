@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
@@ -84,13 +85,18 @@ def default_skills_dirs(hermes_home: Path) -> Callable[[], list[Path]]:
     return dirs
 
 
-def default_disabled_skills() -> set[str]:
-    """Skills désactivés : ``skills.disabled`` et ``skills.platform_disabled.<plateforme>``."""
+def default_disabled_skills(platform: Optional[str] = None) -> set[str]:
+    """Skills désactivés : ``skills.disabled`` et ``skills.platform_disabled.<plateforme>``.
+
+    ``platform`` : canal de la conversation (telegram, discord, cli…), transmis par Hermes à
+    l'initialisation du fournisseur de mémoire ; à défaut, les variables d'environnement de
+    Hermes."""
     from .hermes_config import string_list
 
     cfg = _skills_config()
     disabled = set(string_list(cfg.get("disabled")))
-    platform = os.environ.get("HERMES_PLATFORM") or os.environ.get("HERMES_SESSION_PLATFORM")
+    platform = (platform or os.environ.get("HERMES_PLATFORM")
+                or os.environ.get("HERMES_SESSION_PLATFORM"))
     per_platform = cfg.get("platform_disabled")
     if platform and isinstance(per_platform, dict):
         disabled |= set(string_list(per_platform.get(platform)))
@@ -154,6 +160,9 @@ class ParsedSkillDocs:
     related: list[str]
     version: str
     docs: list[SkillDoc] = field(default_factory=list)
+    #: Règles d'affichage de Hermes : ``platforms`` (systèmes), ``session_platforms`` (canaux),
+    #: ``requires_toolsets``/``requires_tools``, ``fallback_for_toolsets``/``fallback_for_tools``.
+    visibility: dict[str, list[str]] = field(default_factory=dict)
 
 
 def _as_list(value: Any) -> list[str]:
@@ -225,6 +234,56 @@ def _chunk(text: str, size: int) -> list[str]:
     return chunks
 
 
+# -- règles d'affichage (mêmes clés que Hermes, agent/skill_utils.py) ----------------
+
+#: Conditions de ``metadata.hermes`` que Hermes applique avant de proposer un skill.
+CONDITION_KEYS = ("requires_toolsets", "requires_tools", "fallback_for_toolsets",
+                  "fallback_for_tools", "session_platforms")
+#: Systèmes de ``platforms:`` (frontmatter) -> préfixe de ``sys.platform``.
+_OS_MAP = {"macos": "darwin", "mac": "darwin", "osx": "darwin", "linux": "linux",
+           "windows": "win32", "win": "win32"}
+
+
+def skill_visibility(frontmatter: dict[str, Any]) -> dict[str, list[str]]:
+    """Règles d'affichage d'un skill, listes vides omises."""
+    metadata = frontmatter.get("metadata") if isinstance(frontmatter.get("metadata"), dict) else {}
+    hermes = metadata.get("hermes") if isinstance(metadata.get("hermes"), dict) else {}
+    out = {"platforms": [p.lower() for p in _as_list(frontmatter.get("platforms"))]}
+    for key in CONDITION_KEYS:
+        out[key] = _as_list(hermes.get(key))
+    return {k: v for k, v in out.items() if v}
+
+
+def os_matches(platforms: list[str]) -> bool:
+    """Vrai si le skill est fait pour le système de cette machine (liste vide : tous)."""
+    if not platforms:
+        return True
+    return any(sys.platform.startswith(_OS_MAP.get(p, p)) for p in platforms)
+
+
+def channel_matches(session_platforms: list[str], platform: Optional[str]) -> bool:
+    """Vrai si le skill vaut pour ce canal ; plateforme inconnue : vrai, comme Hermes."""
+    if not session_platforms or not platform:
+        return True
+    return platform.strip().lower() in {p.lower() for p in session_platforms}
+
+
+def visibility_notes(visibility: dict[str, list[str]]) -> list[str]:
+    """Conditions d'outils, signalées à l'agent qui connaît ses propres outils."""
+    notes = []
+    if visibility.get("requires_toolsets"):
+        notes.append("requires toolsets: " + ", ".join(visibility["requires_toolsets"]))
+    if visibility.get("requires_tools"):
+        notes.append("requires tools: " + ", ".join(visibility["requires_tools"]))
+    if visibility.get("fallback_for_toolsets"):
+        notes.append("fallback, not offered when these toolsets are enabled: "
+                     + ", ".join(visibility["fallback_for_toolsets"]))
+    if visibility.get("fallback_for_tools"):
+        notes.append("fallback, not offered when these tools exist: "
+                     + ", ".join(visibility["fallback_for_tools"]))
+    return notes
+
+
 def parse_skill(
     skill_md: Path,
     *,
@@ -253,6 +312,7 @@ def parse_skill(
         tags=tags,
         related=related,
         version=str(fm.get("version") or ""),
+        visibility=skill_visibility(fm),
     )
     summary = "\n".join(
         p for p in (description, "Tags : " + ", ".join(tags) if tags else "",
@@ -312,7 +372,7 @@ class SkillsIndex:
         index_dir: Path,
         skills_dirs: Callable[[], list[Path]],
         *,
-        disabled: Callable[[], set[str]] = default_disabled_skills,
+        disabled: Callable[..., set[str]] = default_disabled_skills,
         max_file_kb: int = 256,
         chunk_size: int = 1500,
     ) -> None:
@@ -403,7 +463,10 @@ class SkillsIndex:
         """
         current = self._discover()
         previous = {} if full else self._manifest
-        changed = [k for k, v in current.items() if previous.get(k, {}).get("files") != v["files"]]
+        # Une entrée sans "visibility" vient d'une version antérieure : on la relit une fois.
+        changed = [k for k, v in current.items()
+                   if previous.get(k, {}).get("files") != v["files"]
+                   or "visibility" not in previous.get(k, {})]
         removed = [k for k in previous if k not in current] if not full else []
         stats = {"skills": len(current), "indexed": 0, "removed": 0, "errors": 0}
         if not changed and not removed and not full:
@@ -458,7 +521,8 @@ class SkillsIndex:
                         related=parsed.related,
                         version=parsed.version,
                     )
-                self._manifest[key] = {"name": parsed.name, "files": entry["files"]}
+                self._manifest[key] = {"name": parsed.name, "files": entry["files"],
+                                       "visibility": parsed.visibility}
                 stats["indexed"] += 1
             if full:
                 self._manifest = {k: v for k, v in self._manifest.items() if k in current}
@@ -475,8 +539,29 @@ class SkillsIndex:
 
     # -- recherche --
 
+    def _visibility(self) -> dict[str, dict[str, list[str]]]:
+        return {v["name"]: v.get("visibility") or {} for v in self._manifest.values()
+                if v.get("name")}
+
+    def hidden_skills(self, platform: Optional[str] = None) -> set[str]:
+        """Skills que Hermes ne proposerait pas ici : désactivés (globalement ou pour ce canal),
+        faits pour un autre système ou pour d'autres canaux."""
+        hidden = set(self._disabled_for(platform))
+        for name, vis in self._visibility().items():
+            if not os_matches(vis.get("platforms", [])) or not channel_matches(
+                    vis.get("session_platforms", []), platform):
+                hidden.add(name)
+        return hidden
+
+    def _disabled_for(self, platform: Optional[str]) -> set[str]:
+        try:
+            return set(self._disabled(platform) or set())
+        except TypeError:  # fonction fournie sans paramètre de plateforme
+            return set(self._disabled() or set())
+
     def search(
-        self, query: str, *, limit: int = 5, category: Optional[str] = None
+        self, query: str, *, limit: int = 5, category: Optional[str] = None,
+        platform: Optional[str] = None,
     ) -> list[dict[str, Any]]:
         from whoosh.qparser import MultifieldParser, OrGroup
         from whoosh.query import And, Or, Term
@@ -488,8 +573,9 @@ class SkillsIndex:
         q = parser.parse(query)
         if category:
             q = And([q, Term("category", category)])
-        disabled = self._disabled() or set()
-        mask = Or([Term("skill", name) for name in disabled]) if disabled else None
+        hidden = self.hidden_skills(platform)
+        mask = Or([Term("skill", name) for name in hidden]) if hidden else None
+        visibility = self._visibility()
         out: list[dict[str, Any]] = []
         seen: set[str] = set()
         with self._ix.searcher() as searcher:
@@ -514,6 +600,9 @@ class SkillsIndex:
                         "score": round(float(result.score), 3),
                     }
                 )
+                notes = visibility_notes(visibility.get(skill, {}))
+                if notes:
+                    out[-1]["conditions"] = notes
                 if len(out) >= limit:
                     break
         return out
