@@ -397,18 +397,24 @@ def test_hermes_servers_inventory_and_env_interpolation(tmp_path, monkeypatch):
         "  fs:\n    command: npx\n"
         "  missing:\n    url: http://z\n    headers: {X-Key: '${NOT_SET_VAR}'}\n",
     )
-    assert sorted(hermes_mcp.usable_servers(tmp_path)) == ["missing", "moondream"]
-    reasons = {s["name"]: s["reason"] for s in hermes_mcp.describe_servers(tmp_path)}
-    assert "OAuth" in reasons["cloud"]
-    assert "désactivé" in reasons["inactive"]
-    assert "stdio" in reasons["fs"]
+    # Tous les serveurs activés sont proposés : HTTP, stdio et OAuth (par la connexion de Hermes).
+    assert sorted(hermes_mcp.usable_servers(tmp_path)) == ["cloud", "fs", "missing", "moondream"]
+    servers = {s["name"]: s for s in hermes_mcp.describe_servers(tmp_path)}
+    assert servers["cloud"]["usable"] and servers["cloud"]["oauth"]
+    assert "désactivé" in servers["inactive"]["reason"]
+    assert servers["fs"]["usable"] and servers["fs"]["transport"] == "stdio"
+    assert servers["fs"]["command"] == "npx" and not servers["fs"]["live"]
     conn = hermes_mcp.connection("moondream", tmp_path)
     assert conn == {
+        "hermes_server": "moondream",
+        "oauth": False,
         "url": "http://h:8000/sse",
         "transport": "sse",
         "headers": {"Authorization": "Bearer tok"},
         "sse_fallback": False,
     }
+    stdio = hermes_mcp.connection("fs", tmp_path)
+    assert stdio["transport"] == "stdio" and stdio["command"] == "npx" and stdio["args"] == []
     with pytest.raises(vision.VisionError, match="non définie"):
         hermes_mcp.connection("missing", tmp_path)
     with pytest.raises(vision.VisionError, match="introuvable"):

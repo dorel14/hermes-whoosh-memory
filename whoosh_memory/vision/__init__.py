@@ -17,7 +17,7 @@ from typing import Any, Optional
 from . import hermes_mcp
 from .base import VisionError, VisionResult, VisionToolError, auth_headers, result_from_payload
 from .hermes_backend import AUX_TASK_KEY, HermesVisionBackend, register_aux_task
-from .mcp_backend import IMAGE_MODES, TRANSPORTS, MCPVisionBackend
+from .mcp_backend import IMAGE_MODES, MCPVisionBackend
 from .openai_backend import OpenAIVisionBackend
 
 __all__ = [
@@ -52,8 +52,9 @@ def _secret() -> str:
 def build_backend(config: dict[str, Any], hermes_home: Optional[Path] = None) -> Optional[Any]:
     """Backend vision configuré, ou ``None`` si ``vision_backend`` vaut ``none``.
 
-    En mode ``mcp`` avec ``vision_mcp_server`` renseigné, l'URL, le transport et les en-têtes
-    (jeton compris) viennent du serveur déclaré dans Hermes ; les champs manuels sont ignorés."""
+    En mode ``mcp`` avec ``vision_mcp_server`` renseigné, la connexion vient du serveur déclaré
+    dans Hermes (connexion de Hermes si elle est ouverte, sinon HTTP avec ses en-têtes ou stdio
+    avec sa commande) ; les champs manuels sont ignorés."""
     kind = str(config.get("vision_backend") or "none").strip().lower()
     timeout = float(config.get("vision_timeout", 120) or 120)
     if kind == "none":
@@ -94,6 +95,12 @@ def build_backend(config: dict[str, Any], hermes_home: Optional[Path] = None) ->
             transport=conn["transport"],
             headers=conn["headers"],
             sse_fallback=conn["sse_fallback"],
+            hermes_server=str(conn.get("hermes_server") or ""),
+            oauth=bool(conn.get("oauth")),
+            command=str(conn.get("command") or ""),
+            args=conn.get("args"),
+            env=conn.get("env"),
+            cwd=conn.get("cwd"),
             tool=str(config.get("vision_mcp_tool") or "caption"),
             image_arg=str(config.get("vision_mcp_image_arg") or ""),
             image_mode=str(config.get("vision_mcp_image_mode") or "base64"),
@@ -190,9 +197,9 @@ def config_schema(hermes_home: Optional[Path] = None) -> list[dict[str, Any]]:
             "key": "vision_mcp_server",
             "label": "Serveur MCP",
             "description": (
-                "Un serveur déjà déclaré dans Hermes (mcp_servers) : son URL, son transport et "
-                "son authentification sont repris, rien à ressaisir. « Saisie manuelle » pour un "
-                "serveur que Hermes ne connaît pas."
+                "Un serveur déjà déclaré dans Hermes (mcp_servers), HTTP ou stdio : sa connexion "
+                "et son authentification sont reprises, rien à ressaisir. « Saisie manuelle » "
+                "pour un serveur HTTP que Hermes ne connaît pas."
             ),
             "choices": servers,
             "choice_labels": {hermes_mcp.MANUAL: "Saisie manuelle"},
@@ -210,7 +217,7 @@ def config_schema(hermes_home: Optional[Path] = None) -> list[dict[str, Any]]:
         {
             "key": "vision_mcp_transport",
             "label": "Transport MCP",
-            "choices": list(TRANSPORTS),
+            "choices": ["sse", "streamable-http"],
             "choice_labels": {"sse": "SSE", "streamable-http": "Streamable HTTP"},
             "default": "sse",
             "when": mcp_manual,
