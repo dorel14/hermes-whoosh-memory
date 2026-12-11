@@ -6,8 +6,17 @@ Contrat (hermes-agent 374a44e1) :
   configuration fusionnée avec les ``${VAR}`` résolus) ; hors de Hermes, lecture directe de
   ``config.yaml`` et résolution des ``${VAR}`` (environnement puis ``.env`` du profil).
 - Clés d'une entrée : ``url`` (serveur HTTP ; sans ``url`` c'est un serveur stdio
-  ``command``/``args``), ``headers`` (dict), ``transport`` (``"sse"``, sinon streamable
-  HTTP avec repli SSE), ``auth`` (``"oauth"``), ``enabled`` (vrai par défaut).
+  ``command``/``args``/``env``/``cwd``), ``headers`` (dict), ``transport`` (``"sse"``, sinon
+  streamable HTTP avec repli SSE), ``auth`` (``"oauth"``), ``enabled`` (vrai par défaut).
+
+Tous les serveurs activés sont utilisables, par ordre de préférence :
+
+1. **connexion de Hermes** : si Hermes a déjà connecté le serveur dans ce processus, ses outils
+   sont dans le registre (``tools.registry``, API publique) sous ``mcp__<serveur>__<outil>`` ;
+   l'appel passe par ``registry.dispatch``, quel que soit le transport (stdio, OAuth compris) ;
+2. **connexion directe** : HTTP (URL et en-têtes déclarés) ou stdio (le plugin lance la commande
+   déclarée, avec l'environnement minimal du SDK ``mcp`` plus le ``env`` de l'entrée). OAuth n'est
+   possible que par la connexion de Hermes.
 """
 
 from __future__ import annotations
@@ -63,36 +72,53 @@ def load_servers(hermes_home: Optional[Path] = None) -> dict[str, dict[str, Any]
     return {str(k): _interpolate(dict(v)) for k, v in servers.items() if isinstance(v, dict)}
 
 
+def _is_oauth(cfg: dict[str, Any]) -> bool:
+    return str(cfg.get("auth") or "").strip().lower() == "oauth"
+
+
+def live_tool_names(server: str) -> dict[str, str]:
+    """Outils que Hermes a déjà enregistrés pour ``server`` dans ce processus :
+    ``{nom de l'outil: nom dans le registre}`` (vide hors de Hermes ou si non connecté)."""
+    try:
+        from tools.registry import registry
+    except Exception:
+        return {}
+    prefix = "mcp__" + re.sub(r"[^A-Za-z0-9_]", "_", server) + "__"
+    try:
+        names = registry.get_all_tool_names()
+    except Exception:
+        return {}
+    return {n[len(prefix):]: n for n in names if n.startswith(prefix)}
+
+
 def usable_servers(hermes_home: Optional[Path] = None) -> dict[str, dict[str, Any]]:
-    """Serveurs HTTP/SSE activés et sans OAuth : ceux qu'un plugin peut joindre lui-même."""
-    out = {}
-    for name, cfg in load_servers(hermes_home).items():
-        if not cfg.get("url") or not _truthy(cfg.get("enabled", True)):
-            continue
-        if str(cfg.get("auth") or "").strip().lower() == "oauth":
-            continue
-        out[name] = cfg
-    return out
+    """Serveurs activés : HTTP, stdio, et OAuth (par la connexion de Hermes)."""
+    return {name: cfg for name, cfg in load_servers(hermes_home).items()
+            if (cfg.get("url") or cfg.get("command")) and _truthy(cfg.get("enabled", True))}
 
 
 def describe_servers(hermes_home: Optional[Path] = None) -> list[dict[str, Any]]:
-    """Inventaire lisible (sans secrets) de tous les serveurs déclarés, avec la raison
-    pour laquelle un serveur n'est pas utilisable par le backend vision."""
+    """Inventaire lisible (sans secrets) de tous les serveurs déclarés : transport, connexion
+    de Hermes active ou non, et la raison pour laquelle un serveur n'est pas utilisable."""
     items = []
     for name, cfg in sorted(load_servers(hermes_home).items()):
+        stdio = not cfg.get("url")
         reason = ""
-        if not cfg.get("url"):
-            reason = "serveur stdio (command) : non pris en charge"
+        if stdio and not cfg.get("command"):
+            reason = "ni url ni command"
         elif not _truthy(cfg.get("enabled", True)):
             reason = "désactivé dans Hermes"
-        elif str(cfg.get("auth") or "").strip().lower() == "oauth":
-            reason = "authentification OAuth : non prise en charge, utiliser un jeton"
+        live = bool(live_tool_names(name))
         items.append(
             {
                 "name": name,
                 "url": str(cfg.get("url") or ""),
-                "transport": "sse" if cfg.get("transport") == "sse" else "streamable-http",
+                "command": str(cfg.get("command") or "") if stdio else "",
+                "transport": "stdio" if stdio else (
+                    "sse" if cfg.get("transport") == "sse" else "streamable-http"),
                 "headers": sorted((cfg.get("headers") or {}).keys()),
+                "oauth": _is_oauth(cfg),
+                "live": live,
                 "usable": not reason,
                 "reason": reason,
             }
@@ -101,18 +127,30 @@ def describe_servers(hermes_home: Optional[Path] = None) -> list[dict[str, Any]]
 
 
 def connection(name: str, hermes_home: Optional[Path] = None) -> dict[str, Any]:
-    """``{url, transport, headers, sse_fallback}`` d'un serveur déclaré dans Hermes."""
+    """Paramètres de connexion d'un serveur déclaré dans Hermes : ``hermes_server`` (pour la
+    connexion de Hermes), puis ``url``/``transport``/``headers``/``sse_fallback`` (HTTP) ou
+    ``command``/``args``/``env``/``cwd`` (stdio), ``oauth``."""
     servers = load_servers(hermes_home)
     cfg = servers.get(name)
     if cfg is None:
         known = ", ".join(sorted(servers)) or "aucun"
         raise VisionError(f"serveur MCP '{name}' introuvable dans Hermes (déclarés : {known})")
-    if not cfg.get("url"):
-        raise VisionError(f"serveur MCP '{name}' : serveur stdio, non pris en charge")
     if not _truthy(cfg.get("enabled", True)):
         raise VisionError(f"serveur MCP '{name}' : désactivé dans Hermes")
-    if str(cfg.get("auth") or "").strip().lower() == "oauth":
-        raise VisionError(f"serveur MCP '{name}' : OAuth non pris en charge, utiliser un jeton")
+    base = {"hermes_server": name, "oauth": _is_oauth(cfg)}
+    if not cfg.get("url"):
+        if not cfg.get("command"):
+            raise VisionError(f"serveur MCP '{name}' : ni url ni command")
+        env = {str(k): str(v) for k, v in (cfg.get("env") or {}).items()}
+        unresolved = [k for k, v in env.items() if _VAR_RE.search(v)]
+        if unresolved:
+            raise VisionError(
+                f"serveur MCP '{name}' : variable non définie dans env {', '.join(unresolved)}"
+            )
+        return {**base, "url": "", "transport": "stdio", "headers": {}, "sse_fallback": False,
+                "command": str(cfg["command"]),
+                "args": [str(a) for a in (cfg.get("args") or [])],
+                "env": env, "cwd": str(cfg.get("cwd") or "") or None}
     headers = {str(k): str(v) for k, v in (cfg.get("headers") or {}).items()}
     unresolved = [k for k, v in headers.items() if _VAR_RE.search(v)]
     if unresolved:
@@ -121,6 +159,7 @@ def connection(name: str, hermes_home: Optional[Path] = None) -> dict[str, Any]:
         )
     explicit_sse = cfg.get("transport") == "sse"
     return {
+        **base,
         "url": str(cfg["url"]),
         "transport": "sse" if explicit_sse else "streamable-http",
         "headers": headers,

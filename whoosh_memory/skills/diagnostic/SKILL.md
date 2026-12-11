@@ -44,8 +44,9 @@ model), `mcp` (MCP server, e.g. moondream) or `openai` (OpenAI-compatible API), 
 2. **MCP server**:
    - `whoosh_vision_mcp_list()` lists the MCP servers declared in Hermes;
      `whoosh_vision_mcp_list(server="linas-vision")` lists its tools and their parameters.
-   - Settings: `vision_mcp_server` (reuses the URL and authentication declared in Hermes: nothing to
-     enter again), `vision_mcp_tool` (tool that describes the image), `vision_mcp_image_arg`
+   - Settings: `vision_mcp_server` (any server declared in Hermes, HTTP or stdio: Hermes' open
+     connection is reused, otherwise the plugin connects with the declared URL and headers or runs
+     the declared command; OAuth servers only through Hermes' connection; nothing to enter again), `vision_mcp_tool` (tool that describes the image), `vision_mcp_image_arg`
      (parameter that receives the image), `vision_mcp_image_mode` (`base64`, `data_url`, `path` or
      `url`), `vision_mcp_prompt_arg` (parameter that receives the instructions, e.g. `question`;
      empty = no instructions sent), `vision_mcp_prompt` (default instructions).

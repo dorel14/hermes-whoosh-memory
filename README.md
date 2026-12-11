@@ -417,12 +417,16 @@ ceux du mode choisi.
 |---|---|---|
 | `none` (défaut) | Désactivé : aucune image n'est envoyée nulle part | — |
 | `hermes` | Le modèle vision de Hermes, via la tâche auxiliaire `whoosh_memory_vision` (hérite de `auxiliary.vision`, modifiable dans l'écran des modèles auxiliaires) | Hériter du réglage vision demande `plugins.entries.whoosh-memory.llm.allow_task_override: true` |
-| `mcp` | Un outil d'un serveur MCP (ex. moondream), en SSE ou en streamable HTTP | `vision_mcp_server` : un serveur **déjà déclaré dans Hermes** (URL, transport et en-têtes repris, jeton compris), ou `manuel` avec `vision_mcp_url` et `vision_mcp_transport`. Puis `vision_mcp_tool`, `vision_mcp_image_arg` (vide : détection automatique), `vision_mcp_image_mode` (`base64`, `data_url`, `path`, `url`), `vision_mcp_prompt_arg` (nom du paramètre qui reçoit la consigne), `vision_mcp_prompt` (texte de la consigne par défaut), `vision_mcp_extra_args` (JSON), `vision_mcp_path_map` et `vision_mcp_url_base` |
+| `mcp` | Un outil d'un serveur MCP (ex. moondream) : HTTP (SSE, streamable HTTP) ou stdio | `vision_mcp_server` : un serveur **déjà déclaré dans Hermes**, HTTP ou stdio (connexion et authentification reprises), ou `manuel` avec `vision_mcp_url` et `vision_mcp_transport` (HTTP). Puis `vision_mcp_tool`, `vision_mcp_image_arg` (vide : détection automatique), `vision_mcp_image_mode` (`base64`, `data_url`, `path`, `url`), `vision_mcp_prompt_arg` (nom du paramètre qui reçoit la consigne), `vision_mcp_prompt` (texte de la consigne par défaut), `vision_mcp_extra_args` (JSON), `vision_mcp_path_map` et `vision_mcp_url_base` |
 | `openai` | Une API compatible OpenAI (`/chat/completions` avec images) : Ollama, LM Studio, vLLM, cloud | `vision_openai_base_url`, `vision_openai_model`, `vision_openai_json_mode` |
 
-Avec un serveur MCP déclaré dans Hermes, rien d'autre n'est à saisir : l'outil `whoosh_vision_mcp_list` liste
-les serveurs (avec la raison quand l'un n'est pas utilisable : stdio, OAuth, désactivé), puis les outils
-d'un serveur et leurs paramètres. En mode `manuel` et pour `openai`, l'authentification se règle avec `vision_auth` (`none`, `bearer`,
+Avec un serveur MCP déclaré dans Hermes (`mcp_servers` du profil), rien d'autre n'est à saisir. Le
+plugin réutilise d'abord la connexion que Hermes a déjà ouverte pour ce serveur (n'importe quel
+transport, OAuth compris) ; sinon il s'y connecte lui-même : en HTTP avec l'URL et les en-têtes
+déclarés, ou en stdio en lançant la commande déclarée (`command`, `args`, `env`, `cwd`). Un serveur
+OAuth n'est utilisable que par la connexion de Hermes. L'outil `whoosh_vision_mcp_list` liste les
+serveurs (transport, connexion de Hermes active ou non), puis les outils d'un serveur et leurs
+paramètres. Les serveurs proposés sont ceux du profil affiché en haut de la page de réglages. En mode `manuel` et pour `openai`, l'authentification se règle avec `vision_auth` (`none`, `bearer`,
 `header` avec `vision_auth_header`, ou `basic` avec `vision_auth_username`). Le secret est un champ
 masqué que Hermes range dans le `.env` du profil (`WHOOSH_MEMORY_VISION_TOKEN`) : il n'est jamais
 écrit dans `config.json`.

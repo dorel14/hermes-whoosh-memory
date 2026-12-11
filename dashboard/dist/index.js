@@ -57,6 +57,8 @@
     "Collection supprimée.": "Collection deleted.",
     "Collection {0}": "Collection {0}",
     "Collections whoosh-memory": "whoosh-memory collections",
+    "commande {0} (stdio)": "command {0} (stdio)",
+    "Connexion de Hermes active : elle est réutilisée.": "Hermes' connection is open: it is reused.",
     "Consigne pour le modèle de vision (facultatif)": "Instructions for the vision model (optional)",
     "Contenu": "Content",
     "Contexte ou style attendu. {champs} est remplacé par la liste des champs. Changer la consigne relance les descriptions.": "Context or expected style. {champs} is replaced by the list of fields. Changing the instructions redoes the descriptions.",
@@ -109,6 +111,7 @@
     "La personne sur les photos est Lina, un personnage IA. Décris en français, sans juger.": "The person in the photos is Lina, an AI character. Describe in English, without judging.",
     "la section « Réglages » de cet onglet": "the \"Settings\" section of this tab",
     "Le modèle de vision se règle dans {where} : Hermes, serveur MCP (ex. moondream) ou API compatible OpenAI.": "The vision model is set in {where}: Hermes, an MCP server (e.g. moondream) or an OpenAI-compatible API.",
+    "Le plugin s'y connecte lui-même.": "The plugin connects to it directly.",
     "Le schéma est le même pour toutes les collections de veille : l'agent remplit les champs « agent » avec whoosh_veille_add, les autres sont tenus à jour automatiquement. La recherche porte sur le titre, le résumé, les points clés et les thèmes.": "The schema is the same for every research collection: the agent fills the \"agent\" fields with whoosh_veille_add, the others are kept up to date automatically. Search covers the title, summary, key points and topics.",
     "Les fiches non revues depuis N jours (ni ajoutées ni remises à jour) sont supprimées au démarrage de l'agent et au bouton « Purger les anciennes ». 0 : jamais.": "Entries not seen for N days (neither added nor updated) are deleted when the agent starts and with the \"Purge old entries\" button. 0: never.",
     "Les informations que le modèle doit relever sur chaque photo. Donne une fiche d'exemple : « a / b / c » devient une liste de choix (filtrable exactement), une liste devient des mots-clés, un autre texte devient un champ libre et sert d'indication au modèle. filename et path sont remplis automatiquement.": "What the model must note about each photo. Give an example entry: \"a / b / c\" becomes a list of choices (exact filter), a list becomes keywords, any other text becomes a free field and guides the model. filename and path are filled automatically.",
@@ -135,6 +138,7 @@
     "non défini": "not set",
     "Non proposés : {0}.": "Not offered: {0}.",
     "Nouvelle collection": "New collection",
+    "OAuth : utilisable quand Hermes a connecté ce serveur (après une conversation).": "OAuth: usable once Hermes has connected this server (after a conversation).",
     "Outils ajoutés à codemode.": "Tools added to codemode.",
     "Ouvrir le chemin saisi (il doit se trouver sous une racine autorisée).": "Open the typed path (it must be under an allowed root).",
     "Paramètres › Plugins › Whoosh Memory": "Settings › Plugins › Whoosh Memory",
@@ -147,6 +151,7 @@
     "Photos décrites par le modèle de vision": "Photos described by the vision model",
     "privée": "private",
     "Privée (admins et agents autorisés)": "Private (admins and allowed agents)",
+    "Profil : {0} — réglages et serveurs MCP de ce profil (agent sélectionné).": "Profile: {0} — settings and MCP servers of this profile (selected agent).",
     "Purger les anciennes": "Purge old entries",
     "Racines": "Roots",
     "Racines autorisées (HERMES_HOME et collections_allowed_roots).": "Allowed roots (HERMES_HOME and collections_allowed_roots).",
@@ -154,7 +159,7 @@
     "Reconstruire": "Rebuild",
     "Remonter d'un dossier.": "Go up one folder.",
     "Rempli par": "Filled by",
-    "Repris de Hermes : {0} ({1}){2}. Rien à ressaisir ici.": "Taken from Hermes: {0} ({1}){2}. Nothing to enter again here.",
+    "Repris de Hermes : {0}. Rien à ressaisir ici.": "Taken from Hermes: {0}. Nothing to enter again here.",
     "reste ≈ {0}": "left ≈ {0}",
     "Revenir aux valeurs enregistrées.": "Go back to the saved values.",
     "Revenir à la liste des racines autorisées.": "Back to the list of allowed roots.",
@@ -824,8 +829,13 @@
       var servers = f.servers || [];
       var chosen = servers.filter(function (x) { return x.name === value; })[0];
       if (chosen) {
-        return T("Repris de Hermes : {0} ({1}){2}. Rien à ressaisir ici.", chosen.url, chosen.transport,
-          chosen.headers && chosen.headers.length ? T(", en-têtes {0}", chosen.headers.join(", ")) : "");
+        var where = chosen.transport === "stdio" ? T("commande {0} (stdio)", chosen.command)
+          : chosen.url + " (" + chosen.transport + ")" +
+            (chosen.headers && chosen.headers.length ? T(", en-têtes {0}", chosen.headers.join(", ")) : "");
+        return T("Repris de Hermes : {0}. Rien à ressaisir ici.", where) + " " +
+          (chosen.live ? T("Connexion de Hermes active : elle est réutilisée.")
+            : chosen.oauth ? T("OAuth : utilisable quand Hermes a connecté ce serveur (après une conversation).")
+            : T("Le plugin s'y connecte lui-même."));
       }
       var unusable = servers.filter(function (x) { return !x.usable; });
       if (!unusable.length) return servers.length ? null : T("Aucun serveur MCP déclaré dans Hermes (mcp_servers).");
@@ -952,9 +962,12 @@
         h(Btn, { help: stacked ? T("Enregistrer les réglages.") : T("Enregistrer les réglages de cette section."),
           disabled: !dirty || busy, onClick: function () { save(null); } }, busy ? "…" : T("Enregistrer")));
 
+      var profileLine = data.profile ? h("div", { className: "text-sm" },
+        T("Profil : {0} — réglages et serveurs MCP de ce profil (agent sélectionné).", data.profile)) : null;
       if (stacked) {
         return h("div", { className: "flex flex-col gap-6" },
           h("div", { className: "text-sm text-muted-foreground" }, HELP.settings),
+          profileLine,
           shown.map(function (section) {
             return h("section", { key: section.id, className: "flex flex-col" },
               h("h3", { className: "border-b pb-2 text-sm font-semibold" }, section.title),
@@ -965,6 +978,7 @@
       return h(Card, null,
         h(CardHeader, null, h(CardTitle, { className: "flex items-center" }, T("Réglages"), h(Help, { text: HELP.settings }))),
         h(CardContent, { className: "flex flex-col gap-4" },
+          profileLine,
           h("div", { className: "flex flex-wrap gap-2" }, data.sections.map(function (s) {
             return h(Btn, { key: s.id, onClick: function () { setTab(s.id); setMsg(""); },
               active: s.id === shown[0].id }, s.title);

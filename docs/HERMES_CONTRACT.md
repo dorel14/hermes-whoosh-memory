@@ -175,12 +175,21 @@ configuration, lue par `hermes_cli.config.load_config_readonly()` (API publique)
   `hermes_cli.config.get_env_value` (`.env` du profil, portée de secrets). L'ancienne fonction privée
   `tools/mcp_tool_config.py:_load_mcp_config()` n'existe plus (déplacée dans `tools/mcp/transport.py`).
 - Clés lues dans une entrée :
-  - `url` : sans `url`, c'est un serveur stdio (`command`), non pris en charge ;
+  - `url` : sans `url`, c'est un serveur stdio (`command`, `args`, `env`, `cwd`) : le plugin le lance
+    avec `mcp.client.stdio.stdio_client` (environnement minimal du SDK plus `env`) ;
   - `headers` ;
   - `transport` : `"sse"` force SSE ; sinon c'est du streamable HTTP avec repli SSE
     (`tools/mcp_tool_transport.py:639`), comportement reproduit par le plugin ;
-  - `auth` : `"oauth"` n'est pas pris en charge, car le jeton est géré par le gestionnaire OAuth de Hermes ;
+  - `auth` : `"oauth"` : jeton géré par le gestionnaire OAuth de Hermes, donc utilisable seulement par
+    la connexion de Hermes (ci-dessous) ;
   - `enabled` : vrai par défaut (`tools/mcp_tool_common.py:157`).
+- Connexion de Hermes (hermes-agent 59e88db4) : les outils d'un serveur connecté sont enregistrés
+  dans `tools.registry.registry` (module de `plugin_api.json`) sous `mcp__<serveur>__<outil>`
+  (`tools/mcp/schema.py:mcp_prefixed_tool_name`, caractères hors `[A-Za-z0-9_]` remplacés par `_`).
+  Le plugin les appelle par `registry.dispatch(nom, args)`, qui renvoie le JSON de
+  `tools/mcp/handlers.py:_render_call_tool_result` (`{"result": …, "structuredContent"?: …}` ou
+  `{"error": …}`), et lit leurs paramètres par `registry.get_schema(nom)["parameters"]`. Préférée à
+  toute connexion directe quand elle existe dans le processus.
 
 ## 10. Tâches cron (hermes-agent 374a44e1)
 

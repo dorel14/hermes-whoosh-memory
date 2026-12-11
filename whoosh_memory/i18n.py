@@ -162,11 +162,11 @@ EN: dict[str, str] = {
     "Modèle vision de Hermes": "Hermes vision model",
     "Serveur MCP": "MCP server",
     "API compatible OpenAI": "OpenAI-compatible API",
-    "Un serveur déjà déclaré dans Hermes (mcp_servers) : son URL, son transport et son "
-    "authentification sont repris, rien à ressaisir. « Saisie manuelle » pour un serveur que "
-    "Hermes ne connaît pas.": "A server already declared in Hermes (mcp_servers): its URL, "
-    "transport and authentication are reused, nothing to enter again. \"Manual entry\" for a "
-    "server Hermes does not know.",
+    "Un serveur déjà déclaré dans Hermes (mcp_servers), HTTP ou stdio : sa connexion et son "
+    "authentification sont reprises, rien à ressaisir. « Saisie manuelle » pour un serveur HTTP "
+    "que Hermes ne connaît pas.": "A server already declared in Hermes (mcp_servers), HTTP or "
+    "stdio: its connection and authentication are reused, nothing to enter again. \"Manual "
+    "entry\" for an HTTP server Hermes does not know.",
     "Saisie manuelle": "Manual entry",
     "URL du serveur MCP": "MCP server URL",
     "Transport MCP": "MCP transport",
@@ -240,10 +240,8 @@ EN: dict[str, str] = {
     "Contexte de l'agent qui l'a enregistrée (ex. cron).": "Context of the agent that saved it "
     "(e.g. cron).",
     # -- serveurs MCP non utilisables ---------------------------------------------------------
-    "serveur stdio (command) : non pris en charge": "stdio server (command): not supported",
+    "ni url ni command": "neither url nor command",
     "désactivé dans Hermes": "disabled in Hermes",
-    "authentification OAuth : non prise en charge, utiliser un jeton": "OAuth authentication: "
-    "not supported, use a token",
     # -- messages de la page -----------------------------------------------------------------
     "Appliqué aux scans lancés depuis l'onglet ; l'agent les prend à sa prochaine session.":
     "Applied to scans started from this page; the agent picks them up in its next session.",

@@ -248,6 +248,7 @@ def test_language_follows_the_page_then_hermes(client):
     assert de == en
     sections = client.get(api + "/settings?lang=en").json()["sections"]
     assert sections[0]["title"] == "Vision model (photos)"
+    assert client.get(api + "/settings").json()["profile"]
     backend = sections[0]["fields"][0]
     assert backend["label"] == "Vision model" and backend["choice_labels"]["mcp"] == "MCP server"
     fields = client.get(api + "/collections?lang=en").json()["veille_fields"]

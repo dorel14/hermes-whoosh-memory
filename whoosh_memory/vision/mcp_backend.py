@@ -1,5 +1,9 @@
-"""Backend ``mcp`` : un outil d'un serveur MCP (ex. moondream), transport SSE ou
-streamable HTTP, avec un mappage des arguments entièrement configurable.
+"""Backend ``mcp`` : un outil d'un serveur MCP (ex. moondream), avec un mappage des arguments
+entièrement configurable.
+
+Connexion, par ordre de préférence : celle que Hermes a déjà ouverte pour un serveur déclaré
+(``hermes_server`` : appel par ``tools.registry``, tout transport, OAuth compris), sinon une
+connexion directe SSE, streamable HTTP ou stdio (commande déclarée lancée par le plugin).
 
 Le SDK ``mcp`` est importé à la demande (Hermes l'installe avec son extra
 ``mcp`` ; 2.3.0 au moment de l'écriture, qui fournit encore ``mcp.client.sse``).
@@ -15,6 +19,7 @@ import asyncio
 import base64
 import concurrent.futures
 import json
+import re
 from typing import Any, Optional
 
 from .base import (
@@ -27,7 +32,7 @@ from .base import (
 )
 
 IMAGE_MODES = ("base64", "data_url", "path", "url")
-TRANSPORTS = ("sse", "streamable-http")
+TRANSPORTS = ("sse", "streamable-http", "stdio")
 
 #: Noms d'arguments essayés, dans l'ordre, quand ``image_arg`` est vide (détection automatique).
 IMAGE_ARG_CANDIDATES = (
@@ -55,8 +60,17 @@ class MCPVisionBackend:
         timeout: float = 120.0,
         sse_fallback: bool = False,
         default_prompt: str = "",
+        hermes_server: str = "",
+        oauth: bool = False,
+        command: str = "",
+        args: Optional[list[str]] = None,
+        env: Optional[dict[str, str]] = None,
+        cwd: Optional[str] = None,
     ) -> None:
-        if not url:
+        if transport == "stdio":
+            if not command:
+                raise VisionError("backend 'mcp' : serveur stdio sans command")
+        elif not url:
             raise VisionError("backend 'mcp' : vision_mcp_url est vide")
         if transport not in TRANSPORTS:
             raise VisionError(f"backend 'mcp' : transport inconnu {transport!r} ({TRANSPORTS})")
@@ -76,7 +90,13 @@ class MCPVisionBackend:
         self._url_base = url_base.rstrip("/")
         self._timeout = timeout
         self._default_prompt = default_prompt.strip() or DESCRIBE_PROMPT
-        self._sse_fallback = sse_fallback and transport != "sse"
+        self._sse_fallback = sse_fallback and transport not in ("sse", "stdio")
+        self._hermes_server = hermes_server
+        self._oauth = oauth
+        self._command = command
+        self._args = list(args or [])
+        self._env = dict(env or {})
+        self._cwd = cwd
 
     # -- arguments --
 
@@ -167,6 +187,17 @@ class MCPVisionBackend:
     # -- session --
 
     def _run(self, work):
+        if self._hermes_server:
+            live = _hermes_live_tools(self._hermes_server)
+            if live:
+                return _run_sync(work(_HermesSession(live, self._timeout)),
+                                 timeout=self._timeout + 5)
+            if self._oauth:
+                raise VisionError(
+                    f"backend 'mcp' : '{self._hermes_server}' utilise OAuth et Hermes ne l'a pas "
+                    "connecté dans ce processus ; ouvrir une conversation (Hermes connecte alors "
+                    "ses serveurs MCP) puis réessayer"
+                )
         transports = [self._transport] + (["sse"] if self._sse_fallback else [])
         last: Optional[Exception] = None
         for transport in transports:
@@ -196,6 +227,16 @@ class MCPVisionBackend:
                 return await work(session)
 
     def _open(self, transport: str):
+        if transport == "stdio":
+            try:
+                from mcp import StdioServerParameters
+                from mcp.client.stdio import stdio_client
+            except ImportError as exc:
+                raise VisionError("backend 'mcp' : transport stdio absent de ce SDK mcp") from exc
+            # Environnement : celui, minimal, du SDK (PATH, HOME…) plus le env déclaré ;
+            # pas tout l'environnement de la passerelle.
+            return stdio_client(StdioServerParameters(
+                command=self._command, args=self._args, env=self._env or None, cwd=self._cwd))
         if transport == "sse":
             try:
                 from mcp.client.sse import sse_client
@@ -288,6 +329,80 @@ def _map_path(path: str, pairs: list[tuple[str, str]]) -> str:
         if path == local or path.startswith(local + "/"):
             return remote + path[len(local) :]
     return path
+
+
+def _hermes_live_tools(server: str) -> dict[str, str]:
+    from .hermes_mcp import live_tool_names
+
+    return live_tool_names(server)
+
+
+class _Tool:
+    def __init__(self, name: str, description: str, schema: dict[str, Any]) -> None:
+        self.name, self.description, self.inputSchema = name, description, schema
+
+
+class _Listed:
+    def __init__(self, tools: list[_Tool]) -> None:
+        self.tools = tools
+
+
+class _Content:
+    def __init__(self, text: str) -> None:
+        self.type, self.text = "text", text
+
+
+class _Result:
+    def __init__(self, text: str = "", structured: Any = None, error: bool = False) -> None:
+        self.content = [_Content(text)] if text else []
+        self.structuredContent = structured
+        self.isError = error
+
+
+class _HermesSession:
+    """Interface de ``ClientSession`` (list_tools, call_tool) sur la connexion MCP de Hermes."""
+
+    def __init__(self, live: dict[str, str], timeout: float) -> None:
+        self._live = live  # {outil: nom dans le registre}
+        self._timeout = timeout
+
+    async def initialize(self) -> None:
+        return None
+
+    async def list_tools(self) -> _Listed:
+        from tools.registry import registry
+
+        tools = []
+        for tool, full in sorted(self._live.items()):
+            schema = registry.get_schema(full) or {}
+            tools.append(_Tool(tool, str(schema.get("description") or ""),
+                               schema.get("parameters") or {}))
+        return _Listed(tools)
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> _Result:
+        from tools.registry import registry
+
+        full = self._live.get(name) or self._live.get(re.sub(r"[^A-Za-z0-9_]", "_", name))
+        if full is None:
+            known = ", ".join(sorted(self._live)) or "aucun"
+            raise VisionToolError(f"l'outil MCP '{name}' n'existe pas sur ce serveur ({known})")
+        raw = await asyncio.wait_for(asyncio.to_thread(registry.dispatch, full, arguments),
+                                     timeout=self._timeout)
+        try:
+            data = json.loads(raw) if isinstance(raw, str) else raw
+        except ValueError:
+            return _Result(text=str(raw))
+        if isinstance(data, dict) and data.get("error") and "result" not in data:
+            return _Result(text=str(data["error"]), error=True)
+        if isinstance(data, dict):
+            result = data.get("result")
+            structured = data.get("structuredContent")
+            if isinstance(result, dict):
+                return _Result(structured=result)
+            if isinstance(result, list):
+                return _Result(structured={"result": result})
+            return _Result(text=str(result or ""), structured=structured)
+        return _Result(text=str(data))
 
 
 def _run_sync(coro, *, timeout: float):

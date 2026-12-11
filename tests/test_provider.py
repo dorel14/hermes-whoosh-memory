@@ -349,11 +349,11 @@ def test_vision_mcp_list_reads_hermes_config(provider, tmp_path):
     )
     servers = {s["name"]: s for s in _call(provider, "whoosh_vision_mcp_list")["servers"]}
     assert servers["moondream"]["usable"] and servers["moondream"]["headers"] == ["Authorization"]
-    assert not servers["local-fs"]["usable"]
+    assert servers["local-fs"]["usable"] and servers["local-fs"]["transport"] == "stdio"
     assert "Bearer" not in json.dumps(servers)  # aucun secret exposé
     fields = {f["key"]: f for s in provider.tab_settings_schema() for f in s["fields"]}
     choices = fields["vision_mcp_server"]["choices"]
-    assert choices == ["manuel", "moondream"]
+    assert choices == ["manuel", "local-fs", "moondream"]
     err = _call(provider, "whoosh_vision_mcp_list", server="moondream")
     assert "error" in err and "servers" in err  # serveur injoignable : erreur propre
 

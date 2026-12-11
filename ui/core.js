@@ -613,8 +613,13 @@ function createWhooshMemoryUI(env) {
     var servers = f.servers || [];
     var chosen = servers.filter(function (x) { return x.name === value; })[0];
     if (chosen) {
-      return T("Repris de Hermes : {0} ({1}){2}. Rien à ressaisir ici.", chosen.url, chosen.transport,
-        chosen.headers && chosen.headers.length ? T(", en-têtes {0}", chosen.headers.join(", ")) : "");
+      var where = chosen.transport === "stdio" ? T("commande {0} (stdio)", chosen.command)
+        : chosen.url + " (" + chosen.transport + ")" +
+          (chosen.headers && chosen.headers.length ? T(", en-têtes {0}", chosen.headers.join(", ")) : "");
+      return T("Repris de Hermes : {0}. Rien à ressaisir ici.", where) + " " +
+        (chosen.live ? T("Connexion de Hermes active : elle est réutilisée.")
+          : chosen.oauth ? T("OAuth : utilisable quand Hermes a connecté ce serveur (après une conversation).")
+          : T("Le plugin s'y connecte lui-même."));
     }
     var unusable = servers.filter(function (x) { return !x.usable; });
     if (!unusable.length) return servers.length ? null : T("Aucun serveur MCP déclaré dans Hermes (mcp_servers).");
@@ -741,9 +746,12 @@ function createWhooshMemoryUI(env) {
       h(Btn, { help: stacked ? T("Enregistrer les réglages.") : T("Enregistrer les réglages de cette section."),
         disabled: !dirty || busy, onClick: function () { save(null); } }, busy ? "…" : T("Enregistrer")));
 
+    var profileLine = data.profile ? h("div", { className: "text-sm" },
+      T("Profil : {0} — réglages et serveurs MCP de ce profil (agent sélectionné).", data.profile)) : null;
     if (stacked) {
       return h("div", { className: "flex flex-col gap-6" },
         h("div", { className: "text-sm text-muted-foreground" }, HELP.settings),
+        profileLine,
         shown.map(function (section) {
           return h("section", { key: section.id, className: "flex flex-col" },
             h("h3", { className: "border-b pb-2 text-sm font-semibold" }, section.title),
@@ -754,6 +762,7 @@ function createWhooshMemoryUI(env) {
     return h(Card, null,
       h(CardHeader, null, h(CardTitle, { className: "flex items-center" }, T("Réglages"), h(Help, { text: HELP.settings }))),
       h(CardContent, { className: "flex flex-col gap-4" },
+        profileLine,
         h("div", { className: "flex flex-wrap gap-2" }, data.sections.map(function (s) {
           return h(Btn, { key: s.id, onClick: function () { setTab(s.id); setMsg(""); },
             active: s.id === shown[0].id }, s.title);

@@ -280,6 +280,19 @@ def status() -> dict[str, Any]:
     }
 
 
+def _profile_name() -> str:
+    """Profil dont la page lit et enregistre les réglages (celui de l'agent sélectionné)."""
+    try:
+        from hermes_constants import profile_name_for_home
+
+        name = profile_name_for_home(_home())
+        if name:
+            return str(name)
+    except Exception:  # Hermes trop ancien ou absent (tests)
+        pass
+    return _home().name
+
+
 def _veille_count() -> Optional[int]:
     """Fiches de toutes les collections de veille (la veille n'est plus un index à part)."""
     try:
@@ -396,7 +409,8 @@ def get_settings() -> dict[str, Any]:
                 secrets[field["key"]] = _secret_is_set(field.get("env_var") or "")
             else:
                 values[field["key"]] = config.get(field["key"], field.get("default"))
-    return {"sections": sections, "values": values, "secrets": secrets}
+    return {"sections": sections, "values": values, "secrets": secrets,
+            "profile": _profile_name()}
 
 
 @router.put("/settings")
