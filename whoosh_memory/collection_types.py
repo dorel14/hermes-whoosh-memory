@@ -72,6 +72,10 @@ _DEFAULTS: dict[str, dict[str, list[dict[str, Any]]]] = {
              "values": ["visage", "buste", "mi-corps", "en pied", "plan large", "indéterminé"],
              "description": "Cadrage de la personne principale ; plan large s'il n'y a personne "
              "au premier plan."},
+            {"name": "niveau", "type": "choice",
+             "values": ["commun", "suggestif", "sensuel", "nsfw", "indéterminé"],
+             "description": "Niveau du contenu, pour filtrer : commun s'il n'a rien de "
+             "suggestif."},
             {"name": "cheveux", "type": "choice",
              "values": ["blonds", "châtains", "bruns", "noirs", "roux", "gris ou blancs",
                         "colorés", "indéterminé"],
@@ -94,6 +98,9 @@ _DEFAULTS: dict[str, dict[str, list[dict[str, Any]]]] = {
                         "undetermined"],
              "description": "Framing of the main person; wide shot when nobody is in the "
              "foreground."},
+            {"name": "level", "type": "choice",
+             "values": ["common", "suggestive", "sensual", "nsfw", "undetermined"],
+             "description": "Content level, for filtering: common when nothing is suggestive."},
             {"name": "hair", "type": "choice",
              "values": ["blond", "light brown", "brown", "black", "red", "grey or white",
                         "dyed", "undetermined"],
