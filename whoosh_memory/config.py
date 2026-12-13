@@ -32,6 +32,7 @@ DEFAULTS: Dict[str, Any] = {
     "prefetch_max_chars": 3000,
     "prefetch_min_score": 0.25,
     "prefetch_use_hybrid": True,
+    "recall_indicator": True,  # ligne « 🧠 whoosh-memory — recalled N memories » dans le chat
     # --- Hybrid search (Phase 2; BM25-only is the MVP fallback) ---
     "hybrid_enabled": "auto",
     "hybrid_method": "rrf",

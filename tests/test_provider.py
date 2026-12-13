@@ -105,6 +105,10 @@ def test_turn_is_indexed_then_recalled(provider):
     context = provider.prefetch("comment s'appelle mon serveur Proxmox ?")
     assert "optiplex" in context
     assert provider.recall_status().count >= 1
+    # Ligne d'indicateur masquée sur demande, rappel inchangé.
+    provider._config["recall_indicator"] = False
+    assert "optiplex" in provider.prefetch("comment s'appelle mon serveur Proxmox ?")
+    assert provider.recall_status() is None
 
 
 def test_trivial_prompt_skips_recall(provider):

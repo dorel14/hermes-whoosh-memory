@@ -335,7 +335,11 @@ def config_schema(hermes_home: Optional[Path] = None) -> list[dict[str, Any]]:
         {
             "key": "vision_mcp_extra_args",
             "label": "Arguments fixes (JSON)",
-            "description": "Arguments ajoutés à chaque appel de l'outil.",
+            "description": "Options passées telles quelles à l'outil MCP à chaque appel (ex. "
+            "longueur de la réponse). Ce n'est pas le format de la description : les champs "
+            "attendus se "
+            "définissent dans chaque collection de photos (« Champs à remplir pour chaque "
+            "photo »).",
             "placeholder": '{"length": "normal"}',
             "default": "",
             "when": mcp,
