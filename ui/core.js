@@ -112,6 +112,9 @@ function createWhooshMemoryUI(env) {
     field_source: "Champs dont le texte est utilisé pour la recherche par le sens.",
     schema_json: "Le même schéma en JSON, pour copier, coller ou écrire à la main. Une fiche d'exemple est aussi acceptée : « a / b / c » devient une liste de choix, une liste des mots-clés, un autre texte un champ libre.",
     schema_reset: "Remplacer les champs par le schéma proposé pour ce type.",
+    template: "Point de départ du schéma : le schéma proposé, un modèle fourni par le plugin ou un modèle que tu as enregistré. Les champs restent modifiables ensuite ; le modèle n'est qu'une copie.",
+    template_save: "Enregistre les champs ci-dessus (et la consigne pour des photos) comme modèle réutilisable. Les modèles enregistrés sont partagés entre tous les agents de cette installation Hermes.",
+    template_delete: "Supprime ce modèle enregistré. Les collections déjà créées avec lui ne changent pas.",
     prompt: "Texte ajouté à la consigne envoyée au modèle de vision : qui est sur les photos, langue, style, ce qu'il faut ignorer. Pour un serveur MCP, il faut aussi renseigner « Argument consigne de l'outil » dans les réglages, sinon la consigne n'est pas transmise.",
     prompt_mode: "« Ajoutée » : ta consigne puis la liste des champs à remplir en JSON (modèles capables : Hermes, API OpenAI). « Seule » : ta consigne est envoyée telle quelle ; la réponse libre va dans le champ « description… » (petits modèles comme moondream).",
     limit: "Nombre maximal d'images décrites lors de ce passage (chaque image = un appel au modèle). Les suivantes restent « en attente » et seront traitées au prochain passage.",
@@ -313,6 +316,7 @@ function createWhooshMemoryUI(env) {
     return {
       mode: "create", name: "", description: "", kind: "photos", paths: [], extensions: "",
       rows: defaultRows(types, "photos"), rowsOrig: "", lockedNames: [], json: null, touched: false,
+      template: "builtin:default-photos",
       prompt: "", prompt_mode: "complete",
       private: false, limit: "", sourcesOrig: [], settings: Object.assign({}, VEILLE_DEFAULTS)
     };
@@ -480,6 +484,58 @@ function createWhooshMemoryUI(env) {
         props.hint ? h("div", { className: "text-xs text-muted-foreground" }, props.hint) : null));
   }
 
+  // Point de départ du schéma : schéma proposé, galerie du plugin ou modèle enregistré.
+  function TemplatePicker(props) {
+    var list = (props.templates || []).filter(function (t) { return t.kind === props.kind; });
+    var current = list.filter(function (t) { return t.id === props.value; })[0] || null;
+    function label(t) {
+      return t.source === "user" ? T("Mon modèle : {0}", t.title) : t.title;
+    }
+    return h(Field, { label: T("Partir d'un modèle"), help: HELP.template,
+      hint: current && current.description ? current.description : null },
+      h("div", { className: "flex flex-wrap items-center gap-2" },
+        h("div", { className: "flex-1" },
+          h("select", { className: inputCls, value: current ? current.id : "", "aria-label": T("Partir d'un modèle"),
+            onChange: function (e) {
+              var t = list.filter(function (x) { return x.id === e.target.value; })[0];
+              if (t) props.onPick(t);
+            } },
+            list.map(function (t) { return h("option", { key: t.id, value: t.id }, label(t)); }))),
+        current && current.source === "user"
+          ? h(Btn, { help: HELP.template_delete, onClick: function () { props.onDelete(current); } }, T("Supprimer ce modèle"))
+          : null));
+  }
+
+  function SaveTemplate(props) {
+    var _o = useState(false), open = _o[0], setOpen = _o[1];
+    var _t = useState(""), title = _t[0], setTitle = _t[1];
+    var _d = useState(""), desc = _d[0], setDesc = _d[1];
+    var _b = useState(false), busy = _b[0], setBusy = _b[1];
+    if (!open) {
+      return h("div", null, h(Btn, { help: HELP.template_save, onClick: function () { setOpen(true); } },
+        T("Enregistrer comme modèle…")));
+    }
+    function save() {
+      setBusy(true);
+      props.onSave(title, desc).then(function (ok) {
+        setBusy(false);
+        if (ok) { setOpen(false); setTitle(""); setDesc(""); }
+      });
+    }
+    return h("div", { className: "flex flex-col gap-2 rounded-md border border-border p-3" },
+      h("div", { className: "grid gap-2 md:grid-cols-2" },
+        h(Field, { label: T("Titre du modèle") },
+          h("input", { className: inputCls, value: title, placeholder: T("ex. Ma bibliothèque"),
+            onChange: function (e) { setTitle(e.target.value); } })),
+        h(Field, { label: T("Description du modèle (facultatif)") },
+          h("input", { className: inputCls, value: desc, placeholder: T("à quoi il sert"),
+            onChange: function (e) { setDesc(e.target.value); } }))),
+      h("div", { className: "flex justify-end gap-2" },
+        h(Btn, { help: T("Ne pas enregistrer de modèle."), onClick: function () { setOpen(false); } }, T("Annuler")),
+        h(Btn, { help: HELP.template_save, disabled: busy || !title.trim(), onClick: save },
+          busy ? "…" : T("Enregistrer le modèle"))));
+  }
+
   function CollectionForm(props) {
     var f = props.form, set = props.setForm;
     var _b = useState(false), browsing = _b[0], setBrowsing = _b[1];
@@ -504,7 +560,8 @@ function createWhooshMemoryUI(env) {
 
     function setKind(e) {
       var kind = e.target.value;
-      set(Object.assign({}, f, { kind: kind, rows: defaultRows(props.types, kind), json: null, touched: false }));
+      set(Object.assign({}, f, { kind: kind, rows: defaultRows(props.types, kind), json: null, touched: false,
+        template: "builtin:default-" + kind }));
     }
 
     function submit() {
@@ -601,6 +658,23 @@ function createWhooshMemoryUI(env) {
         !noSource ? h(Field, { label: T("Extensions (facultatif)"), help: HELP.extensions,
           hint: f.kind === "photos" ? T("défaut : jpg jpeg png webp gif bmp tif tiff heic") : T("ex. .pdf .docx .md") },
           h("input", { className: inputCls, value: f.extensions, onChange: upd("extensions") })) : null,
+        !edit ? h(TemplatePicker, {
+          kind: f.kind, value: f.template, templates: props.templates,
+          onPick: function (t) {
+            var patch = { template: t.id, rows: toRows(t.schema && t.schema.fields), json: null, touched: true };
+            if (t.prompt && !f.prompt) patch.prompt = t.prompt;
+            set(Object.assign({}, f, patch));
+          },
+          onDelete: function (t) {
+            if (!env.confirm(T("Supprimer le modèle « {0} » ? Les collections déjà créées ne changent pas.", t.title))) return;
+            api("/templates/" + encodeURIComponent(t.id), "DELETE")
+              .then(function () {
+                set(Object.assign({}, f, { template: "builtin:default-" + f.kind }));
+                props.onMessage(T("Modèle supprimé."));
+              })
+              .catch(function (e) { props.onError(errText(e)); });
+          }
+        }) : null,
         h(SchemaEditor, {
           kind: f.kind, rows: f.rows, json: f.json, locked: f.lockedNames,
           baseFields: (kindInfo(props.types, f.kind) || {}).base_fields,
@@ -612,6 +686,22 @@ function createWhooshMemoryUI(env) {
               : T("Les champs existants gardent leur nom et leur type ; un champ ajouté s'applique aux prochains enregistrements."))
             : T("Ajouter un champ est possible ensuite ; changer le type d'un champ existant ne l'est pas.")
         }),
+        h(SaveTemplate, { onSave: function (title, desc) {
+          var rows = f.rows;
+          if (f.json !== null && f.json !== undefined) {
+            try { rows = rowsFromJson(JSON.parse(f.json)); } catch (e) {
+              props.onError(T("Champs : JSON invalide ({0})", e.message)); return Promise.resolve(false);
+            }
+          }
+          return api("/templates", "POST", { title: title, description: desc, kind: f.kind, schema: fromRows(rows),
+            prompt: f.kind === "photos" ? f.prompt : "" })
+            .then(function (t) {
+              set(Object.assign({}, f, { template: t.id }));
+              props.onMessage(T("Modèle « {0} » enregistré : il est proposé pour les prochaines collections, dans tous les agents.", t.title));
+              return true;
+            })
+            .catch(function (e) { props.onError(errText(e)); return false; });
+        } }),
         f.kind === "photos" ? h(React.Fragment, null,
           h(Field, { label: T("Consigne pour le modèle de vision (facultatif)"), help: HELP.prompt,
             hint: T("Contexte ou style attendu. {champs} est remplacé par la liste des champs. Changer la consigne relance les descriptions.") },
@@ -1070,7 +1160,8 @@ function createWhooshMemoryUI(env) {
         // saisie du nom remonterait le champ à chaque lettre (perte du focus).
         key: form.mode === "edit" ? "edit:" + form.name : "create",
         form: form, setForm: setForm,
-        veilleFields: data && data.veille_fields, types: types,
+        veilleFields: data && data.veille_fields, types: types, templates: data && data.templates,
+        onMessage: flash,
         onDone: function (msg) { setForm(emptyForm(types)); flash(msg); },
         onError: fail,
         onCancel: function () { setForm(emptyForm(types)); }

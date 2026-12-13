@@ -336,3 +336,10 @@ configuration, lue par `hermes_cli.config.load_config_readonly()` (API publique)
   (ligne de réglage native).
 - Styles : variables du thème (`--ui-text-*`, `--ui-stroke-secondary`, `--ui-bg-card`, `--ui-bg-elevated`,
   `--ui-accent`, `--ui-red`, `--ui-green`) en styles en ligne ; composants `Button` et `Badge` du SDK.
+
+## 20. Racine partagée entre profils (modèles de schéma)
+
+- `hermes_constants.get_default_hermes_root(home=...)` : racine de l'installation pour un dossier de
+  profil (`<racine>/profiles/<nom>` → `<racine>`). Les modèles de schéma enregistrés y sont rangés
+  (`<racine>/whoosh-memory/templates.json`) pour être proposés dans tous les profils. Import à la
+  demande ; si l'import échoue, repli sur le dossier du profil (modèles propres à l'agent).
