@@ -189,6 +189,16 @@ acceptée. `filename` et `path` sont remplis par le plugin.
   sont jamais injectées avant les tours.
 - Un outil MCP sans paramètre de consigne (`vision_mcp_prompt_arg` vide) renvoie une légende libre : elle
   va dans le champ texte dont le nom contient « description » et les autres champs restent vides.
+- **Schéma de réponse transmis au modèle.** En plus de la consigne (qui décrit toujours les champs), le
+  JSON Schema des champs est envoyé quand le backend sait l'utiliser :
+  - `hermes` : sortie structurée (`complete_structured`) ;
+  - `mcp` : argument `vision_mcp_schema_arg` de l'outil ; vide, il est détecté parmi `schema`,
+    `json_schema`, `response_schema`, `output_schema`, `format_schema` ; `none` le désactive. Passé
+    en objet, ou en texte JSON si l'outil déclare ce paramètre en `string`. Si l'outil demande
+    aussi un mode JSON, le mettre dans `vision_mcp_extra_args` (ex. `{"format": "json"}`) ;
+  - `openai` : `response_format` de type `json_schema` (sortie contrainte d'Ollama, vLLM, LM
+    Studio…) ; si le serveur le refuse (HTTP 400 ou 422), repli sur `json_object`.
+  Le schéma n'est pas envoyé en mode `replace` avec une consigne de collection (réponse libre).
 - **Consigne de la collection** (`prompt`) : contexte ou style donné au modèle (« Lina est un agent IA,
   décris en français »). `prompt_mode="complete"` (défaut) la place avant les consignes des champs ;
   `"replace"` l'envoie seule, pour un petit modèle comme moondream qui répond en texte libre.
@@ -417,7 +427,7 @@ ceux du mode choisi.
 |---|---|---|
 | `none` (défaut) | Désactivé : aucune image n'est envoyée nulle part | — |
 | `hermes` | Le modèle vision de Hermes, via la tâche auxiliaire `whoosh_memory_vision` (hérite de `auxiliary.vision`, modifiable dans l'écran des modèles auxiliaires) | Hériter du réglage vision demande `plugins.entries.whoosh-memory.llm.allow_task_override: true` |
-| `mcp` | Un outil d'un serveur MCP (ex. moondream) : HTTP (SSE, streamable HTTP) ou stdio | `vision_mcp_server` : un serveur **déjà déclaré dans Hermes**, HTTP ou stdio (connexion et authentification reprises), ou `manuel` avec `vision_mcp_url` et `vision_mcp_transport` (HTTP). Puis `vision_mcp_tool`, `vision_mcp_image_arg` (vide : détection automatique), `vision_mcp_image_mode` (`base64`, `data_url`, `path`, `url`), `vision_mcp_prompt_arg` (nom du paramètre qui reçoit la consigne), `vision_mcp_prompt` (texte de la consigne par défaut), `vision_mcp_extra_args` (JSON), `vision_mcp_path_map` et `vision_mcp_url_base` |
+| `mcp` | Un outil d'un serveur MCP (ex. moondream) : HTTP (SSE, streamable HTTP) ou stdio | `vision_mcp_server` : un serveur **déjà déclaré dans Hermes**, HTTP ou stdio (connexion et authentification reprises), ou `manuel` avec `vision_mcp_url` et `vision_mcp_transport` (HTTP). Puis `vision_mcp_tool`, `vision_mcp_image_arg` (vide : détection automatique), `vision_mcp_image_mode` (`base64`, `data_url`, `path`, `url`), `vision_mcp_prompt_arg` (nom du paramètre qui reçoit la consigne), `vision_mcp_schema_arg` (paramètre qui reçoit le JSON Schema des champs ; vide : détection, `none` : jamais), `vision_mcp_prompt` (texte de la consigne par défaut), `vision_mcp_extra_args` (JSON), `vision_mcp_path_map` et `vision_mcp_url_base` |
 | `openai` | Une API compatible OpenAI (`/chat/completions` avec images) : Ollama, LM Studio, vLLM, cloud | `vision_openai_base_url`, `vision_openai_model`, `vision_openai_json_mode` |
 
 Avec un serveur MCP déclaré dans Hermes (`mcp_servers` du profil), rien d'autre n'est à saisir. Le

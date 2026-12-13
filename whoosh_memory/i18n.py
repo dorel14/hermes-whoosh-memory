@@ -201,6 +201,17 @@ EN: dict[str, str] = {
     "path=path seen by the server, if the photos are mounted elsewhere there.",
     "URL de base des images": "Base URL of the images",
     "Argument consigne de l'outil": "Tool's instruction argument",
+    "Argument schéma de l'outil": "Tool's schema argument",
+    "Paramètre qui reçoit le schéma JSON des champs attendus quand une collection de photos est "
+    "décrite (ex. schema, json_schema). Vide : détecté parmi les paramètres de l'outil ; none : "
+    "jamais envoyé. Si l'outil demande aussi un mode JSON, ajoute-le dans les arguments fixes "
+    "(ex. {\"format\": \"json\"}).": "Parameter that receives the JSON schema of the expected "
+    "fields when a photo collection is described (e.g. schema, json_schema). Empty: detected "
+    "among the tool's parameters; none: never sent. If the tool also needs a JSON mode, add it "
+    "to the fixed arguments (e.g. {\"format\": \"json\"}).",
+    "Pour une collection de photos, le schéma des champs est envoyé (json_schema) ; si le serveur "
+    "le refuse, simple réponse JSON (json_object).": "For a photo collection, the fields' schema "
+    "is sent (json_schema); if the server refuses it, a plain JSON answer (json_object).",
     "Nom du paramètre qui reçoit la consigne (ex. question, prompt). Vide si l'outil n'en prend "
     "pas : aucune consigne n'est alors envoyée.": "Name of the parameter that receives the "
     "instructions (e.g. question, prompt). Empty if the tool takes none: no instructions are "

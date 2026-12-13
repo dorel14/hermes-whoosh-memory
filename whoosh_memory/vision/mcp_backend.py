@@ -5,6 +5,11 @@ Connexion, par ordre de préférence : celle que Hermes a déjà ouverte pour un
 (``hermes_server`` : appel par ``tools.registry``, tout transport, OAuth compris), sinon une
 connexion directe SSE, streamable HTTP ou stdio (commande déclarée lancée par le plugin).
 
+Schéma de réponse : quand une collection de photos attend des champs, leur JSON Schema est passé
+à l'outil dans l'argument ``schema_arg`` (détecté parmi :data:`SCHEMA_ARG_CANDIDATES` si vide ;
+``none`` : jamais), en objet ou en texte JSON selon le type déclaré par l'outil. La consigne
+décrit toujours les champs, pour les outils qui n'ont pas cet argument.
+
 Le SDK ``mcp`` est importé à la demande (Hermes l'installe avec son extra
 ``mcp`` ; 2.3.0 au moment de l'écriture, qui fournit encore ``mcp.client.sse``).
 Compatible 1.x et 2.x : ``sse_client(url, headers=, timeout=, sse_read_timeout=)``,
@@ -40,6 +45,11 @@ IMAGE_ARG_CANDIDATES = (
     "image_path", "path", "file", "file_path", "data",
 )
 
+#: Noms d'arguments essayés pour le JSON Schema de la réponse quand ``schema_arg`` est vide.
+SCHEMA_ARG_CANDIDATES = (
+    "schema", "json_schema", "response_schema", "output_schema", "format_schema",
+)
+
 
 class MCPVisionBackend:
     name = "mcp"
@@ -54,6 +64,7 @@ class MCPVisionBackend:
         image_arg: str = "",
         image_mode: str = "base64",
         prompt_arg: str = "",
+        schema_arg: str = "",
         extra_args: Optional[dict[str, Any]] = None,
         path_map: str = "",
         url_base: str = "",
@@ -85,6 +96,7 @@ class MCPVisionBackend:
         self._image_arg = image_arg
         self._image_mode = image_mode
         self._prompt_arg = prompt_arg
+        self._schema_arg = schema_arg.strip()
         self._extra = dict(extra_args or {})
         self._path_map = _parse_path_map(path_map)
         self._url_base = url_base.rstrip("/")
@@ -102,7 +114,8 @@ class MCPVisionBackend:
 
     def build_arguments(
         self, image: bytes, mime_type: str, path: str = "", *, image_arg: str = "",
-        prompt: str = DESCRIBE_PROMPT,
+        prompt: str = DESCRIBE_PROMPT, json_schema: dict | None = None,
+        schema_arg: str = "", schema_as_text: bool = False,
     ) -> dict[str, Any]:
         image_arg = image_arg or self._image_arg or "image"
         args: dict[str, Any] = dict(self._extra)
@@ -122,7 +135,23 @@ class MCPVisionBackend:
                 args[image_arg] = f"{self._url_base}/{remote.lstrip('/')}"
         if self._prompt_arg:
             args[self._prompt_arg] = prompt
+        if json_schema and schema_arg:
+            args[schema_arg] = (json.dumps(json_schema, ensure_ascii=False) if schema_as_text
+                                else json_schema)
         return args
+
+    def _schema_target(self, schema: Optional[dict[str, Any]]) -> tuple[str, bool]:
+        """Argument qui reçoit le JSON Schema, et s'il attend du texte ; ``("", False)`` si
+        l'outil n'en a pas ou si le réglage vaut ``none``."""
+        if self._schema_arg.lower() in ("none", "-", "aucun"):
+            return "", False
+        props = (schema or {}).get("properties") or {}
+        name = self._schema_arg
+        if not name:
+            name = next((c for c in SCHEMA_ARG_CANDIDATES if c in props), "")
+            if not name:
+                return "", False
+        return name, (props.get(name) or {}).get("type") == "string"
 
     # -- appel --
 
@@ -141,16 +170,22 @@ class MCPVisionBackend:
         self, image: bytes, mime_type: str, *, prompt: str, json_schema: dict | None = None,
         path: str = "",
     ) -> tuple[Any, str]:
-        """Réponse brute (dict, texte) de l'outil MCP à une consigne libre."""
+        """Réponse brute (dict, texte) de l'outil MCP à une consigne libre ; ``json_schema`` est
+        passé à l'outil s'il a un argument pour cela (voir :meth:`_schema_target`)."""
         if not self._image_arg:
             self.build_arguments(image, mime_type, path)  # valide le mode avant tout appel réseau
 
         async def work(session):
-            image_arg = self._image_arg or _detect_image_arg(
-                await _tool_schema(session, self._tool), self._tool
+            need_schema = bool(json_schema) and (
+                not self._schema_arg or self._schema_arg.lower() not in ("none", "-", "aucun")
             )
+            tool_schema = (await _tool_schema(session, self._tool)
+                           if not self._image_arg or need_schema else {})
+            image_arg = self._image_arg or _detect_image_arg(tool_schema, self._tool)
+            schema_arg, as_text = self._schema_target(tool_schema) if need_schema else ("", False)
             arguments = self.build_arguments(
-                image, mime_type, path, image_arg=image_arg, prompt=prompt
+                image, mime_type, path, image_arg=image_arg, prompt=prompt,
+                json_schema=json_schema, schema_arg=schema_arg, schema_as_text=as_text,
             )
             return _result_payload(await session.call_tool(self._tool, arguments))
 

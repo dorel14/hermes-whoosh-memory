@@ -105,6 +105,7 @@ def build_backend(config: dict[str, Any], hermes_home: Optional[Path] = None) ->
             image_arg=str(config.get("vision_mcp_image_arg") or ""),
             image_mode=str(config.get("vision_mcp_image_mode") or "base64"),
             prompt_arg=str(config.get("vision_mcp_prompt_arg") or ""),
+            schema_arg=str(config.get("vision_mcp_schema_arg") or ""),
             default_prompt=str(config.get("vision_mcp_prompt") or ""),
             extra_args=extra,
             path_map=str(config.get("vision_mcp_path_map") or ""),
@@ -323,6 +324,17 @@ def config_schema(hermes_home: Optional[Path] = None) -> list[dict[str, Any]]:
             "when": mcp,
         },
         {
+            "key": "vision_mcp_schema_arg",
+            "label": "Argument schéma de l'outil",
+            "description": "Paramètre qui reçoit le schéma JSON des champs attendus quand une "
+            "collection de photos est décrite (ex. schema, json_schema). Vide : détecté parmi les "
+            "paramètres de l'outil ; none : jamais envoyé. Si l'outil demande aussi un mode JSON, "
+            "ajoute-le dans les arguments fixes (ex. {\"format\": \"json\"}).",
+            "placeholder": "schema",
+            "default": "",
+            "when": mcp,
+        },
+        {
             "key": "vision_mcp_prompt",
             "label": "Consigne par défaut",
             "description": "Texte envoyé pour décrire une image (vide : consigne intégrée). Une "
@@ -343,6 +355,8 @@ def config_schema(hermes_home: Optional[Path] = None) -> list[dict[str, Any]]:
         {
             "key": "vision_openai_json_mode",
             "label": "Demander une réponse JSON (response_format)",
+            "description": "Pour une collection de photos, le schéma des champs est envoyé "
+            "(json_schema) ; si le serveur le refuse, simple réponse JSON (json_object).",
             "type": "boolean",
             "default": True,
             "when": openai,

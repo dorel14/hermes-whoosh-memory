@@ -227,6 +227,13 @@ def openai_server():
                 self.end_headers()
                 self.wfile.write(b'{"error":"unauthorized"}')
                 return
+            fmt = (received["body"].get("response_format") or {}).get("type")
+            received.setdefault("formats", []).append(fmt)
+            if fmt == "json_schema" and received.get("refuse_schema"):
+                self.send_response(400)
+                self.end_headers()
+                self.wfile.write(b'{"error":"response_format json_schema unsupported"}')
+                return
             out = {"model": "llava", "choices": [{"message": {"content": json.dumps(ANSWER)}}]}
             payload = json.dumps(out).encode()
             self.send_response(200)
@@ -300,6 +307,16 @@ def mcp_server():
     @server.tool()
     def describe_json(img: str, question: str) -> str:
         seen["question"] = question
+        return json.dumps(ANSWER)
+
+    @server.tool()
+    def describe_schema(image: str, prompt: str, schema: dict | None = None) -> str:
+        seen["schema"] = schema
+        return json.dumps(ANSWER)
+
+    @server.tool()
+    def describe_schema_text(image: str, prompt: str, json_schema: str = "") -> str:
+        seen["schema_text"] = json_schema
         return json.dumps(ANSWER)
 
     from starlette.applications import Starlette
@@ -449,3 +466,40 @@ def test_hermes_server_without_transport_falls_back_to_sse(mcp_server, tmp_path)
         {"vision_backend": "mcp", "vision_mcp_server": "md", "vision_timeout": 15}, tmp_path
     )
     assert backend.describe(PNG, "image/png").caption.startswith("A small black square")
+
+
+SCHEMA = {"type": "object", "properties": {"lieu": {"type": "string"}}, "required": ["lieu"]}
+
+
+def test_mcp_schema_argument(mcp_server):
+    urls, seen = mcp_server
+    auto = MCPVisionBackend(url=urls["sse"], tool="describe_schema", prompt_arg="prompt")
+    auto.describe_raw(PNG, "image/png", prompt="p", json_schema=SCHEMA)
+    assert seen["schema"] == SCHEMA  # « schema » détecté, passé en objet
+    text = MCPVisionBackend(url=urls["sse"], tool="describe_schema_text", prompt_arg="prompt")
+    text.describe_raw(PNG, "image/png", prompt="p", json_schema=SCHEMA)
+    assert json.loads(seen["schema_text"]) == SCHEMA  # paramètre de type texte : JSON en texte
+    seen.pop("schema")
+    off = MCPVisionBackend(url=urls["sse"], tool="describe_schema", prompt_arg="prompt",
+                           schema_arg="none")
+    off.describe_raw(PNG, "image/png", prompt="p", json_schema=SCHEMA)
+    assert seen["schema"] is None
+    caption = MCPVisionBackend(url=urls["sse"], tool="caption", image_arg="image")
+    caption.describe_raw(PNG, "image/png", prompt="p", json_schema=SCHEMA)  # pas d'argument
+
+
+def test_openai_sends_json_schema_then_falls_back(openai_server, monkeypatch):
+    url, received = openai_server
+    monkeypatch.setenv(vision.SECRET_ENV, "ok")
+    config = {"vision_backend": "openai", "vision_openai_base_url": url,
+              "vision_openai_model": "llava", "vision_auth": "bearer"}
+    backend = vision.build_backend(config)
+    backend.describe_raw(PNG, "image/png", prompt="p", json_schema=SCHEMA)
+    sent = received["body"]["response_format"]
+    assert sent["type"] == "json_schema" and sent["json_schema"]["schema"] == SCHEMA
+    received["refuse_schema"] = True
+    received["formats"] = []
+    refused = vision.build_backend(config)
+    refused.describe_raw(PNG, "image/png", prompt="p", json_schema=SCHEMA)
+    refused.describe_raw(PNG, "image/png", prompt="p", json_schema=SCHEMA)
+    assert received["formats"] == ["json_schema", "json_object", "json_object"]
