@@ -636,7 +636,8 @@ class WhooshMemoryProvider(MemoryProvider):
         return ("\n".join(lines), n) if n else ("", 0)
 
     def recall_status(self) -> Optional[RecallStatus]:
-        if not self._last_recall_count:
+        # Hermes affiche cette ligne dans le chat ; le rappel lui-même n'en dépend pas.
+        if not self._last_recall_count or not self._config.get("recall_indicator", True):
             return None
         return RecallStatus(provider_label=PROVIDER_NAME, count=self._last_recall_count)
 
@@ -1560,6 +1561,13 @@ class WhooshMemoryProvider(MemoryProvider):
                 "default": 3000,
                 "minimum": 200,
                 "maximum": 20000,
+            },
+            {
+                "key": "recall_indicator",
+                "description": "Afficher dans le chat la ligne « whoosh-memory — recalled N "
+                "memories » quand des souvenirs sont injectés. Le rappel a lieu dans tous les cas.",
+                "type": "boolean",
+                "default": True,
             },
             {
                 "key": "tools_profile",

@@ -458,6 +458,7 @@ de la page Whoosh Memory ; les réglages de veille sont propres à chaque collec
 | `index_sessions` | `true` | Indexer chaque tour de conversation |
 | `prefetch_top_k` | `3` | Nombre de souvenirs injectés avant un tour |
 | `prefetch_max_chars` | `3000` | Budget de caractères du contexte injecté |
+| `recall_indicator` | `true` | Ligne « 🧠 whoosh-memory — recalled N memories » dans le chat ; `false` la masque sans couper le rappel |
 | `skills_index` | `true` | Indexer le contenu des skills |
 | `skills_max_file_kb` | `256` | Taille maximale d'un fichier annexe indexé |
 | `recall_scope` | `auto` | Règles de visibilité des souvenirs (`auto` ou `all`) |
