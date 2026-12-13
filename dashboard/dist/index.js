@@ -1094,7 +1094,9 @@
                 }))),
         env.inlineSettings ? h(SettingsPanel, { onSaved: refresh }) : null,
         h("div", { ref: formRef }, h(CollectionForm, {
-          key: form.mode + ":" + form.name + ":" + form.sourcesOrig.length,
+          // Remonté seulement quand on change de collection modifiée : une clé qui suit la
+          // saisie du nom remonterait le champ à chaque lettre (perte du focus).
+          key: form.mode === "edit" ? "edit:" + form.name : "create",
           form: form, setForm: setForm,
           veilleFields: data && data.veille_fields,
           onDone: function (msg) { setForm(emptyForm()); flash(msg); },
