@@ -105,6 +105,9 @@ EN: dict[str, str] = {
     "Collections": "Collections",
     # -- réglages de la mémoire (Configuration › Mémoire) --------------------------------------
     "Indexer chaque tour de conversation.": "Index every conversation turn.",
+    "Afficher dans le chat la ligne « whoosh-memory — recalled N memories » quand des souvenirs "
+    "sont injectés. Le rappel a lieu dans tous les cas.": "Show the \"whoosh-memory — recalled N "
+    "memories\" line in the chat when memories are injected. Recall happens either way.",
     "Nombre de souvenirs injectés avant chaque tour.": "Number of memories injected before each "
     "turn.",
     "Budget de caractères du contexte injecté.": "Character budget of the injected context.",
@@ -210,7 +213,12 @@ EN: dict[str, str] = {
     "peut avoir sa propre consigne.": "Text sent to describe an image (empty: built-in "
     "instructions). A photo collection can have its own instructions.",
     "Arguments fixes (JSON)": "Fixed arguments (JSON)",
-    "Arguments ajoutés à chaque appel de l'outil.": "Arguments added to every tool call.",
+    "Options passées telles quelles à l'outil MCP à chaque appel (ex. longueur de la réponse). "
+    "Ce n'est pas le format de la description : les champs attendus se définissent dans chaque "
+    "collection de photos (« Champs à remplir pour chaque photo »).":
+    "Options passed as-is to the MCP tool on every call (e.g. answer length). This is not the "
+    "description format: the expected fields are defined in each photo collection (\"Fields to "
+    "fill for each photo\").",
     "Demander une réponse JSON (response_format)": "Ask for a JSON answer (response_format)",
     "Délai max par image (s)": "Timeout per image (s)",
     # -- fiche de veille ----------------------------------------------------------------------
