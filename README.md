@@ -139,7 +139,8 @@ whoosh_collections(action="create", name="acme",
 ```
 
 - **Le contenu.** Une collection indexe des fichiers (PDF, DOCX, Markdown, texte, code) et des notes
-  déposées par l'agent (`whoosh_collection_add`). L'indexation est incrémentale : seuls les fichiers
+  déposées par l'agent (`whoosh_collection_add`) ; une collection de fiches (`kind="records"`) ne
+  contient que des entrées déposées par l'agent, selon ses champs (voir plus bas). L'indexation est incrémentale : seuls les fichiers
   nouveaux ou modifiés sont retraités, et les fichiers supprimés sont retirés.
 - **La description** est montrée à l'agent dans son prompt : c'est elle qui lui dit où chercher.
 - **Les chemins sont limités** à `HERMES_HOME` et aux racines de `collections_allowed_roots` (symlinks
@@ -202,6 +203,49 @@ acceptée. `filename` et `path` sont remplis par le plugin.
   `{champs}` est remplacé par la liste des champs. Changer la consigne relance les descriptions.
 - Le schéma de l'index est déduit avec `SchemaDiscovery` de whoosh-ng quand il est disponible (options de
   champ natives à partir de whoosh-ng 5.5), sinon construit directement.
+
+### Schéma de champs pour chaque type, et collections de fiches
+
+Chaque type de collection garde ses **champs de base** (chemin et texte pour un document, URL, résumé
+et dates pour la veille…) et accepte des **champs ajoutés**, au même format que les photos, avec en
+plus les types `date` (`AAAA-MM-JJ`) et `embedding` (recherche par le sens). Un schéma est proposé
+pour chaque type (dans la langue de Hermes) et reste modifiable.
+
+| Type (`kind`) | Champs ajoutés remplis par | Exemple de schéma proposé |
+|---|---|---|
+| `photos` | le modèle de vision | description, lieu, ambiance, mots-clés |
+| `files` (documents) | les **métadonnées** du fichier : en-tête YAML d'un Markdown, propriétés d'un PDF ou d'un .docx (nom du champ ou nom proche : auteur / author, date / created, mots_cles / keywords / tags…) | auteur, date du document, mots-clés |
+| `veille` | l'agent, avec `whoosh_veille_add(fields=…)` | type de source, pertinence |
+| `records` (**fiches**, nouveau) | l'agent, avec `whoosh_collection_add(fields=…)` ; pas de dossier source | catégorie, statut, date, mots-clés |
+
+```
+whoosh_collections(action="types")    # types, champs de base et schéma proposé
+whoosh_collections(action="create", name="lectures", kind="records",
+                   description="Livres lus ou à lire, avec avis",
+                   schema={"fields": [
+                       {"name": "auteur", "type": "text", "required": true},
+                       {"name": "statut", "type": "choice", "values": ["à lire", "lu"]},
+                       {"name": "lu_le", "type": "date"},
+                       {"name": "themes", "type": "keywords"}]})
+whoosh_collection_add(collection="lectures", title="Dune", path="dune",
+                      fields={"auteur": "Frank Herbert", "statut": "lu", "lu_le": "2024-03-12"})
+whoosh_collection_search(collections=["lectures"], where={"statut": "lu", "lu_le": "2024"})
+```
+
+- **Validation.** Les valeurs données par l'agent sont vérifiées : une valeur hors liste, un nombre ou une
+  date illisible, un champ inconnu ou un champ `required` manquant renvoie une erreur qui liste les
+  champs attendus.
+- **Filtres `where`** sur tous les types : choix, mots-clés, nombre (`{"min", "max"}`), date (`AAAA-MM-JJ`,
+  préfixe `2026-11`, ou `{"min", "max"}`), texte.
+- **Modifier un schéma.** Ajouter un champ se fait sans réindexer (les documents relisent leurs
+  métadonnées au prochain `index`) ; changer le type d'un champ est refusé.
+- **Recherche par le sens** (`{"type": "embedding", "source": ["champ1", "champ2"]}`) : le champ est
+  enregistré dès maintenant et sera calculé quand whoosh-ng publiera la recherche vectorielle
+  (`whoosh_modern.searching`, absent de la 5.4 sur PyPI) ; d'ici là, `list` indique
+  `semantic_search: pending` et un filtre `where` dessus est refusé.
+- **Dans la page Whoosh Memory**, un assistant remplace le JSON : une ligne par champ (nom en clair, type,
+  indication, valeurs possibles, obligatoire), boutons pour ajouter, déplacer, retirer, revenir au schéma
+  proposé, et un mode avancé qui montre le JSON.
 
 ## Collections de veille
 

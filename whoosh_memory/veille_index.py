@@ -145,17 +145,39 @@ _CREATE_LOCK = threading.Lock()
 class VeilleIndex:
     SEARCH_FIELDS = ["title", "summary", "key_points", "topics"]
 
-    def __init__(self, index_dir: Path, *, half_life_days: float = 30.0) -> None:
+    def __init__(self, index_dir: Path, *, half_life_days: float = 30.0,
+                 fields: Optional[list[Any]] = None) -> None:
+        """``fields`` : champs ajoutés par l'utilisateur (:class:`photo_schema.PhotoField`),
+        remplis par l'agent avec ``add(fields=…)``."""
         from whoosh.index import create_in, exists_in, open_dir
+
+        from . import photo_index
 
         self.index_dir = Path(index_dir)
         self.index_dir.mkdir(parents=True, exist_ok=True)
         self.half_life_days = max(0.0, float(half_life_days))
+        self.fields = list(fields or [])
         with _CREATE_LOCK:  # dashboard et agent peuvent ouvrir le même index en même temps
             if exists_in(str(self.index_dir)):
                 self._ix = open_dir(str(self.index_dir))
+                if photo_index.add_missing_fields(self._ix, self.fields):
+                    self._ix = open_dir(str(self.index_dir))
             else:
-                self._ix = create_in(str(self.index_dir), _schema())
+                schema = _schema()
+                for key, field in photo_index.dynamic_fields(self.fields).items():
+                    schema.add(key, field)
+                self._ix = create_in(str(self.index_dir), schema)
+
+    def add_fields(self, fields: list[Any]) -> None:
+        """Colonnes des champs ajoutés au schéma (sans réindexer)."""
+        from whoosh.index import open_dir
+
+        from . import photo_index
+
+        with _CREATE_LOCK:
+            if photo_index.add_missing_fields(self._ix, fields):
+                self._ix = open_dir(str(self.index_dir))
+        self.fields += [f for f in fields if f.name not in {g.name for g in self.fields}]
 
     def _writer(self):
         return self._ix.writer(timeout=_LOCK_TIMEOUT, delay=0.1)
@@ -174,8 +196,19 @@ class VeilleIndex:
         collected_by: str = "",
         lang: str = "",
         now: Optional[float] = None,
+        fields: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
-        """Crée ou met à jour la fiche de ``url`` ; renvoie ``{id, url, created, seen_count}``."""
+        """Crée ou met à jour la fiche de ``url`` ; renvoie ``{id, url, created, seen_count}``.
+
+        ``fields`` : valeurs des champs ajoutés au schéma (validées : ``ValueError`` détaillée) ;
+        une source revue garde les valeurs qui ne sont pas renvoyées."""
+        from . import photo_index
+        from .photo_schema import validate_record
+
+        values = validate_record(fields or {}, self.fields) if self.fields else {}
+        if fields and not self.fields:
+            raise ValueError("cette collection de veille n'a pas de champs ajoutés : fields "
+                             "ne s'applique pas")
         canonical = normalize_url(url)
         title = (title or "").strip()
         summary = (summary or "").strip()
@@ -212,6 +245,11 @@ class VeilleIndex:
         }
         if published:
             fields["published_at"] = int(published)
+        if self.fields:
+            kept = {k: v for k, v in ((previous or {}).get("fields") or {}).items()
+                    if v not in ("", None, [])}
+            given = {k: v for k, v in values.items() if v not in ("", None, [])}
+            fields.update(photo_index.field_values(self.fields, {**kept, **given}))
         writer = self._writer()
         try:
             writer.update_document(**fields)
@@ -268,6 +306,10 @@ class VeilleIndex:
             "seen_count": int(stored.get("seen_count") or 1),
             "collected_by": stored.get("collected_by", ""),
         }
+        if self.fields:
+            from . import photo_index
+
+            item["fields"] = photo_index.stored_values(self.fields, stored)
         if snippet:
             item["snippet"] = snippet
         if score is not None:
@@ -304,13 +346,22 @@ class VeilleIndex:
         since_days: Optional[float] = None,
         limit: int = 5,
         now: Optional[float] = None,
+        where: Optional[dict[str, Any]] = None,
     ) -> list[dict[str, Any]]:
-        """Recherche pondérée par la fraîcheur ; sans ``query``, les fiches les plus récentes."""
+        """Recherche pondérée par la fraîcheur ; sans ``query``, les fiches les plus récentes.
+        ``where`` : filtres sur les champs ajoutés au schéma."""
         from whoosh.qparser import MultifieldParser, OrGroup
         from whoosh.query import And, Every, NumericRange, Or, Term
 
+        from .collections import _field_filter
+
         now = time.time() if now is None else now
         clauses = []
+        by_name = {f.name: f for f in self.fields}
+        for key, value in (where or {}).items():
+            if key not in by_name:
+                raise ValueError(f"champ inconnu : {key}")
+            clauses.append(_field_filter(self._ix.schema, by_name[key], value))
         topic_list = [t.lower() for t in _as_list(topics)]
         if topic_list:
             clauses.append(Or([Term("topics", t) for t in topic_list]))
@@ -319,8 +370,12 @@ class VeilleIndex:
         query = (query or "").strip()
         with self._ix.searcher() as searcher:
             if query:
+                extra = [
+                    "f_" + f.name for f in self.fields
+                    if f.type in ("text", "keywords") and "f_" + f.name in self._ix.schema
+                ]
                 parser = MultifieldParser(
-                    self.SEARCH_FIELDS, self._ix.schema, group=OrGroup.factory(0.9)
+                    self.SEARCH_FIELDS + extra, self._ix.schema, group=OrGroup.factory(0.9)
                 )
                 q = parser.parse(query)
                 q = And([q, *clauses]) if clauses else q

@@ -14,7 +14,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterator, Optional
+from typing import Any, Iterator, Optional
 
 DEFAULT_MAX_FILE_MB = 10.0
 DEFAULT_MAX_FILES = 1000
@@ -157,6 +157,54 @@ def extract_markdown(path: Path) -> str:
 
 def extract_code(path: Path) -> str:
     return _read_text(path)
+
+
+_FRONTMATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*(?:\n|\Z)", re.S)
+
+
+def _frontmatter(text: str) -> dict[str, Any]:
+    match = _FRONTMATTER_RE.match(text.lstrip("\ufeff"))
+    if not match:
+        return {}
+    try:
+        import yaml  # type: ignore[import-untyped]
+
+        data = yaml.safe_load(match.group(1))
+        return data if isinstance(data, dict) else {}
+    except Exception:  # PyYAML absent ou YAML invalide : lignes « clé: valeur »
+        out: dict[str, Any] = {}
+        for line in match.group(1).splitlines():
+            key, sep, value = line.partition(":")
+            if sep and key.strip() and not line.startswith((" ", "\t", "-")):
+                out[key.strip()] = value.strip().strip("'\"")
+        return out
+
+
+def extract_metadata(path: str | Path) -> dict[str, Any]:
+    """Métadonnées d'un document : frontmatter YAML (Markdown, texte), propriétés d'un PDF ou
+    d'un .docx. ``{}`` si aucune ou illisible. Les clés gardent leur nom d'origine."""
+    p = Path(path)
+    suffix = p.suffix.lower()
+    try:
+        if suffix == ".pdf":
+            from pypdf import PdfReader  # type: ignore[import-not-found]
+
+            meta = PdfReader(str(p)).metadata or {}
+            return {str(k).lstrip("/"): str(v) for k, v in dict(meta).items() if v}
+        if suffix == ".docx":
+            from docx import Document  # type: ignore[import-not-found]
+
+            props = Document(str(p)).core_properties
+            names = ("author", "title", "subject", "keywords", "category", "created",
+                     "modified", "language", "comments")
+            return {n: getattr(props, n) for n in names if getattr(props, n, None)}
+        if suffix in (".md", ".markdown", ".txt", ".mdx"):
+            with open(p, encoding="utf-8", errors="replace") as fh:
+                head = fh.read(16384)
+            return _frontmatter(head)
+    except Exception:  # noqa: BLE001 - bibliothèque absente ou fichier illisible
+        return {}
+    return {}
 
 
 def extract_file(path: str | Path) -> ExtractedDocument:

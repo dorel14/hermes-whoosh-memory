@@ -116,12 +116,15 @@ _COMPACT_DESCRIPTIONS = {
     "whoosh_vision_test": "Test the vision model on a local image.",
     "whoosh_vision_mcp_list": "Hermes MCP servers; with server, its tools and parameters.",
     "whoosh_collections": (
-        "Collections (files, photos or veille research): list, create, update, index, drop "
-        "(confirm = name). Skills whoosh-memory:collections and whoosh-memory:photos."
+        "Collections (files, photos, veille research or records): types, list, create, update, "
+        "index, drop (confirm = name). Skills whoosh-memory:collections and whoosh-memory:photos."
     ),
-    "whoosh_collection_add": "Put content into a collection (same path: replaces).",
+    "whoosh_collection_add": (
+        "Put a note or a record into a collection (fields: the collection's schema; same path: "
+        "replaces)."
+    ),
     "whoosh_collection_search": (
-        "Search collections; where filters photo fields (query optional)."
+        "Search collections; where filters schema fields (query optional)."
     ),
     "whoosh_veille_add": (
         "Save a research source (one URL = one entry). Skill whoosh-memory:veille."
@@ -129,7 +132,7 @@ _COMPACT_DESCRIPTIONS = {
     "whoosh_veille_search": "Search saved research (recent sources first).",
     "whoosh_stats": "State and size of local memory.",
 }
-_KEEP_PARAM_DESCRIPTIONS = {"where", "photo_schema", "since", "until", "settings"}
+_KEEP_PARAM_DESCRIPTIONS = {"where", "photo_schema", "schema", "since", "until", "settings"}
 
 
 def _compact_schema(schema: dict[str, Any]) -> dict[str, Any]:
@@ -443,11 +446,19 @@ class WhooshMemoryProvider(MemoryProvider):
                 try:
                     entry = self._collections.get(name)
                     line = f"- {name}: {entry['description'][:160]}"
-                    if entry.get("kind") == "photos":
-                        fields = ", ".join(f["name"] for f in entry.get("fields") or [])
+                    fields = ", ".join(f["name"] for f in entry.get("fields") or []
+                                       if f.get("type") != "embedding")
+                    kind = entry.get("kind")
+                    if kind == "photos":
                         line += f" (photos; where filters: {fields})"
-                    elif entry.get("kind") == "veille":
-                        line += " (research: whoosh_veille_search / whoosh_veille_add)"
+                    elif kind == "veille":
+                        line += " (research: whoosh_veille_search / whoosh_veille_add"
+                        line += f"; fields: {fields})" if fields else ")"
+                    elif kind == "records":
+                        line += (" (records: add with whoosh_collection_add"
+                                 + (f"; fields: {fields})" if fields else ")"))
+                    elif fields:
+                        line += f" (where filters: {fields})"
                     lines.append(line)
                 except CollectionError:
                     continue
@@ -918,19 +929,21 @@ class WhooshMemoryProvider(MemoryProvider):
             {
                 "name": "whoosh_collections",
                 "description": (
-                    "Manage collections (indexes dedicated to specific content). action=list: "
-                    "collections and state; create / update: set name, description, source "
-                    "folders, filters; index: (re)index the sources; drop: delete (confirm = "
-                    "name). Photo collection: give photo_schema (fields the vision model fills); "
-                    "index describes images in batches. Research collection (kind=veille): "
-                    "filled by whoosh_veille_add. See skill whoosh-memory:collections."
+                    "Manage collections (indexes dedicated to specific content). action=types: "
+                    "kinds, their base fields and default schema; list: collections, state and "
+                    "schema; create / update: set name, description, source folders, filters, "
+                    "schema; index: (re)index the sources; drop: delete (confirm = name). Every "
+                    "kind can have a schema of extra fields: photos (filled by the vision "
+                    "model), files (filled from document metadata), veille (filled by "
+                    "whoosh_veille_add) and records (entries you fill with "
+                    "whoosh_collection_add). See skill whoosh-memory:collections."
                 ),
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "action": {
                             "type": "string",
-                            "enum": ["list", "create", "update", "index", "drop"],
+                            "enum": ["types", "list", "create", "update", "index", "drop"],
                         },
                         "name": {"type": "string"},
                         "description": {"type": "string"},
@@ -942,6 +955,16 @@ class WhooshMemoryProvider(MemoryProvider):
                         "recall": {"type": "boolean"},
                         "private": {"type": "boolean"},
                         "full": {"type": "boolean"},
+                        "schema": {
+                            "type": "object",
+                            "description": (
+                                "Extra fields, any kind: {\"fields\": [{name, type: text|choice|"
+                                "keywords|number|date|embedding, values (choice), description, "
+                                "required, source (embedding)}]} or an example entry. Start "
+                                "from the kind's default_schema (action=types). update: adding "
+                                "fields is fine; changing a field's type is refused."
+                            ),
+                        },
                         "photo_schema": {
                             "type": "object",
                             "description": (
@@ -960,9 +983,10 @@ class WhooshMemoryProvider(MemoryProvider):
                         },
                         "kind": {
                             "type": "string",
-                            "enum": ["files", "photos", "veille"],
-                            "description": "create: files (default), photos (with photo_schema) "
-                            "or veille (web research, filled by whoosh_veille_add).",
+                            "enum": ["files", "photos", "veille", "records"],
+                            "description": "create: files (default), photos (with a schema), "
+                            "veille (web research, filled by whoosh_veille_add) or records "
+                            "(entries filled by whoosh_collection_add, no source folder).",
                         },
                         "settings": {
                             "type": "object",
@@ -991,8 +1015,10 @@ class WhooshMemoryProvider(MemoryProvider):
             {
                 "name": "whoosh_collection_add",
                 "description": (
-                    "Put content you produced (summary, procedure, report) into a collection. "
-                    "Same path = replacement."
+                    "Put content you produced (summary, procedure, report) into a files "
+                    "collection, or an entry into a records collection. fields: values of the "
+                    "collection's schema (see list), checked; an error lists the expected "
+                    "fields. Same path = replacement."
                 ),
                 "parameters": {
                     "type": "object",
@@ -1002,8 +1028,13 @@ class WhooshMemoryProvider(MemoryProvider):
                         "content": {"type": "string"},
                         "tags": {"type": "array", "items": {"type": "string"}},
                         "path": {"type": "string", "description": "Optional stable key."},
+                        "fields": {
+                            "type": "object",
+                            "description": "Schema values, e.g. {\"status\": \"done\", "
+                            "\"date\": \"2026-12-13\"}.",
+                        },
                     },
-                    "required": ["collection", "title", "content"],
+                    "required": ["collection"],
                     "additionalProperties": False,
                 },
             },
@@ -1011,8 +1042,9 @@ class WhooshMemoryProvider(MemoryProvider):
                 "name": "whoosh_collection_search",
                 "description": (
                     "Search one or more collections (all accessible ones if collections is "
-                    "omitted). Returns file or note, excerpt and score; for a photo collection, "
-                    "path and field values. where filters photo fields (query then optional)."
+                    "omitted). Returns file, note or record, excerpt and score, with the schema "
+                    "field values; for a photo collection, path and field values. where filters "
+                    "schema fields (query then optional)."
                 ),
                 "parameters": {
                     "type": "object",
@@ -1023,8 +1055,9 @@ class WhooshMemoryProvider(MemoryProvider):
                         "where": {
                             "type": "object",
                             "description": (
-                                "Photos: {field: value}. choice: exact value or list (any of "
-                                "them); keywords: word or list (all of them); number: number or "
+                                "{field: value} on schema fields. choice: exact value or list "
+                                "(any of them); keywords: word or list (all of them); number: "
+                                "number or {min, max}; date: YYYY-MM-DD, a prefix (2026-11) or "
                                 "{min, max}; text: words searched in that field."
                             ),
                         },
@@ -1069,6 +1102,11 @@ class WhooshMemoryProvider(MemoryProvider):
                             "description": (
                                 "Research collection (optional if there is only one)."
                             ),
+                        },
+                        "fields": {
+                            "type": "object",
+                            "description": "Values of the collection's extra fields, if it has "
+                            "some (see whoosh_collections list).",
                         },
                     },
                     "required": ["url", "title", "summary"],
@@ -1215,16 +1253,20 @@ class WhooshMemoryProvider(MemoryProvider):
                     target = self._veille_target(str(args.get("collection") or "").strip())
                 except CollectionError as exc:
                     return {"error": str(exc)}
-                result = self._collections.veille(target).add(
-                    url=str(args.get("url") or ""),
-                    title=str(args.get("title") or ""),
-                    summary=str(args.get("summary") or ""),
-                    key_points=args.get("key_points") or [],
-                    topics=args.get("topics") or [],
-                    published_at=args.get("published_at"),
-                    collected_by=self._platform or "inconnu",
-                    lang=str(args.get("lang") or ""),
-                )
+                try:
+                    result = self._collections.veille(target).add(
+                        url=str(args.get("url") or ""),
+                        title=str(args.get("title") or ""),
+                        summary=str(args.get("summary") or ""),
+                        key_points=args.get("key_points") or [],
+                        topics=args.get("topics") or [],
+                        published_at=args.get("published_at"),
+                        collected_by=self._platform or "inconnu",
+                        lang=str(args.get("lang") or ""),
+                        fields=args.get("fields") or None,
+                    )
+                except ValueError as exc:  # SchemaError compris : message pour l'agent
+                    return {"error": str(exc)}
             return {**result, "collection": target} if isinstance(result, dict) else result
 
         if tool_name == "whoosh_veille_search":
@@ -1351,10 +1393,15 @@ class WhooshMemoryProvider(MemoryProvider):
                     tags=args.get("tags") or [],
                     path=str(args.get("path") or ""),
                     added_by=self._turn_author_id or self._platform,
+                    fields=args.get("fields") or None,
                 )
 
         action = str(args.get("action") or "")
         name = str(args.get("name") or "").strip().lower()
+        if action == "types":
+            from . import collection_types, i18n
+
+            return {"types": collection_types.types(i18n.hermes_language(self._hermes_home))}
         if action == "list":
             with self._collections_lock:
                 return {"collections": [colls.summary(n) for n in self._visible_collections()]}
@@ -1383,6 +1430,7 @@ class WhooshMemoryProvider(MemoryProvider):
                     prompt_mode=str(args.get("prompt_mode") or "complete"),
                     kind=str(args.get("kind") or ""),
                     settings=args.get("settings"),
+                    schema=args.get("schema"),
                 )
             if created["sources"]:
                 created["scan"] = self._scan_collection(
@@ -1404,6 +1452,7 @@ class WhooshMemoryProvider(MemoryProvider):
                     prompt=args.get("prompt"),
                     prompt_mode=args.get("prompt_mode"),
                     settings=args.get("settings"),
+                    schema=args.get("schema"),
                 )
         if action == "index":
             colls.get(name)  # erreur claire si inconnue

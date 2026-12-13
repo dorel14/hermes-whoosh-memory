@@ -19,6 +19,10 @@ Collections de photos (``kind: photos``) : créées avec un ``photo_schema`` (ch
 l'utilisateur, voir :mod:`photo_schema`) ; chaque image est décrite par le backend vision selon
 ces champs puis indexée (voir :mod:`photo_index`). Elles ne participent jamais au rappel
 automatique.
+
+Tous les types acceptent un ``schema`` de champs en plus de leurs champs de base (voir
+:mod:`collection_types`) : documents (remplis par les métadonnées des fichiers), veille et fiches
+(``kind: records``, sans fichier source : remplis par l'agent, valeurs validées).
 """
 
 from __future__ import annotations
@@ -35,15 +39,24 @@ import time
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
-from . import photo_index
-from .extractors import SUPPORTED_EXTENSIONS, chunk_text, compile_deny_patterns, extract_file
+from . import collection_types, photo_index
+from .extractors import (
+    SUPPORTED_EXTENSIONS,
+    chunk_text,
+    compile_deny_patterns,
+    extract_file,
+    extract_metadata,
+)
 from .photo_schema import (
     PROMPT_MODES,
     PhotoField,
     SchemaError,
+    filled_fields,
     fold,
+    normalize_date,
     normalize_schema,
     schema_hash,
+    validate_record,
 )
 
 logger = logging.getLogger(__name__)
@@ -68,16 +81,18 @@ class CollectionError(ValueError):
     """Erreur de configuration ou d'usage d'une collection (message destiné à l'agent)."""
 
 
-def _schema():
+def _schema(fields: Optional[list[PhotoField]] = None):
+    """Index d'une collection de documents ou de fiches : champs de base + ``f_<nom>``."""
     from whoosh.analysis import CharsetFilter, StandardAnalyzer
     from whoosh.fields import ID, KEYWORD, NUMERIC, STORED, TEXT, Schema
     from whoosh.support.charset import accent_map
 
     analyzer = StandardAnalyzer() | CharsetFilter(accent_map)
     return Schema(
+        **photo_index.dynamic_fields(fields or []),
         doc_id=ID(stored=True, unique=True),
         path=ID(stored=True),
-        kind=ID(stored=True),  # file | note
+        kind=ID(stored=True),  # file | note | record
         title=TEXT(stored=True, analyzer=analyzer, field_boost=3.0),
         content=TEXT(stored=True, analyzer=analyzer),
         tags=KEYWORD(stored=True, commas=True, lowercase=True, scorable=True, field_boost=2.5),
@@ -94,6 +109,14 @@ def _is_photos(entry: dict[str, Any]) -> bool:
 
 def _is_veille(entry: dict[str, Any]) -> bool:
     return entry.get("kind") == "veille"
+
+
+def _is_records(entry: dict[str, Any]) -> bool:
+    return entry.get("kind") == "records"
+
+
+def _fields(entry: dict[str, Any]) -> list[PhotoField]:
+    return photo_index.fields_from_entry(entry)
 
 
 #: Réglages d'une collection de veille (anciennement veille_* de la configuration mémoire).
@@ -139,18 +162,23 @@ def _prompt_mode(mode: Any) -> str:
     return mode
 
 
-def _photo_fields(spec: Any) -> list[PhotoField]:
+def _schema_fields(spec: Any, kind: str = "photos") -> list[PhotoField]:
+    """Schéma donné par l'utilisateur → champs validés (vide accepté sauf pour les photos)."""
     try:
-        return normalize_schema(spec)
+        return normalize_schema(spec, reserved=collection_types.reserved_names(kind),
+                                allow_empty=kind != "photos")
     except SchemaError as exc:
-        raise CollectionError(f"photo_schema invalide : {exc}") from exc
+        raise CollectionError(f"schéma invalide : {exc}") from exc
 
 
-def _photo_filter(schema: Any, f: PhotoField, value: Any) -> Any:
-    """Filtre ``where`` d'un champ : choix exact, mots-clés tous présents, intervalle, texte."""
+def _field_filter(schema: Any, f: PhotoField, value: Any) -> Any:
+    """Filtre ``where`` d'un champ : choix exact, mots-clés tous présents, intervalle (nombre,
+    date), préfixe de date (``2026-11``), texte."""
     from whoosh.qparser import QueryParser
-    from whoosh.query import And, NullQuery, NumericRange, Or, Term
+    from whoosh.query import And, NullQuery, NumericRange, Or, Prefix, Term, TermRange
 
+    if f.type == "embedding":
+        raise CollectionError(f"{f.name} : la recherche par le sens n'est pas encore disponible")
     key = photo_index.FIELD_PREFIX + f.name
     if key not in schema:
         return NullQuery
@@ -172,6 +200,17 @@ def _photo_filter(schema: Any, f: PhotoField, value: Any) -> Any:
             return NumericRange(key, None if low is None else float(low),
                                 None if high is None else float(high))
         return Or([NumericRange(key, float(v), float(v)) for v in items])
+    if f.type == "date":
+        if isinstance(value, dict):
+            low = normalize_date(value.get("min")) or None
+            high = normalize_date(value.get("max")) or None
+            return TermRange(key, low, high)
+        out = []
+        for v in items:
+            text = str(v).strip()
+            full = normalize_date(text) if len(text) >= 10 else ""
+            out.append(Term(key, full) if full else Prefix(key, text))
+        return Or(out)
     parser = QueryParser(key, schema)
     return parser.parse(" ".join(str(v) for v in items))
 
@@ -272,14 +311,19 @@ class Collections:
         prompt_mode: str = "complete",
         kind: str = "",
         settings: Optional[dict[str, Any]] = None,
+        schema: Any = None,
     ) -> dict[str, Any]:
-        """``kind`` : ``files`` (défaut), ``photos`` (déduit de ``photo_schema``) ou ``veille``
-        (sources web enregistrées par l'agent, ``settings`` : voir :data:`VEILLE_DEFAULTS`)."""
+        """``kind`` : ``files`` (défaut), ``photos`` (déduit de ``photo_schema``), ``veille``
+        (sources web enregistrées par l'agent, ``settings`` : voir :data:`VEILLE_DEFAULTS`) ou
+        ``records`` (fiches remplies par l'agent). ``schema`` : champs ajoutés aux champs de base
+        (``photo_schema`` en est l'ancien nom, gardé pour les photos)."""
+        spec = schema if schema is not None else photo_schema
         kind = (kind or ("photos" if photo_schema is not None else "files")).strip().lower()
-        if kind not in ("files", "photos", "veille"):
-            raise CollectionError(f"kind inconnu : {kind!r} (files, photos, veille)")
-        if kind == "photos" and photo_schema is None:
-            raise CollectionError("photo_schema est obligatoire pour une collection de photos")
+        if kind not in collection_types.KINDS:
+            raise CollectionError(f"kind inconnu : {kind!r} ({', '.join(collection_types.KINDS)})")
+        if kind == "photos" and spec in (None, "", {}):
+            raise CollectionError("un schéma est obligatoire pour une collection de photos")
+        fields = _schema_fields(spec, kind) if spec is not None else []
         name = (name or "").strip().lower()
         if not NAME_RE.match(name):
             raise CollectionError(
@@ -304,8 +348,14 @@ class Collections:
             "created_at": int(time.time()),
             "last_scan": None,
         }
-        if photo_schema is not None:
-            fields = _photo_fields(photo_schema)
+        if fields:
+            entry.update(fields=[f.to_dict() for f in fields], schema_hash=schema_hash(fields))
+        if kind == "records":
+            if entry["sources"]:
+                raise CollectionError("une collection de fiches n'a pas de dossier source "
+                                      "(alimentée par whoosh_collection_add)")
+            entry["kind"] = "records"
+        if kind == "photos":
             entry.update(
                 kind="photos",
                 fields=[f.to_dict() for f in fields],
@@ -340,14 +390,16 @@ class Collections:
         prompt: Optional[str] = None,
         prompt_mode: Optional[str] = None,
         settings: Optional[dict[str, Any]] = None,
+        schema: Any = None,
     ) -> dict[str, Any]:
         registry = self._load()
         entry = registry.get(name)
         if entry is None:
             self.get(name)  # message d'erreur standard
         assert entry is not None
-        if photo_schema is not None:
-            self._update_photo_schema(name, entry, photo_schema)
+        spec = schema if schema is not None else photo_schema
+        if spec is not None:
+            self._update_schema(name, entry, spec)
         if prompt is not None or prompt_mode is not None:
             if not _is_photos(entry):
                 raise CollectionError("prompt ne s'applique qu'à une collection de photos")
@@ -362,8 +414,8 @@ class Collections:
             self._veille_cache.pop(name, None)
         if description is not None and description.strip():
             entry["description"] = description.strip()
-        if _is_veille(entry) and _as_list(add_paths):
-            raise CollectionError("une collection de veille n'a pas de dossier source")
+        if (_is_veille(entry) or _is_records(entry)) and _as_list(add_paths):
+            raise CollectionError("une collection de veille ou de fiches n'a pas de dossier source")
         sources = list(entry.get("sources") or [])
         for p in _as_list(add_paths):
             checked = self._check_path(p)
@@ -377,19 +429,21 @@ class Collections:
         if exclude is not None:
             entry["exclude"] = _as_list(exclude)
         if recall is not None:
-            entry["recall"] = bool(recall) and entry.get("kind", "files") == "files"
+            entry["recall"] = bool(recall) and entry.get("kind", "files") in ("files", "records")
         if private is not None:
             entry["private"] = bool(private)
         registry[name] = entry
         self._save(registry)
         return {"name": name, **entry}
 
-    def _update_photo_schema(self, name: str, entry: dict[str, Any], spec: Any) -> None:
-        """Nouveau jeu de champs : ajout possible, changement de type refusé."""
-        if not _is_photos(entry):
-            raise CollectionError("photo_schema ne s'applique qu'à une collection de photos")
-        old = {f.name: f for f in photo_index.fields_from_entry(entry)}
-        new = _photo_fields(spec)
+    def _update_schema(self, name: str, entry: dict[str, Any], spec: Any) -> None:
+        """Nouveau jeu de champs : ajout et retrait possibles, changement de type refusé.
+
+        Un champ ajouté reçoit sa colonne tout de suite (sans réindexer) ; documents : le
+        manifeste est vidé pour relire les métadonnées au prochain passage."""
+        kind = entry.get("kind", "files")
+        old = {f.name: f for f in _fields(entry)}
+        new = _schema_fields(spec, kind)
         changed = [f.name for f in new if f.name in old and old[f.name].type != f.type]
         if changed:
             raise CollectionError(
@@ -398,20 +452,15 @@ class Collections:
             )
         added = [f for f in new if f.name not in old]
         if added:
-            ix = self._index(name)
-            writer = ix.writer(timeout=_LOCK_TIMEOUT, delay=0.1)
-            try:
-                for f in added:
-                    key = photo_index.FIELD_PREFIX + f.name
-                    if key not in ix.schema:
-                        writer.add_field(key, photo_index.field_for(f))
-                writer.commit()
-            except Exception:
-                writer.cancel()
-                raise
-            self._indexes.pop(name, None)
+            if _is_veille(entry):
+                self.veille(name).add_fields(added)
+            elif photo_index.add_missing_fields(self._index(name), added):
+                self._indexes.pop(name, None)
+            if kind == "files" and filled_fields(added):
+                self._manifest_path(name).unlink(missing_ok=True)
         entry["fields"] = [f.to_dict() for f in new]
         entry["schema_hash"] = schema_hash(new)
+        self._veille_cache.pop(name, None)
 
     def drop(self, name: str) -> dict[str, Any]:
         registry = self._load()
@@ -436,7 +485,8 @@ class Collections:
             from .veille_index import VeilleIndex
 
             settings = veille_settings(None, entry.get("settings"))
-            index = VeilleIndex(self.base_dir / name, half_life_days=settings["half_life_days"])
+            index = VeilleIndex(self.base_dir / name, half_life_days=settings["half_life_days"],
+                                fields=_fields(entry))
             self._veille_cache[name] = index
         return index
 
@@ -470,13 +520,15 @@ class Collections:
             # Plusieurs instances (onglet du dashboard, thread de scan) peuvent ouvrir le même
             # index en même temps : la création est faite sous verrou, une seule fois.
             with _CREATE_LOCK:
+                entry = self._load().get(name) or {}
                 if exists_in(str(d)):
                     ix = open_dir(str(d))
+                    if photo_index.add_missing_fields(ix, _fields(entry)):
+                        ix = open_dir(str(d))
                 else:
-                    entry = self._load().get(name) or {}
                     schema = (
-                        photo_index.build_index_schema(photo_index.fields_from_entry(entry))
-                        if _is_photos(entry) else _schema()
+                        photo_index.build_index_schema(_fields(entry))
+                        if _is_photos(entry) else _schema(_fields(entry))
                     )
                     ix = create_in(str(d), schema)
             self._indexes[name] = ix
@@ -556,6 +608,11 @@ class Collections:
                      "hint": "alimentée par whoosh_veille_add, pas par un dossier"}
             self._record_scan(name, {"purged": purged, "documents": stats["documents"]})
             return stats
+        if _is_records(entry):
+            stats = {"records": True, "documents": self.summary(name).get("documents", 0),
+                     "hint": "alimentée par whoosh_collection_add, pas par un dossier"}
+            self._record_scan(name, {"documents": stats["documents"]})
+            return stats
         if _is_photos(entry):
             stats = photo_index.scan_photos(
                 self._index(name),
@@ -571,6 +628,7 @@ class Collections:
             self._record_scan(name, stats)
             return stats
         ix = self._index(name)
+        fields = filled_fields(_fields(entry))
         manifest_path = self._manifest_path(name)
         try:
             manifest = {} if full else json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -607,6 +665,12 @@ class Collections:
                         stats["empty"] += 1
                         manifest[path] = current[path]
                         continue
+                    # Champs du schéma : depuis les métadonnées du fichier, sur chaque morceau
+                    # (les filtres where portent sur les morceaux).
+                    extra = photo_index.field_values(fields, collection_types.metadata_values(
+                        extract_metadata(path), fields)) if fields else {}
+                    if extra:
+                        stats["with_metadata"] = stats.get("with_metadata", 0) + 1
                     for n, chunk in enumerate(chunks):
                         writer.add_document(
                             doc_id=f"file:{hashlib.sha256(path.encode()).hexdigest()[:16]}#{n}",
@@ -616,6 +680,7 @@ class Collections:
                             content=chunk,
                             mtime=int(current[path][0] // 1_000_000_000),
                             chunk=n,
+                            **extra,
                         )
                     manifest[path] = current[path]
                     stats["indexed"] += 1
@@ -642,43 +707,75 @@ class Collections:
         self,
         name: str,
         *,
-        title: str,
-        content: str,
+        title: str = "",
+        content: str = "",
         tags: Iterable[str] | str = (),
         path: str = "",
         added_by: str = "",
+        fields: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
-        """Dépose un contenu produit par l'agent (note) ; même ``path`` = remplacement."""
-        if _is_veille(self.get(name)):
+        """Dépose un contenu produit par l'agent : note (documents) ou fiche (``records``) ;
+        même ``path`` = remplacement. ``fields`` : valeurs des champs du schéma, validées."""
+        entry = self.get(name)
+        if _is_veille(entry):
             raise CollectionError("collection de veille : utiliser whoosh_veille_add")
-        if _is_photos(self.get(name)):
+        if _is_photos(entry):
             raise CollectionError("collection de photos : le contenu vient du scan (action=index)")
+        schema_fields = _fields(entry)
+        if fields and not filled_fields(schema_fields):
+            raise CollectionError(f"{name} n'a pas de schéma : fields ne s'applique pas")
+        try:
+            values = validate_record(fields or {}, schema_fields) if schema_fields else {}
+        except SchemaError as exc:
+            raise CollectionError(f"{name} : {exc}") from exc
+        title = (title or "").strip()
         content = (content or "").strip()
-        if not content:
+        record = _is_records(entry)
+        if record and not (title or content or any(v not in ("", None, []) for v in
+                                                   values.values())):
+            raise CollectionError("une fiche demande au moins title, content ou fields")
+        if not record and not content:
             raise CollectionError("content est obligatoire")
-        key = path.strip() or f"note:{hashlib.sha256(content.encode()).hexdigest()[:16]}"
+        # Texte cherchable : contenu, puis valeurs textuelles des champs.
+        parts = [content] + [
+            " ".join(v) if isinstance(v, list) else str(v)
+            for f in filled_fields(schema_fields)
+            if f.type in ("text", "choice", "keywords") and (v := values.get(f.name))
+        ]
+        text = "\n".join(x for x in parts if x) or title
+        seed = path.strip() or (
+            f"record:{hashlib.sha256((title + text).encode()).hexdigest()[:16]}" if record
+            else f"note:{hashlib.sha256(content.encode()).hexdigest()[:16]}"
+        )
+        key = seed
+        prefix = "record" if record else "note"
+        extra = photo_index.field_values(schema_fields, values)
         ix = self._index(name)
         writer = ix.writer(timeout=_LOCK_TIMEOUT, delay=0.1)
         try:
             writer.delete_by_term("path", key)
-            chunks = chunk_text(content, size=self.chunk_size) or [content]
+            chunks = chunk_text(text, size=self.chunk_size) or [text]
             for n, chunk in enumerate(chunks):
                 writer.add_document(
-                    doc_id=f"note:{hashlib.sha256(key.encode()).hexdigest()[:16]}#{n}",
+                    doc_id=f"{prefix}:{hashlib.sha256(key.encode()).hexdigest()[:16]}#{n}",
                     path=key,
-                    kind="note",
-                    title=(title or "").strip() or "Note",
+                    kind=prefix,
+                    title=title or ("Fiche" if record else "Note"),
                     content=chunk,
                     tags=",".join(t.lower() for t in _as_list(tags)),
                     mtime=int(time.time()),
                     added_by=added_by,
                     chunk=n,
+                    **extra,
                 )
             writer.commit()
         except Exception:
             writer.cancel()
             raise
-        return {"collection": name, "path": key, "chunks": len(chunks)}
+        out: dict[str, Any] = {"collection": name, "path": key, "chunks": len(chunks)}
+        if values:
+            out["fields"] = values
+        return out
 
     # -- lecture --
 
@@ -693,7 +790,7 @@ class Collections:
         explicit: bool = False,
         return_fields: Optional[Iterable[str]] = None,
     ) -> list[dict[str, Any]]:
-        """Recherche plein texte ; ``where`` filtre les champs d'une collection de photos.
+        """Recherche plein texte ; ``where`` filtre les champs du schéma d'une collection.
 
         Sans ``query``, ``where`` seul suffit (résultats par date décroissante). Les collections
         sans les champs demandés sont ignorées, sauf si elles sont nommées explicitement
@@ -707,30 +804,25 @@ class Collections:
         scored: list[tuple[float, dict[str, Any]]] = []
         for name in names:
             entry = self.get(name)
-            if _is_photos(entry):
-                fields = photo_index.fields_from_entry(entry)
-                missing = sorted(set(where) - {f.name for f in fields})
-                if missing:
-                    if explicit:
-                        known = ", ".join(f.name for f in fields)
-                        raise CollectionError(
-                            f"{name} : champ(s) inconnu(s) {', '.join(missing)} (champs : {known})"
-                        )
-                    continue
-                scored.extend(self._search_photos(name, fields, query, where, tag_list, limit))
-                continue
-            if where:
+            fields = _fields(entry)
+            missing = sorted(set(where) - {f.name for f in fields})
+            if missing:
                 if explicit:
+                    known = ", ".join(f.name for f in filled_fields(fields)) or "aucun"
                     raise CollectionError(
-                        f"{name} : where ne s'applique qu'aux collections de photos"
+                        f"{name} : champ(s) inconnu(s) {', '.join(missing)} (champs : {known})"
                     )
                 continue
+            if _is_photos(entry):
+                scored.extend(self._search_photos(name, fields, query, where, tag_list, limit))
+                continue
             if _is_veille(entry):
-                for item in self.veille(name).search(query, topics=tag_list, limit=limit):
+                for item in self.veille(name).search(query, topics=tag_list, limit=limit,
+                                                     where=where):
                     score = float(item.get("score") or 0.0)
                     scored.append((score, {"collection": name, "kind": "veille", **item}))
                 continue
-            scored.extend(self._search_files(name, query, tag_list, limit))
+            scored.extend(self._search_files(name, query, tag_list, limit, fields, where))
         scored.sort(key=lambda s: s[0], reverse=True)
         results = [item for _score, item in scored[:limit]]
         wanted = set(return_fields or [])
@@ -741,35 +833,57 @@ class Collections:
         return results
 
     def _search_files(
-        self, name: str, query: str, tag_list: list[str], limit: int
+        self, name: str, query: str, tag_list: list[str], limit: int,
+        fields: Optional[list[PhotoField]] = None, where: Optional[dict[str, Any]] = None,
     ) -> list[tuple[float, dict[str, Any]]]:
+        """Documents, notes et fiches ; ``where`` filtre les champs du schéma."""
         from whoosh.qparser import MultifieldParser, OrGroup
-        from whoosh.query import And, Or, Term
+        from whoosh.query import And, Every, Or, Term
 
         ix = self._index(name)
-        parser = MultifieldParser(["title", "content", "tags"], ix.schema,
-                                  group=OrGroup.factory(0.9))
-        q = parser.parse(query)
+        by_name = {f.name: f for f in fields or []}
+        fields = filled_fields(fields or [])
+        prefix = photo_index.FIELD_PREFIX
+        parts: list[Any] = []
+        if query:
+            searchable = ["title", "content", "tags"] + [
+                prefix + f.name for f in fields
+                if f.type in ("text", "keywords") and prefix + f.name in ix.schema
+            ]
+            parser = MultifieldParser(searchable, ix.schema, group=OrGroup.factory(0.9))
+            parts.append(parser.parse(query))
+        for key, value in (where or {}).items():
+            parts.append(_field_filter(ix.schema, by_name[key], value))
         if tag_list:
-            q = And([q, Or([Term("tags", t) for t in tag_list])])
+            parts.append(Or([Term("tags", t) for t in tag_list]))
+        q = parts[0] if len(parts) == 1 else And(parts) if parts else Every()
         out: list[tuple[float, dict[str, Any]]] = []
         seen: set[str] = set()
         with ix.searcher() as searcher:
-            for hit in searcher.search(q, limit=max(limit * 6, 30)):
+            kwargs: dict[str, Any] = {"limit": max(limit * 6, 30)}
+            if not query:
+                kwargs.update(sortedby="mtime", reverse=True)
+            for hit in searcher.search(q, **kwargs):
                 stored = hit.fields()
                 if stored["path"] in seen:
                     continue  # meilleur extrait seulement, une entrée par fichier / note
                 seen.add(stored["path"])
                 snippet = _TAG_RE.sub("", hit.highlights("content", top=2) or "").strip()
-                out.append((float(hit.score), {
+                score = float(hit.score) if query else 0.0
+                item = {
                     "collection": name,
                     "kind": stored.get("kind"),
                     "path": stored.get("path"),
                     "title": stored.get("title"),
                     "snippet": snippet or stored.get("content", "")[:300],
                     "tags": [t for t in (stored.get("tags") or "").split(",") if t],
-                    "score": round(float(hit.score), 3),
-                }))
+                    "score": round(score, 3),
+                }
+                if fields:
+                    item["fields"] = photo_index.stored_values(fields, stored)
+                out.append((score, item))
+                if len(out) >= limit:
+                    break
         return out
 
     def _search_photos(
@@ -796,7 +910,7 @@ class Collections:
             parser = MultifieldParser(searchable, ix.schema, group=OrGroup.factory(0.9))
             parts.append(parser.parse(query))
         for key, value in where.items():
-            parts.append(_photo_filter(ix.schema, by_name[key], value))
+            parts.append(_field_filter(ix.schema, by_name[key], value))
         keyword_fields = [prefix + f.name for f in fields if f.type == "keywords"]
         if tag_list and keyword_fields:
             parts.append(Or([Term(k, fold(t)) for k in keyword_fields for t in tag_list]))
@@ -808,15 +922,7 @@ class Collections:
                 kwargs.update(sortedby="mtime", reverse=True)
             for hit in searcher.search(q, **kwargs):
                 stored = hit.fields()
-                values: dict[str, Any] = {}
-                for f in fields:
-                    raw = stored.get(prefix + f.name)
-                    if f.type == "keywords":
-                        values[f.name] = [t for t in (raw or "").split(",") if t]
-                    elif raw is None:
-                        values[f.name] = None if f.type == "number" else ""
-                    else:
-                        values[f.name] = raw
+                values = photo_index.stored_values(fields, stored)
                 score = float(hit.score) if query else 0.0
                 out.append((score, {
                     "collection": name,
@@ -830,16 +936,22 @@ class Collections:
 
     def summary(self, name: str) -> dict[str, Any]:
         entry = self.get(name)
+        extra: dict[str, Any] = {}
+        if any(f.type == "embedding" for f in _fields(entry)):
+            extra["semantic_search"] = (
+                "pending: semantic fields are recorded and will be computed once whoosh-ng "
+                "provides vector search"
+            )
         if _is_veille(entry):
             try:
                 stats = self.veille(name).stats()
             except Exception:
                 stats = {"documents": 0}
-            return {"name": name, **entry, **stats}
+            return {"name": name, **entry, **stats, **extra}
         docs = 0
         try:
             with self._index(name).searcher() as searcher:
                 docs = searcher.doc_count()
         except Exception:
             pass
-        return {"name": name, **entry, "documents": docs}
+        return {"name": name, **entry, "documents": docs, **extra}
