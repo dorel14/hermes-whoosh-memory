@@ -520,6 +520,11 @@ def list_collections() -> dict[str, Any]:
             {"name": n, "type": _t(t), "filled_by": _t(by), "description": _t(d)}
             for n, t, by, d in importlib.import_module(f"{_PKG}.veille_index").RECORD_FIELDS
         ],
+        "types": [
+            {**t, "base_fields": [{**f, "type": _t(f["type"]), "description": _t(f["description"])}
+                                  for f in t["base_fields"]]}
+            for t in importlib.import_module(f"{_PKG}.collection_types").types(_LANG.get())
+        ],
         "vision_backend": str(config.get("vision_backend") or "none"),
         "photos_batch_size": int(config.get("photos_batch_size", 200)),
     }
@@ -533,10 +538,10 @@ def _error(exc: Exception) -> HTTPException:
 def create_collection(body: dict = Body(...)) -> dict[str, Any]:
     colls, _config_values = _collections()
     collections_mod = sys.modules[f"{_PKG}.collections"]
-    photo_schema = body.get("photo_schema")
+    schema = body.get("schema", body.get("photo_schema"))
     kind = str(body.get("kind") or "files")
-    if kind == "photos" and not photo_schema:
-        raise _http(400, "photo_schema est obligatoire pour une collection de photos")
+    if kind == "photos" and not schema:
+        raise _http(400, "un schéma est obligatoire pour une collection de photos")
     try:
         return colls.create(
             str(body.get("name") or ""),
@@ -547,7 +552,7 @@ def create_collection(body: dict = Body(...)) -> dict[str, Any]:
             recall=bool(body.get("recall", False)),
             private=bool(body.get("private", False)),
             created_by="dashboard",
-            photo_schema=photo_schema if kind == "photos" else None,
+            schema=schema or None,
             prompt=str(body.get("prompt") or ""),
             prompt_mode=str(body.get("prompt_mode") or "complete"),
             kind=kind,
@@ -571,7 +576,7 @@ def update_collection(name: str, body: dict = Body(...)) -> dict[str, Any]:
             exclude=body.get("exclude"),
             recall=body.get("recall"),
             private=body.get("private"),
-            photo_schema=body.get("photo_schema"),
+            schema=body.get("schema", body.get("photo_schema")),
             prompt=body.get("prompt"),
             prompt_mode=body.get("prompt_mode"),
             settings=body.get("settings"),

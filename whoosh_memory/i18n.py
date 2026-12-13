@@ -224,6 +224,18 @@ EN: dict[str, str] = {
     "Adresse de la source, normalisée (sans utm_*, fbclid ni www.) : une seule fiche par URL.":
     "Source address, normalized (without utm_*, fbclid or www.): one entry per URL.",
     "Titre de la source.": "Source title.",
+    "Chemin du fichier (ou clé d'une note).": "File path (or a note's key).",
+    "Nom du fichier, ou titre de la note.": "File name, or the note's title.",
+    "Texte extrait, découpé en morceaux.": "Extracted text, split into chunks.",
+    "Tags d'une note déposée par l'agent.": "Tags of a note added by the agent.",
+    "Chemin de l'image.": "Image path.",
+    "Nom du fichier, cherchable.": "File name, searchable.",
+    "Date de modification du fichier.": "File modification date.",
+    "Titre de la fiche.": "Entry title.",
+    "Texte libre (facultatif).": "Free text (optional).",
+    "Tags libres (facultatif).": "Free tags (optional).",
+    "Clé stable : renvoyer la même clé remplace la fiche.": "Stable key: sending the same key "
+    "replaces the entry.",
     "Résumé de 2 à 5 phrases écrit par l'agent avec ses mots.": "2 to 5 sentence summary written "
     "by the agent in its own words.",
     "Points clés, un par ligne (facultatif).": "Key points, one per line (optional).",

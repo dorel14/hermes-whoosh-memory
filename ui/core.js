@@ -42,27 +42,6 @@ function createWhooshMemoryUI(env) {
     return LANG;
   }
 
-  // Fiche d'exemple d'une nouvelle collection de photos, dans la langue de l'interface.
-  function exampleSchema() {
-    return JSON.stringify(LANG === "fr" ? {
-      contexte: "cabine / extérieur / lit / etc.",
-      tenue: "description de la tenue",
-      niveau: "soft / suggestif / sensuel / nsfw",
-      pose: "assise, debout, allongée…",
-      details: "accessoires, lumière, couleurs",
-      mots_cles: ["hiver", "selfie"],
-      description_courte: "une phrase"
-    } : {
-      setting: "cabin / outdoor / bed / etc.",
-      outfit: "outfit description",
-      level: "soft / suggestive / sensual / nsfw",
-      pose: "sitting, standing, lying…",
-      details: "accessories, lighting, colours",
-      keywords: ["winter", "selfie"],
-      short_description: "one sentence"
-    }, null, 2);
-  }
-
   var inputCls = "w-full rounded-md border border-border bg-background px-3 py-2 text-sm";
   var labelCls = "text-xs font-medium text-muted-foreground";
 
@@ -119,12 +98,20 @@ function createWhooshMemoryUI(env) {
 
   var HELP_FR = {
     name: "Identifiant de la collection, utilisé par l'agent (whoosh_collection_search, collections=[...]). Ne peut plus être changé ensuite.",
-    kind: "Photos : chaque image est envoyée au modèle de vision, qui remplit les champs ci-dessous ; la fiche est ensuite indexée. Fichiers : le texte des documents est indexé tel quel. Veille : sources enregistrées par l'agent.",
+    kind: "Photos : chaque image est envoyée au modèle de vision, qui remplit les champs ci-dessous ; la fiche est ensuite indexée. Fichiers : le texte des documents est indexé, les champs sont lus dans leurs métadonnées. Veille : sources enregistrées par l'agent. Fiches : entrées remplies par l'agent selon tes champs (contacts, lectures, recettes, matériel…).",
     private: "Une collection privée n'est visible que des admins et des agents autorisés (cron, sous-agents). Les autres utilisateurs ne la voient pas et ne peuvent pas y chercher.",
     description: "Affichée à l'agent dans son prompt : c'est elle qui lui dit quand chercher dans cette collection. Dis quoi et quand.",
     paths: "Dossiers du serveur à indexer, sous-dossiers compris. Seuls HERMES_HOME et les racines de collections_allowed_roots sont accessibles ; en Docker, le dossier de l'hôte doit être monté dans le conteneur.",
     extensions: "Limite l'indexation à ces extensions. Vide : toutes les images (photos) ou tous les formats lisibles (fichiers). Les fichiers sensibles (.env, clés…) ne sont jamais indexés.",
-    schema: "Les informations que le modèle doit relever sur chaque photo. Donne une fiche d'exemple : « a / b / c » devient une liste de choix (filtrable exactement), une liste devient des mots-clés, un autre texte devient un champ libre et sert d'indication au modèle. filename et path sont remplis automatiquement.",
+    schema: "Les informations à relever pour chaque élément de la collection, en plus des champs de base. Un schéma est proposé pour chaque type : garde-le, modifie-le ou ajoute tes champs. Les champs servent de filtres à l'agent (whoosh_collection_search, where).",
+    field_name: "Nom du champ, en clair. Le nom technique utilisé par l'agent en est déduit (minuscules, sans accents ni espaces).",
+    field_type: "Texte : champ libre, cherché par mots. Liste de choix : une valeur parmi celles que tu donnes, filtrable exactement. Mots-clés : plusieurs mots courts. Nombre : filtrable par intervalle. Date : AAAA-MM-JJ, filtrable par mois ou par intervalle. Recherche par le sens : retrouve un élément par une formulation proche, sur les champs choisis ; enregistrée dès maintenant, active quand whoosh-ng proposera la recherche vectorielle.",
+    field_hint: "Indication donnée à celui qui remplit le champ (modèle de vision ou agent) : ce qu'il faut y mettre, avec un exemple.",
+    field_values: "Valeurs possibles, séparées par des virgules. Une valeur hors liste est refusée.",
+    field_required: "L'agent doit donner une valeur, sinon la fiche est refusée avec la liste des champs attendus.",
+    field_source: "Champs dont le texte est utilisé pour la recherche par le sens.",
+    schema_json: "Le même schéma en JSON, pour copier, coller ou écrire à la main. Une fiche d'exemple est aussi acceptée : « a / b / c » devient une liste de choix, une liste des mots-clés, un autre texte un champ libre.",
+    schema_reset: "Remplacer les champs par le schéma proposé pour ce type.",
     prompt: "Texte ajouté à la consigne envoyée au modèle de vision : qui est sur les photos, langue, style, ce qu'il faut ignorer. Pour un serveur MCP, il faut aussi renseigner « Argument consigne de l'outil » dans les réglages, sinon la consigne n'est pas transmise.",
     prompt_mode: "« Ajoutée » : ta consigne puis la liste des champs à remplir en JSON (modèles capables : Hermes, API OpenAI). « Seule » : ta consigne est envoyée telle quelle ; la réponse libre va dans le champ « description… » (petits modèles comme moondream).",
     limit: "Nombre maximal d'images décrites lors de ce passage (chaque image = un appel au modèle). Les suivantes restent « en attente » et seront traitées au prochain passage.",
@@ -256,21 +243,77 @@ function createWhooshMemoryUI(env) {
 
   // -- formulaire -------------------------------------------------------------
 
-  function schemaToText(fields) {
-    var out = {};
-    (fields || []).forEach(function (f) {
-      var spec = { type: f.type };
-      if (f.values) spec.values = f.values;
-      if (f.description) spec.description = f.description;
-      out[f.name] = spec;
-    });
-    return JSON.stringify(out, null, 2);
+  // -- schéma des champs : une ligne par champ (assistant), JSON en mode avancé ----------
+  var FIELD_TYPES = [["text", "Texte"], ["choice", "Liste de choix"], ["keywords", "Mots-clés"],
+    ["number", "Nombre"], ["date", "Date"], ["embedding", "Recherche par le sens (bientôt)"]];
+  var rowSeq = 0;
+
+  // Nom technique d'un champ : minuscules sans accents, « _ » à la place du reste.
+  function slug(text) {
+    var out = String(text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
+    return /^[0-9]/.test(out) ? "c_" + out : out;
   }
 
-  function emptyForm() {
+  function newRow(f) {
+    f = f || {};
+    rowSeq += 1;
+    return { id: rowSeq, label: f.name || "", type: f.type || "text", description: f.description || "",
+      values: (f.values || []).join(", "), required: !!f.required, source: (f.source || []).slice() };
+  }
+
+  function toRows(fields) { return (fields || []).map(newRow); }
+
+  // Lignes → schéma explicite {fields: [...]} envoyé au serveur (lignes sans nom ignorées).
+  function fromRows(rows) {
+    var names = rows.map(function (r) { return slug(r.label); });
+    return { fields: rows.filter(function (r) { return slug(r.label); }).map(function (r) {
+      var out = { name: slug(r.label), type: r.type };
+      if (r.description) out.description = r.description;
+      if (r.type === "choice") out.values = r.values.split(",").map(function (v) { return v.trim(); }).filter(Boolean);
+      if (r.type === "embedding") out.source = r.source.filter(function (n) { return names.indexOf(n) >= 0; });
+      else if (r.required) out.required = true;
+      return out;
+    }) };
+  }
+
+  // JSON du mode avancé → lignes ; accepte aussi une fiche d'exemple (mêmes règles que le serveur).
+  function rowsFromJson(obj) {
+    if (obj && Array.isArray(obj.fields)) return toRows(obj.fields);
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error(T("un objet JSON est attendu"));
+    return Object.keys(obj).map(function (name) {
+      var v = obj[name];
+      if (v && typeof v === "object" && !Array.isArray(v)) return newRow(Object.assign({ name: name }, v,
+        { values: v.values || v.choices || [], source: typeof v.source === "string" ? [v.source] : v.source }));
+      if (Array.isArray(v)) return newRow({ name: name, type: "keywords" });
+      if (typeof v === "number") return newRow({ name: name, type: "number" });
+      var text = String(v == null ? "" : v).trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return newRow({ name: name, type: "date" });
+      var parts = text.split(/\s*\/\s*/).filter(Boolean);
+      if (parts.length >= 2 && !/\betc\b/i.test(text)) return newRow({ name: name, type: "choice", values: parts });
+      return newRow({ name: name, type: "text", description: text ? T("ex. : {0}", text) : "" });
+    });
+  }
+
+  function typeLabel(type) {
+    var found = FIELD_TYPES.filter(function (t) { return t[0] === type; })[0];
+    return found ? found[1] : type;
+  }
+
+  function kindInfo(types, kind) {
+    return (types || []).filter(function (t) { return t.kind === kind; })[0] || null;
+  }
+
+  function defaultRows(types, kind) {
+    var info = kindInfo(types, kind);
+    return toRows(info && info.default_schema ? info.default_schema.fields : []);
+  }
+
+  function emptyForm(types) {
     return {
       mode: "create", name: "", description: "", kind: "photos", paths: [], extensions: "",
-      schema: exampleSchema(), schemaOrig: "", prompt: "", prompt_mode: "complete",
+      rows: defaultRows(types, "photos"), rowsOrig: "", lockedNames: [], json: null, touched: false,
+      prompt: "", prompt_mode: "complete",
       private: false, limit: "", sourcesOrig: [], settings: Object.assign({}, VEILLE_DEFAULTS)
     };
   }
@@ -327,6 +370,116 @@ function createWhooshMemoryUI(env) {
           })))));
   }
 
+  var SCHEMA_LABELS = {
+    photos: "Champs à remplir pour chaque photo",
+    files: "Champs tirés des métadonnées des documents",
+    veille: "Champs ajoutés à chaque source",
+    records: "Champs de chaque fiche"
+  };
+  var FILLED_BY = {
+    photos: "Remplis par le modèle de vision pour chaque photo.",
+    files: "Remplis à partir des métadonnées de chaque document : en-tête YAML d'un Markdown, propriétés d'un PDF ou d'un Word. Une métadonnée est reprise quand elle porte le nom du champ ou un nom proche (auteur / author, date / created, mots_cles / keywords / tags…).",
+    veille: "Remplis par l'agent pour chaque source, en plus des champs de base ci-dessus.",
+    records: "Remplis par l'agent pour chaque fiche (whoosh_collection_add). Les valeurs sont vérifiées : une valeur hors liste, un nombre ou une date illisible est refusé."
+  };
+
+  // Assistant de schéma : une ligne par champ, sans JSON. Le mode avancé montre le JSON.
+  function SchemaEditor(props) {
+    var rows = props.rows, kind = props.kind, locked = props.locked || [];
+    var agentFilled = kind === "records" || kind === "veille";
+    var _e = useState(""), jsonError = _e[0], setJsonError = _e[1];
+
+    // Un seul appel par action : deux mises à jour successives partiraient du même état.
+    function onRows(next) { props.onChange({ rows: next }); }
+    function setRow(id, patch) {
+      onRows(rows.map(function (r) { return r.id === id ? Object.assign({}, r, patch) : r; }));
+    }
+    function move(i, delta) {
+      var next = rows.slice(), j = i + delta;
+      if (j < 0 || j >= next.length) return;
+      var tmp = next[i]; next[i] = next[j]; next[j] = tmp;
+      onRows(next);
+    }
+    function remove(id) { onRows(rows.filter(function (r) { return r.id !== id; })); }
+    function openJson() { setJsonError(""); props.onChange({ json: JSON.stringify(fromRows(rows), null, 2) }); }
+    function editJson(text) {
+      props.onChange({ json: text });
+      try { JSON.parse(text); setJsonError(""); } catch (e) { setJsonError(T("JSON invalide ({0})", e.message)); }
+    }
+    function closeJson() {
+      try { props.onChange({ rows: rowsFromJson(JSON.parse(props.json)), json: null }); setJsonError(""); }
+      catch (e) { setJsonError(T("JSON invalide ({0})", e.message)); }
+    }
+    var textNames = rows.filter(function (r) { return ["text", "choice", "keywords"].indexOf(r.type) >= 0 && slug(r.label); })
+      .map(function (r) { return slug(r.label); });
+    var base = (props.baseFields || []).map(function (f) { return f.name; });
+
+    // Bloc <div> (pas <label>) : il contient lui-même des champs étiquetés.
+    return h("div", { className: "flex flex-col gap-1" },
+      h("span", { className: labelCls + " flex items-center" }, T(SCHEMA_LABELS[kind] || SCHEMA_LABELS.records),
+        h(Help, { text: HELP.schema })),
+      h("div", { className: "flex flex-col gap-2" },
+        h("div", { className: "text-xs text-muted-foreground" }, T(FILLED_BY[kind] || FILLED_BY.records)),
+        base.length && kind !== "veille" ? h("div", { className: "text-xs text-muted-foreground" },
+          T("Champs de base, toujours présents : {0}", base.join(", "))) : null,
+        props.json !== null && props.json !== undefined ? h(React.Fragment, null,
+          h("textarea", { className: inputCls + " font-mono", rows: 12, value: props.json, "aria-label": T("Schéma en JSON"),
+            onChange: function (e) { editJson(e.target.value); } }),
+          jsonError ? h("div", { className: "text-xs text-destructive" }, jsonError) : null)
+          : h("div", { className: "flex flex-col gap-2" },
+            rows.length === 0 ? h("div", { className: "text-sm text-muted-foreground" },
+              T("Aucun champ ajouté : seuls les champs de base sont enregistrés.")) : null,
+            rows.map(function (r, i) {
+              var isLocked = locked.indexOf(slug(r.label)) >= 0 && r.label === slug(r.label);
+              var name = slug(r.label);
+              return h("div", { key: r.id, className: "flex flex-col gap-2 rounded-md border border-border p-2" },
+                h("div", { className: "grid gap-2 md:grid-cols-3" },
+                  h("div", null, h(Field, { label: T("Nom du champ"), help: HELP.field_name,
+                    hint: name && name !== r.label ? T("nom technique : {0}", name) : null },
+                    h("input", { className: inputCls, value: r.label, disabled: isLocked, placeholder: T("ex. auteur"),
+                      onChange: function (e) { setRow(r.id, { label: e.target.value }); } }))),
+                  h("div", null, h(Field, { label: T("Type"), help: HELP.field_type },
+                    h("select", { className: inputCls, value: r.type, disabled: isLocked,
+                      onChange: function (e) { setRow(r.id, { type: e.target.value }); } },
+                      FIELD_TYPES.map(function (t) { return h("option", { key: t[0], value: t[0] }, T(t[1])); })))),
+                  h("div", null, h(Field, { label: T("Indication"), help: HELP.field_hint },
+                    h("input", { className: inputCls, value: r.description,
+                      placeholder: kind === "photos" ? T("ce que le modèle doit relever") : T("ce qu'il faut y mettre, avec un exemple"),
+                      onChange: function (e) { setRow(r.id, { description: e.target.value }); } })))),
+                r.type === "choice" ? h(Field, { label: T("Valeurs possibles"), help: HELP.field_values,
+                  hint: T("séparées par des virgules") },
+                  h("input", { className: inputCls, value: r.values, placeholder: T("ex. à lire, en cours, lu"),
+                    onChange: function (e) { setRow(r.id, { values: e.target.value }); } })) : null,
+                r.type === "embedding" ? h(Field, { label: T("Champs utilisés"), help: HELP.field_source },
+                  h("div", { className: "flex flex-wrap gap-3 text-sm" },
+                    textNames.length === 0 ? h("span", { className: "text-muted-foreground" }, T("ajoute d'abord un champ texte")) : null,
+                    textNames.map(function (n) {
+                      return h("label", { key: n, className: "flex items-center gap-1" },
+                        h("input", { type: "checkbox", checked: r.source.indexOf(n) >= 0, onChange: function (e) {
+                          setRow(r.id, { source: e.target.checked ? r.source.concat([n]) : r.source.filter(function (x) { return x !== n; }) });
+                        } }), n);
+                    }))) : null,
+                h("div", { className: "flex flex-wrap items-center gap-2" },
+                  agentFilled && r.type !== "embedding" ? h("label", { className: "flex items-center gap-2 text-sm" },
+                    h("input", { type: "checkbox", checked: r.required, onChange: function (e) { setRow(r.id, { required: e.target.checked }); } }),
+                    T("Obligatoire"), h(Help, { text: HELP.field_required })) : null,
+                  h("span", { className: "flex-1" }),
+                  h(Btn, { help: T("Monter ce champ."), disabled: i === 0, onClick: function () { move(i, -1); } }, "↑"),
+                  h(Btn, { help: T("Descendre ce champ."), disabled: i === rows.length - 1, onClick: function () { move(i, 1); } }, "↓"),
+                  h(Btn, { help: T("Retirer ce champ."), onClick: function () { remove(r.id); } }, T("Retirer"))));
+            })),
+        h("div", { className: "flex flex-wrap items-center gap-2" },
+          props.json === null || props.json === undefined
+            ? h(Btn, { help: T("Ajouter un champ à la fin de la liste."), onClick: function () { onRows(rows.concat([newRow()])); } }, T("+ Ajouter un champ"))
+            : null,
+          h(Btn, { help: HELP.schema_reset, onClick: function () { setJsonError(""); props.onChange({ rows: props.defaults(), json: null }); } },
+            T("Revenir au schéma proposé")),
+          props.json === null || props.json === undefined
+            ? h(Btn, { help: HELP.schema_json, onClick: openJson }, T("Mode avancé (JSON)"))
+            : h(Btn, { help: T("Revenir à l'éditeur, avec les champs du JSON."), onClick: closeJson }, T("Revenir à l'éditeur"))),
+        props.hint ? h("div", { className: "text-xs text-muted-foreground" }, props.hint) : null));
+  }
+
   function CollectionForm(props) {
     var f = props.form, set = props.setForm;
     var _b = useState(false), browsing = _b[0], setBrowsing = _b[1];
@@ -347,13 +500,25 @@ function createWhooshMemoryUI(env) {
       set(Object.assign({}, f, { paths: f.paths.filter(function (x) { return x !== p; }) }));
     }
 
+    var noSource = f.kind === "veille" || f.kind === "records";
+
+    function setKind(e) {
+      var kind = e.target.value;
+      set(Object.assign({}, f, { kind: kind, rows: defaultRows(props.types, kind), json: null, touched: false }));
+    }
+
     function submit() {
-      var schema = null;
-      if (f.kind === "photos") {
-        try { schema = JSON.parse(f.schema); } catch (e) {
+      var rows = f.rows;
+      if (f.json !== null && f.json !== undefined) {
+        try { rows = rowsFromJson(JSON.parse(f.json)); } catch (e) {
           props.onError(T("Champs : JSON invalide ({0})", e.message)); return;
         }
       }
+      var schema = fromRows(rows);
+      if (f.kind === "photos" && !schema.fields.length) {
+        props.onError(T("Une collection de photos demande au moins un champ.")); return;
+      }
+      var schemaChanged = JSON.stringify(schema) !== f.rowsOrig;
       setBusy(true);
       var exts = f.extensions ? f.extensions.split(/[,\s]+/).filter(Boolean) : null;
       var req;
@@ -368,28 +533,29 @@ function createWhooshMemoryUI(env) {
         if (f.kind === "photos") {
           body.prompt = f.prompt;
           body.prompt_mode = f.prompt_mode;
-          if (f.schema !== f.schemaOrig) body.photo_schema = schema;
         }
-        if (f.kind === "veille") {
-          body = { description: f.description, private: f.private, settings: f.settings };
+        if (noSource) {
+          body = { description: f.description, private: f.private };
+          if (f.kind === "veille") body.settings = f.settings;
         }
+        if (schemaChanged) body.schema = schema;
         req = api("/collections/" + encodeURIComponent(f.name), "PATCH", body);
       } else {
         req = api("/collections", "POST", {
           name: f.name, description: f.description, kind: f.kind,
-          paths: f.kind === "veille" ? [] : f.paths,
-          extensions: f.kind === "veille" ? null : exts, photo_schema: schema, prompt: f.prompt,
-          prompt_mode: f.prompt_mode, private: f.private,
+          paths: noSource ? [] : f.paths,
+          extensions: noSource ? null : exts, schema: schema.fields.length ? schema : null,
+          prompt: f.prompt, prompt_mode: f.prompt_mode, private: f.private,
           settings: f.kind === "veille" ? f.settings : null
         }).then(function () {
-          if (f.kind === "veille") return null;
+          if (noSource) return null;
           return api("/collections/" + encodeURIComponent(f.name.trim().toLowerCase()) + "/index", "POST",
             { limit: f.limit === "" ? null : Number(f.limit) });
         });
       }
       req.then(function () {
         props.onDone(edit ? T("Collection mise à jour.") : f.kind === "veille" ? T("Collection de veille créée.")
-          : T("Collection créée, indexation lancée."));
+          : f.kind === "records" ? T("Collection de fiches créée.") : T("Collection créée, indexation lancée."));
       })
         .catch(function (e) { props.onError(errText(e)); })
         .then(function () { setBusy(false); });
@@ -403,10 +569,11 @@ function createWhooshMemoryUI(env) {
             h("input", { className: inputCls, value: f.name, disabled: edit, onChange: upd("name"),
               placeholder: "photos-lina" })),
           h(Field, { label: T("Type"), help: HELP.kind },
-            h("select", { className: inputCls, value: f.kind, disabled: edit, onChange: upd("kind") },
+            h("select", { className: inputCls, value: f.kind, disabled: edit, onChange: setKind },
               h("option", { value: "photos" }, T("Photos décrites par le modèle de vision")),
               h("option", { value: "files" }, T("Fichiers (PDF, DOCX, Markdown, texte)")),
-              h("option", { value: "veille" }, T("Veille (sources web enregistrées par l'agent)")))),
+              h("option", { value: "veille" }, T("Veille (sources web enregistrées par l'agent)")),
+              h("option", { value: "records" }, T("Fiches remplies par l'agent (contacts, lectures, recettes…)")))),
           h(Field, { label: T("Visibilité"), help: HELP.private },
             h("label", { className: "flex items-center gap-2 py-2 text-sm" },
               h("input", { type: "checkbox", checked: f.private, onChange: upd("private") }),
@@ -419,7 +586,9 @@ function createWhooshMemoryUI(env) {
             T("Pas de dossier : l'agent (souvent une tâche cron) y enregistre ses sources avec whoosh_veille_add.")),
           h(VeilleSettings, { settings: f.settings, onChange: upd("settings") }),
           h(VeilleSchema, { fields: props.veilleFields })) : null,
-        f.kind !== "veille" ? h(Field, { label: T("Dossiers"), help: HELP.paths },
+        f.kind === "records" ? h("div", { className: "text-xs text-muted-foreground" },
+          T("Pas de dossier : l'agent y dépose des fiches avec whoosh_collection_add, selon les champs ci-dessous.")) : null,
+        !noSource ? h(Field, { label: T("Dossiers"), help: HELP.paths },
           h("div", { className: "flex flex-wrap items-center gap-2" },
             f.paths.map(function (p) {
               return h("span", { key: p, className: "flex items-center gap-1 rounded bg-muted px-2 py-1 font-mono text-xs" },
@@ -429,13 +598,21 @@ function createWhooshMemoryUI(env) {
               browsing ? T("Fermer le navigateur") : T("Parcourir le serveur…")))) : null,
         browsing ? h(FolderBrowser, { start: f.paths[f.paths.length - 1] || "", onPick: addPath,
           onClose: function () { setBrowsing(false); } }) : null,
-        f.kind !== "veille" ? h(Field, { label: T("Extensions (facultatif)"), help: HELP.extensions,
+        !noSource ? h(Field, { label: T("Extensions (facultatif)"), help: HELP.extensions,
           hint: f.kind === "photos" ? T("défaut : jpg jpeg png webp gif bmp tif tiff heic") : T("ex. .pdf .docx .md") },
           h("input", { className: inputCls, value: f.extensions, onChange: upd("extensions") })) : null,
+        h(SchemaEditor, {
+          kind: f.kind, rows: f.rows, json: f.json, locked: f.lockedNames,
+          baseFields: (kindInfo(props.types, f.kind) || {}).base_fields,
+          defaults: function () { return defaultRows(props.types, f.kind); },
+          onChange: function (patch) { set(Object.assign({}, f, patch, { touched: true })); },
+          hint: edit ? (f.kind === "photos"
+            ? T("Les champs existants gardent leur nom et leur type. Modifier les champs relance la description des photos au prochain passage.")
+            : f.kind === "files" ? T("Les champs existants gardent leur nom et leur type. Les métadonnées sont relues au prochain « Indexer ».")
+              : T("Les champs existants gardent leur nom et leur type ; un champ ajouté s'applique aux prochains enregistrements."))
+            : T("Ajouter un champ est possible ensuite ; changer le type d'un champ existant ne l'est pas.")
+        }),
         f.kind === "photos" ? h(React.Fragment, null,
-          h(Field, { label: T("Champs à remplir pour chaque photo (JSON)"), help: HELP.schema,
-            hint: T("« a / b / c » = liste de choix ; liste = mots-clés ; autre texte = champ libre (« etc. » garde la liste ouverte). Ajouter un champ est possible ensuite, changer son type non.") },
-            h("textarea", { className: inputCls + " font-mono", rows: 10, value: f.schema, onChange: upd("schema") })),
           h(Field, { label: T("Consigne pour le modèle de vision (facultatif)"), help: HELP.prompt,
             hint: T("Contexte ou style attendu. {champs} est remplacé par la liste des champs. Changer la consigne relance les descriptions.") },
             h("textarea", { className: inputCls, rows: 4, value: f.prompt, onChange: upd("prompt"),
@@ -451,7 +628,7 @@ function createWhooshMemoryUI(env) {
         h("div", { className: "flex justify-end gap-2" },
           edit ? h(Btn, { help: T("Abandonner les modifications."), onClick: props.onCancel }, T("Annuler")) : null,
           h(Btn, { help: edit ? HELP.save : HELP.create, disabled: busy, onClick: submit },
-            busy ? "…" : edit ? T("Enregistrer") : f.kind === "veille" ? T("Créer") : T("Créer et indexer")))));
+            busy ? "…" : edit ? T("Enregistrer") : noSource ? T("Créer") : T("Créer et indexer")))));
   }
 
   // -- avancement des indexations -------------------------------------------
@@ -780,6 +957,14 @@ function createWhooshMemoryUI(env) {
     var _m = useState(""), message = _m[0], setMessage = _m[1];
     var _e = useState(""), error = _e[0], setError = _e[1];
     var _f = useState(emptyForm()), form = _f[0], setForm = _f[1];
+    var types = data && data.types;
+    // Schéma proposé dès que la liste des types arrive (formulaire de création encore intact).
+    useEffect(function () {
+      if (!types) return;
+      setForm(function (f) {
+        return f.mode === "create" && !f.touched ? Object.assign({}, f, { rows: defaultRows(types, f.kind) }) : f;
+      });
+    }, [types]);
     var _x = useState({}), limits = _x[0], setLimits = _x[1];
     var formRef = useRef(null);
 
@@ -815,11 +1000,13 @@ function createWhooshMemoryUI(env) {
         .catch(function (e) { fail(errText(e)); });
     }
     function edit(c) {
-      var txt = schemaToText(c.fields);
+      var rows = toRows(c.fields);
       setForm({
         mode: "edit", name: c.name, description: c.description || "", kind: c.kind || "files",
         paths: (c.sources || []).slice(), sourcesOrig: (c.sources || []).slice(),
-        extensions: (c.extensions || []).join(" "), schema: txt, schemaOrig: txt,
+        extensions: (c.extensions || []).join(" "), rows: rows, json: null, touched: false,
+        rowsOrig: JSON.stringify(fromRows(rows)),
+        lockedNames: (c.fields || []).map(function (x) { return x.name; }),
         prompt: c.prompt || "", prompt_mode: c.prompt_mode || "complete",
         private: !!c.private, limit: "",
         settings: Object.assign({}, VEILLE_DEFAULTS, c.settings || {})
@@ -851,7 +1038,8 @@ function createWhooshMemoryUI(env) {
                 return h("div", { key: c.name, className: "flex flex-col gap-2 rounded-md border border-border p-3" },
                   h("div", { className: "flex flex-wrap items-center gap-2" },
                     h("strong", null, c.name),
-                    h(Badge, null, c.kind === "photos" ? T("photos") : c.kind === "veille" ? T("veille") : T("fichiers")),
+                    h(Badge, null, c.kind === "photos" ? T("photos") : c.kind === "veille" ? T("veille")
+                      : c.kind === "records" ? T("fiches") : T("fichiers")),
                     c.private ? h(Badge, null, T("privée")) : null,
                     h("span", { className: "text-xs text-muted-foreground" },
                       T("{0} document(s)", c.documents) + " · " + scanText(c))),
@@ -859,18 +1047,20 @@ function createWhooshMemoryUI(env) {
                   h("div", { className: "font-mono text-xs text-muted-foreground" }, (c.sources || []).join(" · ")),
                   c.kind === "veille" && c.top_topics ? h("div", { className: "text-xs" },
                     T("Thèmes : {0}", Object.keys(c.top_topics).slice(0, 10).join(", "))) : null,
-                  c.kind === "photos" && c.fields ? h("div", { className: "text-xs" },
-                    T("Champs : {0}", c.fields.map(function (x) { return x.name + " (" + x.type + ")"; }).join(", "))) : null,
+                  c.fields && c.fields.length ? h("div", { className: "text-xs" },
+                    T("Champs : {0}", c.fields.map(function (x) { return x.name + " (" + T(typeLabel(x.type)) + ")"; }).join(", "))) : null,
+                  c.semantic_search ? h("div", { className: "text-xs text-muted-foreground" },
+                    T("Recherche par le sens : enregistrée, active quand whoosh-ng la proposera.")) : null,
                   h("div", { className: "flex flex-wrap items-center gap-2" },
                     c.kind === "photos" ? h("input", {
                       className: inputCls + " w-28", type: "number", min: 0, placeholder: "lot", title: HELP.lot,
                       value: limits[c.name] || "",
                       onChange: function (e) { var n = Object.assign({}, limits); n[c.name] = e.target.value; setLimits(n); }
                     }) : null,
-                    c.kind === "veille"
+                    c.kind === "records" ? null : c.kind === "veille"
                       ? h(Btn, { help: HELP.purge, disabled: c.running, onClick: function () { index(c, false); } }, T("Purger les anciennes"))
                       : h(Btn, { help: HELP.index, disabled: c.running, onClick: function () { index(c, false); } }, T("Indexer")),
-                    c.kind !== "veille" ? h(Btn, { help: HELP.rebuild, disabled: c.running, onClick: function () { index(c, true); } }, T("Tout reconstruire")) : null,
+                    c.kind !== "veille" && c.kind !== "records" ? h(Btn, { help: HELP.rebuild, disabled: c.running, onClick: function () { index(c, true); } }, T("Tout reconstruire")) : null,
                     h(Btn, { help: HELP.edit, onClick: function () { edit(c); } }, T("Modifier")),
                     h(Btn, { help: HELP.drop, onClick: function () { drop(c); } }, T("Supprimer"))));
               }))),
@@ -878,10 +1068,10 @@ function createWhooshMemoryUI(env) {
       h("div", { ref: formRef }, h(CollectionForm, {
         key: form.mode + ":" + form.name + ":" + form.sourcesOrig.length,
         form: form, setForm: setForm,
-        veilleFields: data && data.veille_fields,
-        onDone: function (msg) { setForm(emptyForm()); flash(msg); },
+        veilleFields: data && data.veille_fields, types: types,
+        onDone: function (msg) { setForm(emptyForm(types)); flash(msg); },
         onError: fail,
-        onCancel: function () { setForm(emptyForm()); }
+        onCancel: function () { setForm(emptyForm(types)); }
       })));
   }
 

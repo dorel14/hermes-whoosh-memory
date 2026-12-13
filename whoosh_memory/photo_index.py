@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
-from .photo_schema import PhotoField, schema_hash, validate_values
+from .photo_schema import PhotoField, filled_fields, schema_hash, validate_values
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +83,8 @@ def _direct_field(f: PhotoField) -> Any:
 
     if f.type == "choice":
         return ID(stored=True)
+    if f.type == "date":  # AAAA-MM-JJ : l'ordre alphabétique est l'ordre chronologique
+        return ID(stored=True, sortable=True)
     if f.type == "keywords":
         return KEYWORD(stored=True, **_KEYWORD_OPTIONS)
     if f.type == "number":
@@ -112,8 +114,11 @@ def _discovered_fields(fields: list[PhotoField]) -> Optional[dict[str, Any]]:
     except Exception as exc:  # absent, ou dépendance manquante (numpy en 5.4.0)
         logger.debug("whoosh-memory: SchemaDiscovery indisponible (%s), schéma direct", exc)
         return None
-    sample = {FIELD_PREFIX + f.name: _sample_value(f) for f in fields}
-    overrides = {FIELD_PREFIX + f.name: _direct_field(f) for f in fields if f.type == "choice"}
+    direct = ("choice", "date")
+    sample = {FIELD_PREFIX + f.name: _sample_value(f) for f in fields if f.type not in direct}
+    overrides = {FIELD_PREFIX + f.name: _direct_field(f) for f in fields if f.type in direct}
+    if not sample:
+        return overrides
     try:
         schema = SchemaDiscovery.from_sample(
             [sample],
@@ -138,27 +143,84 @@ def _discovered_fields(fields: list[PhotoField]) -> Optional[dict[str, Any]]:
         return None
 
 
+def dynamic_fields(fields: list[PhotoField]) -> dict[str, Any]:
+    """Champs whoosh ``f_<nom>`` d'un schéma utilisateur (``embedding`` : aucun pour l'instant,
+    la recherche vectorielle n'est pas encore branchée)."""
+    fields = filled_fields(fields)
+    if not fields:
+        return {}
+    dynamic = _discovered_fields(fields)
+    if dynamic is None:
+        dynamic = {FIELD_PREFIX + f.name: _direct_field(f) for f in fields}
+    return dynamic
+
+
 def build_index_schema(fields: list[PhotoField]) -> Any:
     """Schéma whoosh d'une collection de photos (champs fixes + ``f_<nom>``)."""
     from whoosh.fields import Schema
 
-    dynamic = _discovered_fields(fields)
-    if dynamic is None:
-        dynamic = {FIELD_PREFIX + f.name: _direct_field(f) for f in fields}
-    return Schema(**_fixed_fields(), **dynamic)
+    return Schema(**_fixed_fields(), **dynamic_fields(fields))
 
 
 def field_for(f: PhotoField) -> Any:
-    """Champ whoosh d'un champ ajouté après coup (``writer.add_field``)."""
-    built = build_index_schema([f])
-    return built[FIELD_PREFIX + f.name]
+    """Champ whoosh d'un champ ajouté après coup (``writer.add_field``) ; ``None`` pour un champ
+    sans colonne (``embedding``)."""
+    return dynamic_fields([f]).get(FIELD_PREFIX + f.name)
+
+
+def add_missing_fields(ix: Any, fields: list[PhotoField]) -> bool:
+    """Ajoute à l'index les colonnes ``f_<nom>`` absentes ; vrai si l'index a changé."""
+    missing = {k: v for k, v in dynamic_fields(fields).items() if k not in ix.schema}
+    if not missing:
+        return False
+    writer = ix.writer(timeout=_LOCK_TIMEOUT, delay=0.1)
+    try:
+        for key, field in missing.items():
+            writer.add_field(key, field)
+        writer.commit()
+    except Exception:
+        writer.cancel()
+        raise
+    return True
+
+
+def field_values(fields: list[PhotoField], values: dict[str, Any]) -> dict[str, Any]:
+    """Valeurs typées → colonnes ``f_<nom>`` d'un document whoosh (vides omises)."""
+    doc: dict[str, Any] = {}
+    for f in filled_fields(fields):
+        value = values.get(f.name)
+        key = FIELD_PREFIX + f.name
+        if f.type == "keywords":
+            if value:
+                doc[key] = ",".join(value)
+        elif f.type == "number":
+            if isinstance(value, (int, float)):
+                doc[key] = float(value)
+        elif value:
+            doc[key] = str(value)
+    return doc
+
+
+def stored_values(fields: list[PhotoField], stored: dict[str, Any]) -> dict[str, Any]:
+    """Colonnes ``f_<nom>`` d'un résultat → valeurs typées."""
+    values: dict[str, Any] = {}
+    for f in filled_fields(fields):
+        raw = stored.get(FIELD_PREFIX + f.name)
+        if f.type == "keywords":
+            values[f.name] = [t for t in (raw or "").split(",") if t]
+        elif raw is None:
+            values[f.name] = None if f.type == "number" else ""
+        else:
+            values[f.name] = raw
+    return values
 
 
 def fields_from_entry(entry: dict[str, Any]) -> list[PhotoField]:
     return [
         PhotoField(
             name=d["name"], type=d["type"], description=d.get("description", ""),
-            values=list(d.get("values") or []),
+            values=list(d.get("values") or []), source=list(d.get("source") or []),
+            required=bool(d.get("required")),
         )
         for d in entry.get("fields") or []
     ]
@@ -178,18 +240,12 @@ def photo_document(
         "described_by": described_by,
     }
     parts = [Path(path).stem.replace("_", " ").replace("-", " ")]
-    for f in fields:
+    doc.update(field_values(fields, values))
+    for f in filled_fields(fields):
         value = values.get(f.name)
-        key = FIELD_PREFIX + f.name
-        if f.type == "keywords":
-            if value:
-                doc[key] = ",".join(value)
-                parts.append(" ".join(value))
-        elif f.type == "number":
-            if isinstance(value, (int, float)):
-                doc[key] = float(value)
-        elif value:
-            doc[key] = str(value)
+        if f.type == "keywords" and value:
+            parts.append(" ".join(value))
+        elif f.type in ("text", "choice") and value:
             parts.append(str(value))
     doc["content"] = "\n".join(p for p in parts if p)
     return doc

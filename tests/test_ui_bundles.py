@@ -45,6 +45,13 @@ def test_every_interface_text_has_an_english_translation():
     help_block = core[start: core.index("  };", start)]
     string = r'("(?:[^"\\]|\\.)*")'
     keys += [json.loads(m) for m in re.findall(r"^\s+\w+: " + string + ",?$", help_block, re.M)]
+    for block in ("var SCHEMA_LABELS", "var FILLED_BY"):  # T(SCHEMA_LABELS[kind])…
+        start = core.index(block)
+        part = core[start: core.index("};", start)]
+        keys += [json.loads(m) for m in re.findall(r"^\s+\w+: " + string + ",?$", part, re.M)]
+    start = core.index("var FIELD_TYPES")  # T(t[1]) : libellés des types de champ
+    part = core[start: core.index("]];", start) + 2]
+    keys += [json.loads(m) for m in re.findall(r'\["\w+", ("(?:[^"\\]|\\.)*")\]', part)]
     start = core.index("var VEILLE_FIELDS")
     veille = core[start: core.index("];", start)]
     keys += [json.loads(m) for m in re.findall(r'(?:label|help): ("(?:[^"\\]|\\.)*")', veille)]

@@ -7,7 +7,8 @@ d'un fournisseur de mémoire n'y sont pas ; ce module en enregistre donc une ver
 état de session** :
 
 - ``wm_skill_search`` : index des skills ;
-- ``wm_collection_search`` : collections **non privées** (fichiers et photos, filtres ``where``) ;
+- ``wm_collection_search`` : collections **non privées** (tous types, filtres ``where`` sur les
+  champs du schéma) ;
 - ``wm_veille_search`` / ``wm_veille_add`` : index de veille.
 
 Les conversations (``whoosh_search``) n'y figurent pas : leurs règles de confidentialité dépendent
@@ -197,6 +198,7 @@ def veille_add(args: dict[str, Any], **_kw: Any) -> str:
             summary=str(args.get("summary") or ""), key_points=args.get("key_points") or [],
             topics=args.get("topics") or [], published_at=args.get("published_at"),
             collected_by="codemode", lang=str(args.get("lang") or ""),
+            fields=args.get("fields") or None,
         ))
     except ValueError as exc:
         return _json({"error": str(exc)})
@@ -218,9 +220,9 @@ SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "wm_collection_search": {
         "name": "wm_collection_search",
-        "description": "whoosh-memory: search non-private collections; where filters photo "
-                       "fields ({field: value | [values] | {min, max}}), fields limits the "
-                       "returned fields.",
+        "description": "whoosh-memory: search non-private collections; where filters schema "
+                       "fields ({field: value | [values] | {min, max}}; date: YYYY-MM-DD or a "
+                       "prefix), fields limits the returned fields.",
         "parameters": {"type": "object", "properties": {
             "query": _STR, "collections": _LIST, "tags": _LIST, "where": {"type": "object"},
             "fields": _LIST, "limit": _LIM,
@@ -242,6 +244,7 @@ SCHEMAS: dict[str, dict[str, Any]] = {
         "parameters": {"type": "object", "properties": {
             "url": _STR, "title": _STR, "summary": _STR, "key_points": _LIST, "topics": _LIST,
             "published_at": _STR, "lang": _STR, "collection": _STR,
+            "fields": {"type": "object"},
         }, "required": ["url", "title", "summary"], "additionalProperties": False},
     },
 }

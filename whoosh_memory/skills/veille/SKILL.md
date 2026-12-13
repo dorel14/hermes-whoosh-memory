@@ -45,6 +45,10 @@ whoosh_veille_add(url="https://…", title="…",
 - `published_at`: the source's publication date, not today's date, when known.
 - Sending the same URL again updates the entry and increases its mention counter: it is a trend
   signal, no need to check for duplicates first.
+- If the collection has extra fields (`whoosh_collections(action="list")`, key `fields`), fill them
+  with `fields={...}` (e.g. `{"source_type": "article", "relevance": "high"}`); values outside a
+  choice list are refused with the list of expected values. They can be filtered with
+  `whoosh_collection_search(where=...)`.
 - Before adding, `whoosh_veille_search(query=…, since_days=7)` avoids summarizing the same story twice
   under different URLs; in that case, enrich the existing entry (same URL) instead.
 

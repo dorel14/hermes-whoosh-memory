@@ -120,7 +120,7 @@ def test_create_photo_collection(colls, photos):
     niveau = next(f for f in created["fields"] if f["name"] == "niveau")
     assert niveau["type"] == "choice"
     assert niveau["values"] == ["soft", "suggestif", "sensuel", "nsfw"]
-    with pytest.raises(CollectionError, match="photo_schema invalide"):
+    with pytest.raises(CollectionError, match="schéma invalide"):
         colls.create("autre", description="d", photo_schema={"1champ": "x"})
 
 
@@ -220,9 +220,9 @@ def test_update_adds_field_and_refuses_type_change(colls, photos):
     assert "f_saison" in colls._index("lina").schema.names()
     stats = colls.scan("lina", describe=describe)
     assert stats["described"] == 3  # schéma changé : nouvelles descriptions
-    with pytest.raises(CollectionError, match="photos"):
-        colls.create("docs", description="d")
-        colls.update("docs", photo_schema=LINA)
+    # Un schéma s'applique désormais à tout type de collection (ici des documents).
+    colls.create("docs", description="d")
+    assert colls.update("docs", schema={"auteur": "nom"})["fields"][0]["name"] == "auteur"
 
 
 def test_add_note_refused_on_photos(colls, photos):
@@ -241,7 +241,7 @@ def test_file_collection_ignores_where_unless_named(colls, photos, tmp_path):
     colls.scan("lina", describe=FakeDescriber())
     hits = colls.search("", names=["docs", "lina"], where={"niveau": "sensuel"})
     assert [h["collection"] for h in hits] == ["lina"]
-    with pytest.raises(CollectionError, match="where"):
+    with pytest.raises(CollectionError, match="inconnu"):
         colls.search("", names=["docs"], where={"niveau": "soft"}, explicit=True)
     mixed = colls.search("plage", names=["docs", "lina"], limit=10)
     assert {h["collection"] for h in mixed} == {"docs", "lina"}
@@ -354,7 +354,7 @@ def test_explicit_form_and_validation():
     with pytest.raises(SchemaError, match="au moins 2"):
         normalize_schema({"x": {"type": "choice", "values": ["seul"]}})
     with pytest.raises(SchemaError, match="type inconnu"):
-        normalize_schema({"x": {"type": "date"}})
+        normalize_schema({"x": {"type": "couleur"}})
 
 
 def test_prompt_modes():

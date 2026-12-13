@@ -14,9 +14,10 @@ metadata:
 
 A **collection** is an index dedicated to specific content: a client's documentation, the contracts
 of a folder, notes on a topic… It has a name, a description (which tells you when to search it),
-sources (folders or files) and filters. There are three kinds: `files` (default), `photos` (described
-by a vision model, skill `whoosh-memory:photos`) and `veille` (web research saved by the agent, skill
-`whoosh-memory:veille`).
+sources (folders or files) and filters. There are four kinds: `files` (default), `photos` (described
+by a vision model, skill `whoosh-memory:photos`), `veille` (web research saved by the agent, skill
+`whoosh-memory:veille`) and `records` (entries you fill, no source folder: contacts, books, recipes,
+equipment…). Every kind can have a **schema** of extra fields, on top of its base fields.
 
 ## When to use it
 
@@ -43,6 +44,24 @@ by a vision model, skill `whoosh-memory:photos`) and `veille` (web research save
    (indexed files, errors, empty files).
 5. **Search**: `whoosh_collection_search(query="late payment penalties", collections=["client-acme"])`.
    Without `collections`, the search covers every accessible collection.
+
+## Schemas and records
+
+- `whoosh_collections(action="types")` returns each kind, its base fields and a proposed schema. Start
+  from it and adapt it to the request; ask the user which fields matter when it is not obvious.
+- Schema format: `{"fields": [{"name": "status", "type": "choice", "values": ["to do", "done"],
+  "description": "hint for whoever fills it", "required": true}]}`. Types: `text`, `choice`,
+  `keywords`, `number`, `date` (YYYY-MM-DD), `embedding` (search by meaning on `source` fields:
+  recorded, not computed yet).
+- Who fills the extra fields: photos → the vision model; files → document metadata (YAML header,
+  PDF or Word properties); veille → you, with `whoosh_veille_add(fields=...)`; records → you, with
+  `whoosh_collection_add(collection=..., title=..., fields={...}, path="stable-key")`.
+- Values are checked. An error lists the expected fields: fix the values and send again. The same
+  `path` replaces an entry (use it to update a record).
+- `action="list"` shows each collection's `fields`: read them before adding or filtering.
+- Filter with `where`: `whoosh_collection_search(collections=["books"], where={"status": "done",
+  "read_on": "2026-11"})` (`query` optional).
+- `action="update", schema=...`: adding fields is fine; changing a field's type is refused.
 
 ## Photo collections
 
