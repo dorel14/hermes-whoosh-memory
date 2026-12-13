@@ -854,9 +854,10 @@ class WhooshMemoryProvider(MemoryProvider):
             {
                 "name": "whoosh_skill_search",
                 "description": (
-                    "Search the content of installed skills (procedures, commands, examples, "
-                    "attached files) and return the relevant skill and section. Then load the "
-                    "skill with skill_view."
+                    "Search the content of this agent's enabled skills (procedures, commands, "
+                    "examples, attached files) and return the relevant skill and section; "
+                    "\"conditions\" lists the toolsets a skill needs. Then load the skill with "
+                    "skill_view."
                 ),
                 "parameters": {
                     "type": "object",
@@ -1177,8 +1178,14 @@ class WhooshMemoryProvider(MemoryProvider):
             limit = min(max(int(args.get("limit", 5)), 1), 10)
             with self._skills_lock:
                 self._ensure_skills_fresh()
-                results = self._skills.search(query, limit=limit, category=args.get("category"))
+                # Mêmes règles que la liste de skills de Hermes pour cet agent et ce canal :
+                # désactivés (y compris pour ce canal), autre système, autres canaux.
+                results = self._skills.search(query, limit=limit, category=args.get("category"),
+                                              platform=self._platform or None)
             hint = "Charge le skill choisi avec skill_view(name)." if results else ""
+            if any(r.get("conditions") for r in results):
+                hint += (" « conditions » : outils dont le skill a besoin ; ignore-le si tu ne les "
+                         "as pas.")
             return {"results": results, "hint": hint}
 
         if tool_name == "whoosh_reindex":

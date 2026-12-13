@@ -109,8 +109,15 @@ un résumé (nom, description, tags), une entrée par section `##` / `###` de `S
 par section des fichiers annexes (`references/*.md`…). La recherche pondère le nom, la description
 et les tags, puis les titres de section, puis le texte, et renvoie un résultat par skill.
 
-- Les répertoires sont ceux de Hermes (`skills/` du profil et `skills.external_dirs`), et les
-  skills désactivés sont exclus.
+- **Un index par agent** : chaque profil a le sien, construit à partir de ses répertoires de skills
+  (`skills/` du profil, `skills.create_dir`, `skills.external_dirs`).
+- **Mêmes règles que la liste de skills de Hermes** pour l'agent et le canal de la conversation : la
+  recherche écarte les skills désactivés (`skills.disabled`, et `skills.platform_disabled.<canal>`
+  pour le canal en cours), ceux faits pour un autre système (`platforms:`) et ceux réservés à
+  d'autres canaux (`metadata.hermes.session_platforms`). Les conditions d'outils
+  (`requires_toolsets`, `requires_tools`, `fallback_for_*`) sont signalées dans le résultat
+  (`conditions`) plutôt qu'appliquées : Hermes ne transmet pas au plugin les toolsets activés pour
+  l'agent, que l'agent connaît. Un index d'une version antérieure est relu une fois au scan suivant.
 - L'index est mis à jour en incrémental, sans redémarrage : au début de chaque conversation, avant
   une recherche (au plus toutes les 5 s), à l'ouverture de la page Whoosh Memory (au plus une fois par
   minute) et avec ses boutons **Mettre à jour les skills** et **Reconstruire**. Le chargement du
