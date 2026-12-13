@@ -56,22 +56,51 @@ _RESERVED_EXTRA = {
 }
 
 _DEFAULTS: dict[str, dict[str, list[dict[str, Any]]]] = {
+    # Photos : rien qui pousse le modèle à deviner (ambiance, émotions) ; des listes de choix
+    # utiles à la recherche, chacune avec « indéterminé » quand ce n'est pas visible.
     "photos": {
         "fr": [
             {"name": "description", "type": "text",
-             "description": "Ce que montre la photo, en une ou deux phrases."},
-            {"name": "lieu", "type": "text", "description": "Où la photo semble prise."},
-            {"name": "ambiance", "type": "choice",
-             "values": ["calme", "festive", "professionnelle", "intime"]},
-            {"name": "mots_cles", "type": "keywords", "description": "Objets, couleurs, thèmes."},
+             "description": "Ce qui est visible sur la photo, en une ou deux phrases, sans "
+             "supposer ce qu'on ne voit pas."},
+            {"name": "lieu", "type": "text",
+             "description": "Type de lieu visible (cuisine, plage, rue…) ; vide si on ne le "
+             "voit pas."},
+            {"name": "interieur_exterieur", "type": "choice",
+             "values": ["intérieur", "extérieur", "indéterminé"]},
+            {"name": "cadrage", "type": "choice",
+             "values": ["visage", "buste", "mi-corps", "en pied", "plan large", "indéterminé"],
+             "description": "Cadrage de la personne principale ; plan large s'il n'y a personne "
+             "au premier plan."},
+            {"name": "cheveux", "type": "choice",
+             "values": ["blonds", "châtains", "bruns", "noirs", "roux", "gris ou blancs",
+                        "colorés", "indéterminé"],
+             "description": "Couleur des cheveux de la personne principale ; indéterminé s'il "
+             "n'y a personne ou si on ne les voit pas."},
+            {"name": "mots_cles", "type": "keywords",
+             "description": "Objets, couleurs et éléments visibles."},
         ],
         "en": [
             {"name": "description", "type": "text",
-             "description": "What the photo shows, in one or two sentences."},
-            {"name": "place", "type": "text", "description": "Where the photo seems taken."},
-            {"name": "mood", "type": "choice",
-             "values": ["calm", "festive", "professional", "intimate"]},
-            {"name": "keywords", "type": "keywords", "description": "Objects, colours, themes."},
+             "description": "What is visible in the photo, in one or two sentences, without "
+             "assuming what cannot be seen."},
+            {"name": "place", "type": "text",
+             "description": "Kind of place visible (kitchen, beach, street…); empty if it "
+             "cannot be seen."},
+            {"name": "indoor_outdoor", "type": "choice",
+             "values": ["indoor", "outdoor", "undetermined"]},
+            {"name": "framing", "type": "choice",
+             "values": ["face", "head and shoulders", "waist up", "full body", "wide shot",
+                        "undetermined"],
+             "description": "Framing of the main person; wide shot when nobody is in the "
+             "foreground."},
+            {"name": "hair", "type": "choice",
+             "values": ["blond", "light brown", "brown", "black", "red", "grey or white",
+                        "dyed", "undetermined"],
+             "description": "Hair colour of the main person; undetermined if there is nobody or "
+             "it cannot be seen."},
+            {"name": "keywords", "type": "keywords",
+             "description": "Objects, colours and visible elements."},
         ],
     },
     "files": {

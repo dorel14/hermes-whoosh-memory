@@ -637,7 +637,7 @@ function createWhooshMemoryUI(env) {
               T("Privée (admins et agents autorisés)")))),
         h(Field, { label: T("Description"), hint: T("dit à l'agent quand chercher ici"), help: HELP.description },
           h("input", { className: inputCls, value: f.description, onChange: upd("description"),
-            placeholder: T("Photos de Lina (agent IA) : tenues, lieux, ambiance") })),
+            placeholder: T("Photos de Lina (agent IA) : tenues, lieux, cadrage") })),
         f.kind === "veille" ? h(React.Fragment, null,
           h("div", { className: "text-xs text-muted-foreground" },
             T("Pas de dossier : l'agent (souvent une tâche cron) y enregistre ses sources avec whoosh_veille_add.")),

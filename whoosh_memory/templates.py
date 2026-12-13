@@ -185,12 +185,17 @@ _GALLERY: dict[str, dict[str, Any]] = {
         "fr": {"title": "Photos souvenirs", "description": "Photos de famille et de voyage : "
                "lieu, événement, saison.",
                "fields": [
-                   _f("description", description="Ce que montre la photo, en une ou deux "
-                      "phrases."),
-                   _f("lieu", description="Ville, pays ou type de lieu."),
+                   _f("description", description="Ce qui est visible sur la photo, en une ou "
+                      "deux phrases, sans supposer ce qu'on ne voit pas."),
+                   _f("lieu", description="Type de lieu visible ; ville ou pays seulement "
+                      "si un panneau ou un monument l'indique."),
                    _f("evenement", "choice", values=["voyage", "fête", "repas", "sortie",
-                                                     "quotidien", "autre"]),
-                   _f("saison", "choice", values=["printemps", "été", "automne", "hiver"]),
+                                                     "quotidien", "autre", "indéterminé"]),
+                   _f("interieur_exterieur", "choice",
+                      values=["intérieur", "extérieur", "indéterminé"]),
+                   _f("saison", "choice", values=["printemps", "été", "automne", "hiver",
+                                                  "indéterminé"],
+                      description="Seulement si la végétation ou la météo la montrent."),
                    _f("personnes", "number", "Nombre de personnes visibles."),
                    _f("mots_cles", "keywords"),
                ],
@@ -198,12 +203,16 @@ _GALLERY: dict[str, dict[str, Any]] = {
         "en": {"title": "Memories", "description": "Family and travel photos: place, event, "
                "season.",
                "fields": [
-                   _f("description", description="What the photo shows, in one or two "
-                      "sentences."),
-                   _f("place", description="City, country or kind of place."),
+                   _f("description", description="What is visible in the photo, in one or two "
+                      "sentences, without assuming what cannot be seen."),
+                   _f("place", description="Kind of place visible; city or country only if "
+                      "a sign or a landmark shows it."),
                    _f("event", "choice", values=["trip", "party", "meal", "outing",
-                                                 "daily life", "other"]),
-                   _f("season", "choice", values=["spring", "summer", "autumn", "winter"]),
+                                                 "daily life", "other", "undetermined"]),
+                   _f("indoor_outdoor", "choice", values=["indoor", "outdoor", "undetermined"]),
+                   _f("season", "choice", values=["spring", "summer", "autumn", "winter",
+                                                  "undetermined"],
+                      description="Only if vegetation or weather show it."),
                    _f("people", "number", "Number of people visible."),
                    _f("keywords", "keywords"),
                ],

@@ -223,7 +223,7 @@ pour chaque type (dans la langue de Hermes) et reste modifiable.
 
 | Type (`kind`) | Champs ajoutés remplis par | Exemple de schéma proposé |
 |---|---|---|
-| `photos` | le modèle de vision | description, lieu, ambiance, mots-clés |
+| `photos` | le modèle de vision | description, lieu, intérieur ou extérieur, cadrage, cheveux (choix avec « indéterminé »), mots-clés |
 | `files` (documents) | les **métadonnées** du fichier : en-tête YAML d'un Markdown, propriétés d'un PDF ou d'un .docx (nom du champ ou nom proche : auteur / author, date / created, mots_cles / keywords / tags…) | auteur, date du document, mots-clés |
 | `veille` | l'agent, avec `whoosh_veille_add(fields=…)` | type de source, pertinence |
 | `records` (**fiches**, nouveau) | l'agent, avec `whoosh_collection_add(fields=…)` ; pas de dossier source | catégorie, statut, date, mots-clés |

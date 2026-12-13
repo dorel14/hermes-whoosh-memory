@@ -83,3 +83,14 @@ def test_agent_tools(tmp_path):
     assert call("whoosh_collections", action="delete_template",
                 template="ma-biblio") == {"deleted": "ma-biblio"}
     p.shutdown()
+
+
+@pytest.mark.parametrize("lang", ["fr", "en"])
+def test_photo_choices_allow_undetermined(tmp_path, lang):
+    """Un modèle de vision ne doit pas être poussé à deviner : chaque liste de choix des schémas
+    photo fournis a une valeur « indéterminé »."""
+    unknown = "indéterminé" if lang == "fr" else "undetermined"
+    for item in Templates(tmp_path).list(lang, "photos"):
+        for field in item["schema"]["fields"]:
+            if field["type"] == "choice":
+                assert unknown in field["values"], (item["id"], field["name"])
