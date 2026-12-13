@@ -289,3 +289,20 @@ def test_skills_index_can_be_disabled(client):
     cfg.write_text(json.dumps({"skills_index": False}), encoding="utf-8")
     res = client.post("/api/plugins/whoosh-memory/skills/index", json={})
     assert res.status_code == 400 and "désactivé" in res.json()["detail"]
+
+
+def test_schema_templates(client):
+    base = "/api/plugins/whoosh-memory"
+    data = client.get(base + "/collections").json()
+    assert any(t["id"] == "builtin:contacts" for t in data["templates"])
+    saved = client.post(base + "/templates", json={
+        "title": "Tenues", "kind": "photos", "prompt": "Décris la tenue.",
+        "schema": {"fields": [{"name": "tenue", "type": "text"}]}}).json()
+    assert saved["id"] == "tenues"
+    listed = client.get(base + "/collections").json()["templates"]
+    mine = [t for t in listed if t["source"] == "user"]
+    assert mine[0]["prompt"] == "Décris la tenue."
+    bad = client.post(base + "/templates", json={"title": "x", "kind": "photos", "schema": {}})
+    assert bad.status_code == 400
+    assert client.delete(base + "/templates/builtin:contacts").status_code == 400
+    assert client.delete(base + "/templates/tenues").json() == {"deleted": "tenues"}

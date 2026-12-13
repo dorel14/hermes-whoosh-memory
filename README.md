@@ -253,9 +253,17 @@ whoosh_collection_search(collections=["lectures"], where={"statut": "lu", "lu_le
   enregistré dès maintenant et sera calculé quand whoosh-ng publiera la recherche vectorielle
   (`whoosh_modern.searching`, absent de la 5.4 sur PyPI) ; d'ici là, `list` indique
   `semantic_search: pending` et un filtre `where` dessus est refusé.
+- **Modèles.** `whoosh_collections(action="templates", kind=…)` liste le schéma proposé, la galerie
+  fournie (contacts, lectures, recettes, matériel, comptes rendus de réunion, veille technologique,
+  photos souvenirs) et les modèles enregistrés ; `action="create", template="lectures"` part d'un
+  modèle ; `action="save_template", name=<collection>, title=…` enregistre le schéma d'une collection
+  (ou `schema` + `kind`) ; `delete_template` (admin) en retire un. Les modèles enregistrés sont
+  **partagés entre tous les agents** de l'installation (`<racine Hermes>/whoosh-memory/templates.json`) ;
+  ce sont des copies : les modifier ne change pas les collections existantes.
 - **Dans la page Whoosh Memory**, un assistant remplace le JSON : une ligne par champ (nom en clair, type,
   indication, valeurs possibles, obligatoire), boutons pour ajouter, déplacer, retirer, revenir au schéma
-  proposé, et un mode avancé qui montre le JSON.
+  proposé, et un mode avancé qui montre le JSON. « Partir d'un modèle » charge un modèle de la galerie
+  ou un des tiens, « Enregistrer comme modèle… » garde le schéma en cours pour la suite.
 
 ## Collections de veille
 
