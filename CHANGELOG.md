@@ -5,6 +5,28 @@ messages de commit. Les versions antérieures à 0.11.0 sont décrites dans les 
 
 <!-- version list -->
 
+## v0.15.0 (2026-12-13)
+
+### Bug Fixes
+
+- **ui**: Collection form no longer loses focus on every keystroke
+  ([`cff6cf7`](https://github.com/dorel14/hermes-whoosh-memory/commit/cff6cf728d5321ad35dcc3af751d5aa17c852b8c))
+
+### Features
+
+- **collections**: Schema for every kind, records collections, schema assistant
+  ([`68251eb`](https://github.com/dorel14/hermes-whoosh-memory/commit/68251eb77fae5860ca0bcb5fca577b3f7d180b20))
+
+- **recall**: Option to hide the recall line in the chat
+  ([`3f451ff`](https://github.com/dorel14/hermes-whoosh-memory/commit/3f451ff52bb264f19184a35f66c6fd9b24414e68))
+
+- **skills**: Search follows Hermes' skill rules for the agent and channel
+  ([`24028ee`](https://github.com/dorel14/hermes-whoosh-memory/commit/24028eeff7fea7b200f88d92c5c0a18e212259d9))
+
+- **vision**: Pass the expected fields' JSON schema to the model
+  ([`9d46ace`](https://github.com/dorel14/hermes-whoosh-memory/commit/9d46acee03f43f01754c5ed4ed25b02057aeb329))
+
+
 ## v0.14.3 (2026-12-11)
 
 ### Bug Fixes
