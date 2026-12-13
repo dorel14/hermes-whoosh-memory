@@ -3,7 +3,11 @@
 standard uniquement (``urllib``), aucune dépendance.
 
 Les redirections ne sont pas suivies (:mod:`whoosh_memory.http`) : l'en-tête d'authentification ne
-peut pas partir vers un autre hôte."""
+peut pas partir vers un autre hôte.
+
+Mode JSON : avec un schéma (collection de photos), ``response_format`` de type ``json_schema``
+(sortie contrainte : Ollama, vLLM, LM Studio, OpenAI) ; si le serveur refuse (HTTP 400 ou 422),
+repli sur ``json_object`` pour la suite."""
 
 from __future__ import annotations
 
@@ -36,6 +40,7 @@ class OpenAIVisionBackend:
         self._headers = {"Content-Type": "application/json", **(headers or {})}
         self._timeout = timeout
         self._json_mode = json_mode
+        self._schema_ok = True  # passe à False si le serveur refuse response_format json_schema
 
     def describe(self, image: bytes, mime_type: str) -> VisionResult:
         content, model = self._complete(image, mime_type, DESCRIBE_PROMPT)
@@ -46,9 +51,15 @@ class OpenAIVisionBackend:
         path: str = "",
     ) -> tuple[str, str]:
         """Réponse brute (texte, modèle) à une consigne libre — pour les schémas de photos."""
+        if self._json_mode and json_schema and self._schema_ok:
+            try:
+                return self._complete(image, mime_type, prompt, json_schema)
+            except _FormatRefused:
+                self._schema_ok = False
         return self._complete(image, mime_type, prompt)
 
-    def _complete(self, image: bytes, mime_type: str, prompt: str) -> tuple[str, str]:
+    def _complete(self, image: bytes, mime_type: str, prompt: str,
+                  json_schema: dict | None = None) -> tuple[str, str]:
         body: dict = {
             "model": self._model,
             "messages": [
@@ -62,7 +73,12 @@ class OpenAIVisionBackend:
             ],
             "temperature": 0.2,
         }
-        if self._json_mode:
+        if self._json_mode and json_schema:
+            body["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "photo_fields", "schema": json_schema, "strict": False},
+            }
+        elif self._json_mode:
             body["response_format"] = {"type": "json_object"}
         request = urllib.request.Request(
             self._url, data=json.dumps(body).encode("utf-8"), headers=self._headers, method="POST"
@@ -74,6 +90,8 @@ class OpenAIVisionBackend:
             raise VisionError(f"backend 'openai' : HTTP {exc.code}, {exc.reason}") from exc
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:300]
+            if json_schema and exc.code in (400, 422):
+                raise _FormatRefused(detail) from exc
             raise VisionError(f"backend 'openai' : HTTP {exc.code} {detail}") from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise VisionError(f"backend 'openai' : {exc}") from exc
@@ -86,3 +104,7 @@ class OpenAIVisionBackend:
         if isinstance(content, list):  # certains serveurs renvoient des blocs
             content = "".join(str(b.get("text", "")) for b in content if isinstance(b, dict))
         return content, str(data.get("model") or "")
+
+
+class _FormatRefused(Exception):
+    """Le serveur refuse ``response_format: json_schema`` : repli sur ``json_object``."""
