@@ -127,3 +127,36 @@ def test_types_describe_every_kind():
     assert any(f["name"] == "url" for f in kinds["veille"]["base_fields"])
     for kind, info in kinds.items():  # chaque schéma par défaut est valide pour son type
         normalize_schema(info["default_schema"], reserved=collection_types.reserved_names(kind))
+
+
+# -- outils de l'agent ---------------------------------------------------------------
+
+
+def test_agent_tools_for_records(tmp_path):
+    import json
+
+    from whoosh_memory.provider import WhooshMemoryProvider
+
+    cron = WhooshMemoryProvider()
+    cron.initialize("c", hermes_home=str(tmp_path), platform="cron", agent_context="cron")
+
+    def call(tool, **args):
+        return json.loads(cron.handle_tool_call(tool, args))
+
+    kinds = {t["kind"] for t in call("whoosh_collections", action="types")["types"]}
+    assert "records" in kinds
+    created = call("whoosh_collections", action="create", name="lectures", kind="records",
+                   description="Livres", schema=BOOKS)
+    assert created["kind"] == "records"
+    refused = call("whoosh_collection_add", collection="lectures", title="X",
+                   fields={"statut": "jamais"})
+    assert "hors liste" in refused["error"] and "auteur" in refused["error"]
+    added = call("whoosh_collection_add", collection="lectures", title="Dune",
+                 fields={"auteur": "Herbert", "statut": "lu"})
+    assert added["fields"]["statut"] == "lu"
+    hits = call("whoosh_collection_search", collections=["lectures"], where={"statut": "lu"})
+    assert hits["results"][0]["fields"]["auteur"] == "Herbert"
+    listed = call("whoosh_collections", action="list")["collections"][0]
+    assert listed["fields"][0]["name"] == "auteur"
+    assert "records: add with whoosh_collection_add" in cron.system_prompt_block()
+    cron.shutdown()
