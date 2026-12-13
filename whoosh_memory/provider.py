@@ -116,8 +116,9 @@ _COMPACT_DESCRIPTIONS = {
     "whoosh_vision_test": "Test the vision model on a local image.",
     "whoosh_vision_mcp_list": "Hermes MCP servers; with server, its tools and parameters.",
     "whoosh_collections": (
-        "Collections (files, photos, veille research or records): types, list, create, update, "
-        "index, drop (confirm = name). Skills whoosh-memory:collections and whoosh-memory:photos."
+        "Collections (files, photos, veille research or records): types, templates, list, create "
+        "(template=…), update, index, drop (confirm = name), save_template, delete_template. "
+        "Skills whoosh-memory:collections and whoosh-memory:photos."
     ),
     "whoosh_collection_add": (
         "Put a note or a record into a collection (fields: the collection's schema; same path: "
@@ -929,7 +930,11 @@ class WhooshMemoryProvider(MemoryProvider):
                 "name": "whoosh_collections",
                 "description": (
                     "Manage collections (indexes dedicated to specific content). action=types: "
-                    "kinds, their base fields and default schema; list: collections, state and "
+                    "kinds, their base fields and default schema; templates: ready-made and "
+                    "saved schema templates (kind filters), create with template=<id> to use "
+                    "one; save_template: save the schema of collection name (or schema + kind) "
+                    "as a template shared by every agent, with title; delete_template: remove a "
+                    "saved template (admin); list: collections, state and "
                     "schema; create / update: set name, description, source folders, filters, "
                     "schema; index: (re)index the sources; drop: delete (confirm = name). Every "
                     "kind can have a schema of extra fields: photos (filled by the vision "
@@ -942,7 +947,8 @@ class WhooshMemoryProvider(MemoryProvider):
                     "properties": {
                         "action": {
                             "type": "string",
-                            "enum": ["types", "list", "create", "update", "index", "drop"],
+                            "enum": ["types", "templates", "list", "create", "update", "index",
+                                     "drop", "save_template", "delete_template"],
                         },
                         "name": {"type": "string"},
                         "description": {"type": "string"},
@@ -963,6 +969,16 @@ class WhooshMemoryProvider(MemoryProvider):
                                 "from the kind's default_schema (action=types). update: adding "
                                 "fields is fine; changing a field's type is refused."
                             ),
+                        },
+                        "template": {
+                            "type": "string",
+                            "description": "create: id of a template (action=templates) whose "
+                            "schema is used when schema is omitted; save_template / "
+                            "delete_template: template id (optional on save: from title).",
+                        },
+                        "title": {
+                            "type": "string",
+                            "description": "save_template: template title.",
                         },
                         "photo_schema": {
                             "type": "object",
@@ -1395,6 +1411,11 @@ class WhooshMemoryProvider(MemoryProvider):
             from . import collection_types, i18n
 
             return {"types": collection_types.types(i18n.hermes_language(self._hermes_home))}
+        if action in ("templates", "save_template", "delete_template") or (
+                action == "create" and args.get("template")):
+            out = self._templates_action(action, name, args)
+            if out is not None:
+                return out
         if action == "list":
             with self._collections_lock:
                 return {"collections": [colls.summary(n) for n in self._visible_collections()]}
@@ -1453,6 +1474,54 @@ class WhooshMemoryProvider(MemoryProvider):
                 name, full=bool(args.get("full", False)), limit=args.get("limit")
             )
         return {"error": f"action inconnue : {action!r}"}
+
+    def _templates_action(self, action: str, name: str,
+                          args: dict[str, Any]) -> Optional[dict[str, Any]]:
+        """Modèles de schéma ; ``create`` avec ``template`` : complète ``args`` et renvoie
+        ``None`` pour continuer la création."""
+        from . import i18n
+        from .templates import TemplateError, Templates
+
+        assert self._collections is not None
+        lang = i18n.hermes_language(self._hermes_home)
+        templates = Templates(self._hermes_home)
+        try:
+            if action == "templates":
+                kind = str(args.get("kind") or "").strip().lower()
+                return {"templates": templates.list(lang, kind)}
+            if action == "create":
+                tpl = templates.get(str(args["template"]), lang)
+                kind = str(args.get("kind") or "").strip().lower()
+                if kind and kind != tpl["kind"]:
+                    return {"error": f"le modèle {tpl['id']} est pour le type {tpl['kind']}"}
+                args["kind"] = tpl["kind"]
+                if args.get("schema") is None and args.get("photo_schema") is None:
+                    args["schema"] = tpl["schema"]
+                if tpl.get("prompt") and not args.get("prompt"):
+                    args["prompt"] = tpl["prompt"]
+                return None
+            if action == "save_template":
+                if not self._can_manage_collections():
+                    return {"error": "réservé à un admin ou à un agent autorisé"}
+                schema, kind = args.get("schema"), str(args.get("kind") or "").strip().lower()
+                prompt = str(args.get("prompt") or "")
+                if name:
+                    with self._collections_lock:
+                        entry = self._collections.get(name)
+                    schema = schema or {"fields": entry.get("fields") or []}
+                    kind = kind or entry.get("kind", "files")
+                    prompt = prompt or entry.get("prompt", "")
+                return templates.save(
+                    title=str(args.get("title") or ""), kind=kind, schema=schema,
+                    description=str(args.get("description") or ""), prompt=prompt,
+                    template_id=str(args.get("template") or ""),
+                    created_by=self._turn_author_id or self._platform,
+                )
+            if not self._is_admin():
+                return {"error": "suppression réservée à un admin"}
+            return templates.delete(str(args.get("template") or ""))
+        except TemplateError as exc:
+            return {"error": str(exc)}
 
     def _scan_collection(self, name: str, *, full: bool, limit: Any = None) -> dict[str, Any]:
         """Session principale : scan en arrière-plan ; cron / sous-agent : scan immédiat."""
