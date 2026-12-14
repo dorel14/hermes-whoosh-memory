@@ -5,6 +5,22 @@ messages de commit. Les versions antérieures à 0.11.0 sont décrites dans les 
 
 <!-- version list -->
 
+## v0.16.0 (2026-12-14)
+
+### Bug Fixes
+
+- **photos**: Default photo schema no longer invites guessing
+  ([`02d169c`](https://github.com/dorel14/hermes-whoosh-memory/commit/02d169c5fa0b17ae2468086cd90d2a9cb84d4d41))
+
+### Features
+
+- **collections**: Schema templates, ready-made gallery and saved templates
+  ([`b2a5f32`](https://github.com/dorel14/hermes-whoosh-memory/commit/b2a5f320ccbded7de0b8e3916e753546d4d45483))
+
+- **photos**: Content level choice in the proposed photo schema
+  ([`9ae1bfd`](https://github.com/dorel14/hermes-whoosh-memory/commit/9ae1bfdaa669d52ad574d064825cfd1eb83e0fa3))
+
+
 ## v0.15.0 (2026-12-13)
 
 ### Bug Fixes
