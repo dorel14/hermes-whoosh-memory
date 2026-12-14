@@ -525,9 +525,43 @@ def list_collections() -> dict[str, Any]:
                                   for f in t["base_fields"]]}
             for t in importlib.import_module(f"{_PKG}.collection_types").types(_LANG.get())
         ],
+        "templates": _templates().list(_LANG.get()),
         "vision_backend": str(config.get("vision_backend") or "none"),
         "photos_batch_size": int(config.get("photos_batch_size", 200)),
     }
+
+
+def _templates_mod():
+    _engine()
+    return importlib.import_module(f"{_PKG}.templates")
+
+
+def _templates():
+    """Modèles de schéma (galerie + modèles enregistrés, partagés entre les profils)."""
+    return _templates_mod().Templates(_home())
+
+
+@router.post("/templates")
+def save_template(body: dict = Body(...)) -> dict[str, Any]:
+    templates_mod = _templates_mod()
+    try:
+        return _templates().save(
+            title=str(body.get("title") or ""), kind=str(body.get("kind") or ""),
+            schema=body.get("schema"), description=str(body.get("description") or ""),
+            prompt=str(body.get("prompt") or ""), template_id=str(body.get("id") or ""),
+            created_by="dashboard",
+        )
+    except templates_mod.TemplateError as exc:
+        raise _error(exc) from exc
+
+
+@router.delete("/templates/{template_id}")
+def delete_template(template_id: str) -> dict[str, Any]:
+    templates_mod = _templates_mod()
+    try:
+        return _templates().delete(template_id)
+    except templates_mod.TemplateError as exc:
+        raise _error(exc) from exc
 
 
 def _error(exc: Exception) -> HTTPException:

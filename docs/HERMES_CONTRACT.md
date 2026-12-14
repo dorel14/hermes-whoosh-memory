@@ -352,3 +352,10 @@ configuration, lue par `hermes_cli.config.load_config_readonly()` (API publique)
   le plugin applique désactivation, système et canal, et signale les conditions d'outils
   (`conditions` dans les résultats de `whoosh_skill_search`). Les règles sont gardées dans le
   manifeste de l'index (`visibility`), relu une fois s'il vient d'une version antérieure.
+
+## 20. Racine partagée entre profils (modèles de schéma)
+
+- `hermes_constants.get_default_hermes_root(home=...)` : racine de l'installation pour un dossier de
+  profil (`<racine>/profiles/<nom>` → `<racine>`). Les modèles de schéma enregistrés y sont rangés
+  (`<racine>/whoosh-memory/templates.json`) pour être proposés dans tous les profils. Import à la
+  demande ; si l'import échoue, repli sur le dossier du profil (modèles propres à l'agent).
