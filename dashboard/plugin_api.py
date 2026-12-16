@@ -526,6 +526,7 @@ def list_collections() -> dict[str, Any]:
             for t in importlib.import_module(f"{_PKG}.collection_types").types(_LANG.get())
         ],
         "templates": _templates().list(_LANG.get()),
+        "templates_shared": bool(config.get("templates_shared", False)),
         "vision_backend": str(config.get("vision_backend") or "none"),
         "photos_batch_size": int(config.get("photos_batch_size", 200)),
     }
@@ -537,8 +538,10 @@ def _templates_mod():
 
 
 def _templates():
-    """Modèles de schéma (galerie + modèles enregistrés, partagés entre les profils)."""
-    return _templates_mod().Templates(_home())
+    """Modèles de schéma : galerie, modèles du profil, et modèles partagés si le réglage
+    ``templates_shared`` est actif."""
+    return _templates_mod().Templates(
+        _home(), shared=bool(_config().get("templates_shared", False)))
 
 
 @router.post("/templates")
@@ -549,7 +552,7 @@ def save_template(body: dict = Body(...)) -> dict[str, Any]:
             title=str(body.get("title") or ""), kind=str(body.get("kind") or ""),
             schema=body.get("schema"), description=str(body.get("description") or ""),
             prompt=str(body.get("prompt") or ""), template_id=str(body.get("id") or ""),
-            created_by="dashboard",
+            created_by="dashboard", scope=str(body.get("scope") or "profile"),
         )
     except templates_mod.TemplateError as exc:
         raise _error(exc) from exc

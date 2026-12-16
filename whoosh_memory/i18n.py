@@ -205,6 +205,12 @@ EN: dict[str, str] = {
     "URL de base des images": "Base URL of the images",
     "Argument consigne de l'outil": "Tool's instruction argument",
     "Argument schéma de l'outil": "Tool's schema argument",
+    "Partager les modèles de schéma entre les agents": "Share schema templates between agents",
+    "Désactivé : les modèles enregistrés restent propres à cet agent. Activé : un admin peut "
+    "aussi enregistrer des modèles communs à tous les agents de l'installation, visibles par ceux "
+    "qui ont activé ce réglage.": "Off: saved templates stay specific to this agent. On: an admin "
+    "can also save templates common to every agent of the installation, visible to those that "
+    "turned this setting on.",
     "Paramètre qui reçoit le schéma JSON des champs attendus quand une collection de photos est "
     "décrite (ex. schema, json_schema). Vide : détecté parmi les paramètres de l'outil ; none : "
     "jamais envoyé. Si l'outil demande aussi un mode JSON, ajoute-le dans les arguments fixes "

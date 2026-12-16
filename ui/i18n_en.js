@@ -260,11 +260,9 @@ var WM_EN = {
   "séparées par des virgules": "separated by commas",
   "un objet JSON est attendu": "a JSON object is expected",
   "Description du modèle (facultatif)": "Template description (optional)",
-  "Enregistre les champs ci-dessus (et la consigne pour des photos) comme modèle réutilisable. Les modèles enregistrés sont partagés entre tous les agents de cette installation Hermes.": "Saves the fields above (and the instructions, for photos) as a reusable template. Saved templates are shared by every agent of this Hermes installation.",
   "Enregistrer comme modèle…": "Save as template…",
   "Enregistrer le modèle": "Save template",
   "Modèle supprimé.": "Template deleted.",
-  "Modèle « {0} » enregistré : il est proposé pour les prochaines collections, dans tous les agents.": "Template \"{0}\" saved: it is offered for the next collections, in every agent.",
   "Mon modèle : {0}": "My template: {0}",
   "Ne pas enregistrer de modèle.": "Do not save a template.",
   "Partir d'un modèle": "Start from a template",
@@ -274,5 +272,10 @@ var WM_EN = {
   "Supprimer le modèle « {0} » ? Les collections déjà créées ne changent pas.": "Delete the template \"{0}\"? Collections already created do not change.",
   "Titre du modèle": "Template title",
   "ex. Ma bibliothèque": "e.g. My library",
-  "à quoi il sert": "what it is for"
+  "à quoi il sert": "what it is for",
+  "Enregistre les champs ci-dessus (et la consigne pour des photos) comme modèle réutilisable par cet agent. Si le partage des modèles est activé dans la configuration, tu peux aussi le proposer à tous les agents de l'installation.": "Saves the fields above (and the instructions, for photos) as a template this agent can reuse. If template sharing is on in the configuration, you can also offer it to every agent of the installation.",
+  "Modèle partagé : {0}": "Shared template: {0}",
+  "Modèle « {0} » enregistré : il est proposé pour les prochaines collections de cet agent.": "Template \"{0}\" saved: it is offered for this agent's next collections.",
+  "Modèle « {0} » enregistré : il est proposé à tous les agents qui partagent les modèles.": "Template \"{0}\" saved: it is offered to every agent that shares templates.",
+  "Partager avec tous les agents de l'installation": "Share with every agent of the installation"
 };
