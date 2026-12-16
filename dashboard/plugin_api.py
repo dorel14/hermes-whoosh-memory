@@ -277,7 +277,44 @@ def status() -> dict[str, Any]:
         },
         "jobs": jobs,
         "codemode": _localized_codemode(_codemode_status()),
+        "memory": _memory_detail(),
     }
+
+
+def _builtin_memory():
+    _engine()
+    return importlib.import_module(f"{_PKG}.builtin_memory")
+
+
+def _memory_detail() -> Optional[dict[str, Any]]:
+    """Index ``memory`` détaillé et état de MEMORY.md / USER.md (taille, plafonds de Hermes)."""
+    try:
+        module = _builtin_memory()
+        config = _config()
+        return {
+            "index": module.index_breakdown(_data_dir() / "index"),
+            "files": module.file_usage(_home()),
+            "archive": bool(config.get("memory_archive", True)),
+            "sync": bool(config.get("builtin_memory_sync", True)),
+        }
+    except Exception as exc:
+        logger.debug("whoosh-memory: détail de la mémoire indisponible: %s", exc)
+        return None
+
+
+@router.post("/memory/sync")
+def sync_builtin_memory() -> dict[str, Any]:
+    """Aligne l'index sur MEMORY.md / USER.md (entrées manquantes ajoutées, disparues archivées)."""
+    module = _builtin_memory()
+    index_dir = _data_dir() / "index"
+    index_dir.mkdir(parents=True, exist_ok=True)
+    meta = {"scope": "global", "created_at": int(time.time())}
+    try:
+        result = module.sync(_home(), index_dir, meta,
+                             archive=bool(_config().get("memory_archive", True)))
+    except Exception as exc:  # index tenu par l'agent (verrou) : réessayer plus tard
+        raise _error(exc) from exc
+    return result
 
 
 def _profile_name() -> str:

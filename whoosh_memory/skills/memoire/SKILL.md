@@ -16,6 +16,11 @@ The local memory indexes conversation turns, `MEMORY.md` / `USER.md` entries and
 `whoosh_add`. Before each turn, the excerpts closest to the message are already injected into your
 context (block "Context recalled from local memory"): do not search again for what is already there.
 
+Entries you remove from `MEMORY.md` / `USER.md` (for example when consolidating it because it is
+full) are not lost: they stay searchable as archives (title "Mémoire (archivée)" / "Profil
+utilisateur (archivé)"). An archive can be outdated: trust the current `MEMORY.md` / `USER.md` first.
+To delete something for good (the user asks you to forget it), use `whoosh_forget`.
+
 ## When to search
 
 - The user refers to the past: "like last time", "do you remember", "what we decided about…", "the

@@ -137,6 +137,28 @@ def test_status_reports_indexes_and_jobs(client):
     assert data["jobs"][0]["job"] == "skills" and data["jobs"][0]["state"] == "running"
 
 
+def test_status_details_hermes_memory_and_sync(client):
+    folder = client.home / "memories"
+    folder.mkdir()
+    (folder / "MEMORY.md").write_text("Le NAS est un Synology\n§\nLina tourne sur la VM Oracle",
+                                      encoding="utf-8")
+    (client.home / "config.yaml").write_text(
+        "display:\n  language: fr\nmemory:\n  memory_char_limit: 3000\n", encoding="utf-8")
+    detail = client.get("/api/plugins/whoosh-memory/status").json()["memory"]
+    assert detail["files"]["memory"] == {"file": "MEMORY.md", "exists": True, "entries": 2,
+                                         "chars": 53, "limit": 3000}
+    assert detail["files"]["user"]["exists"] is False and detail["files"]["user"]["limit"] == 1375
+    res = client.post("/api/plugins/whoosh-memory/memory/sync").json()
+    assert res["added"] == 2 and res["archived"] == 0
+    (folder / "MEMORY.md").write_text("Lina tourne sur la VM Oracle", encoding="utf-8")
+    res = client.post("/api/plugins/whoosh-memory/memory/sync").json()
+    assert res["archived"] == 1 and res["unchanged"] == 1
+    index = client.get("/api/plugins/whoosh-memory/status").json()["memory"]["index"]
+    assert index["memory"] == {"memory": 1, "user": 0}
+    assert index["archives"] == {"memory": 1, "user": 0}
+    assert index["documents"] == 2 and index["disk_bytes"] > 0
+
+
 def test_status_reports_codemode(client, monkeypatch):
     code_tools = client.module._code_tools()
     monkeypatch.setattr(code_tools, "_raw_config", lambda: {"plugins": {"enabled": []}})

@@ -15,6 +15,27 @@
   // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
   // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
   var WM_EN = {
+    "Hermes garde sa mémoire dans MEMORY.md et USER.md (copie injectée dans le prompt au début de chaque session, avec un plafond de caractères). whoosh-memory en tient une copie cherchable dans son index « mémoire », avec les conversations et les notes de l'agent. Une entrée retirée de MEMORY.md ou USER.md (quand Hermes condense sa mémoire) reste dans l'index comme archive.": "Hermes keeps its memory in MEMORY.md and USER.md (a copy is injected into the prompt at the start of each session, with a character cap). whoosh-memory keeps a searchable copy in its \"memory\" index, alongside conversations and the agent's notes. An entry removed from MEMORY.md or USER.md (when Hermes consolidates its memory) stays in the index as an archive.",
+    "Relit MEMORY.md et USER.md : indexe les entrées absentes de l'index (écrites avant le plugin ou à la main) et archive celles qui ont disparu des fichiers. Fait aussi au démarrage de chaque session.": "Reads MEMORY.md and USER.md again: indexes the entries missing from the index (written before the plugin or by hand) and archives those that disappeared from the files. Also done when each session starts.",
+    "Entrées retirées de MEMORY.md ou USER.md, gardées cherchables. Poids réduit au rappel automatique (réglage memory_archive_weight). Seul un oubli explicite (whoosh_forget) les efface.": "Entries removed from MEMORY.md or USER.md, kept searchable. Lower weight in automatic recall (memory_archive_weight setting). Only an explicit forget (whoosh_forget) deletes them.",
+    "{0} ajoutée(s), {1} archivée(s), {2} inchangée(s).": "{0} added, {1} archived, {2} unchanged.",
+    "absent": "missing",
+    "{0} entrée(s) · {1} / {2} caractères ({3} %)": "{0} entries · {1} / {2} characters ({3}%)",
+    "Dans l'index : entrées actives": "In the index: active entries",
+    "{0} (MEMORY.md) · {1} (USER.md)": "{0} (MEMORY.md) · {1} (USER.md)",
+    "Entrées archivées": "Archived entries",
+    "désactivé (effacées)": "off (deleted)",
+    "Tours de conversation": "Conversation turns",
+    "Notes de l'agent": "Agent notes",
+    "Total de l'index": "Index total",
+    "{0} documents · {1} sur le disque": "{0} documents · {1} on disk",
+    "Mémoire Hermes et index de mémoire": "Hermes memory and memory index",
+    "Synchronisation…": "Syncing…",
+    "Resynchroniser MEMORY.md / USER.md": "Resync MEMORY.md / USER.md",
+    "{0} o": "{0} B",
+    "{0} Ko": "{0} KB",
+    "{0} Mo": "{0} MB",
+    "{0} Go": "{0} GB",
     "(à régler dans {0} pour décrire les photos)": "(set it in {0} to describe photos)",
     ", en-têtes {0}": ", headers {0}",
     "Abandonner les modifications.": "Discard the changes.",
@@ -431,6 +452,9 @@
       indexing: "Avancement des indexations en arrière-plan : index des skills (au démarrage et quand un skill change), scans des collections et descriptions de photos, qu'ils soient lancés ici, par l'agent ou par une tâche cron. {live}",
       progress_row: "Barre : éléments traités sur le total de ce passage. « reste ≈ » est une estimation d'après la vitesse actuelle. « interrompu » : la tâche ne donne plus de nouvelles (redémarrage de la passerelle…) ; relance l'indexation, le travail déjà fait est conservé.",
       idx_memory: "Conversations et entrées MEMORY.md / USER.md indexées (morceaux de texte).",
+      memory_detail: "Hermes garde sa mémoire dans MEMORY.md et USER.md (copie injectée dans le prompt au début de chaque session, avec un plafond de caractères). whoosh-memory en tient une copie cherchable dans son index « mémoire », avec les conversations et les notes de l'agent. Une entrée retirée de MEMORY.md ou USER.md (quand Hermes condense sa mémoire) reste dans l'index comme archive.",
+      memory_sync: "Relit MEMORY.md et USER.md : indexe les entrées absentes de l'index (écrites avant le plugin ou à la main) et archive celles qui ont disparu des fichiers. Fait aussi au démarrage de chaque session.",
+      memory_archives: "Entrées retirées de MEMORY.md ou USER.md, gardées cherchables. Poids réduit au rappel automatique (réglage memory_archive_weight). Seul un oubli explicite (whoosh_forget) les efface.",
       idx_skills: "Morceaux de skills indexés (SKILL.md et annexes), utilisés par whoosh_skill_search.",
       idx_veille: "Articles de veille enregistrés par l'agent (whoosh_veille_add).",
       backend: "Le modèle de vision se règle dans {where} : Hermes, serveur MCP (ex. moondream) ou API compatible OpenAI.",
@@ -1118,9 +1142,65 @@
                 h("div", { className: "text-lg font-semibold" }, count(x[1])),
                 h("div", { className: "text-xs text-muted-foreground" }, T("{0} (documents)", x[0])));
             })) : h("div", { className: "text-sm" }, T("Chargement…")),
+          data && data.memory ? h(MemoryDetail, { detail: data.memory, onChange: load }) : null,
           recent.length ? recent.map(function (j) { return h(ProgressRow, { key: j.job, job: j }); })
             : data ? h("div", { className: "text-xs text-muted-foreground" }, T("Aucune indexation récente.")) : null,
           data && data.codemode ? h(CodemodeLine, { status: data.codemode, onChange: load }) : null));
+    }
+
+    function fmtBytes(n) {
+      if (n === null || n === undefined) return "—";
+      if (n < 1024) return T("{0} o", n);
+      if (n < 1024 * 1024) return T("{0} Ko", (n / 1024).toFixed(1));
+      if (n < 1024 * 1024 * 1024) return T("{0} Mo", (n / 1024 / 1024).toFixed(1));
+      return T("{0} Go", (n / 1024 / 1024 / 1024).toFixed(2));
+    }
+
+    // Détail de l'index « mémoire » et état de MEMORY.md / USER.md (mémoire intégrée de Hermes).
+    function MemoryDetail(props) {
+      var d = props.detail, ix = d.index || {}, files = d.files || {};
+      function cnt(v) { return v === null || v === undefined ? "—" : String(v); }
+      var _m = useState(""), msg = _m[0], setMsg = _m[1];
+      var _b = useState(false), busy = _b[0], setBusy = _b[1];
+      function resync() {
+        setBusy(true); setMsg("");
+        api("/memory/sync", "POST", {})
+          .then(function (r) {
+            setMsg(T("{0} ajoutée(s), {1} archivée(s), {2} inchangée(s).", r.added, r.archived + (r.removed || 0), r.unchanged));
+            props.onChange();
+          })
+          .catch(function (e) { setMsg(errText(e)); })
+          .then(function () { setBusy(false); });
+      }
+      function fileLine(target) {
+        var f = files[target];
+        if (!f) return "—";
+        if (!f.exists) return T("absent");
+        var pct = f.limit ? Math.round(100 * f.chars / f.limit) : 0;
+        return T("{0} entrée(s) · {1} / {2} caractères ({3} %)", f.entries, f.chars, f.limit, pct);
+      }
+      var mem = ix.memory || {}, arch = ix.archives || {};
+      var rows = [
+        [files.memory ? files.memory.file : "MEMORY.md", fileLine("memory"), null],
+        [files.user ? files.user.file : "USER.md", fileLine("user"), null],
+        [T("Dans l'index : entrées actives"), T("{0} (MEMORY.md) · {1} (USER.md)", cnt(mem.memory), cnt(mem.user)), null],
+        [T("Entrées archivées"), d.archive ? T("{0} (MEMORY.md) · {1} (USER.md)", cnt(arch.memory), cnt(arch.user)) : T("désactivé (effacées)"), HELP.memory_archives],
+        [T("Tours de conversation"), cnt(ix.conversations), null],
+        [T("Notes de l'agent"), cnt(ix.notes), null],
+        [T("Total de l'index"), T("{0} documents · {1} sur le disque", cnt(ix.documents), fmtBytes(ix.disk_bytes)), null]
+      ];
+      return h("div", { className: "flex flex-col gap-2 rounded-md border border-border p-3" },
+        h("div", { className: "flex flex-wrap items-center justify-between gap-2" },
+          h("div", { className: "flex items-center text-sm font-medium" }, T("Mémoire Hermes et index de mémoire"), h(Help, { text: HELP.memory_detail })),
+          h(Btn, { help: HELP.memory_sync, onClick: resync, disabled: busy }, busy ? T("Synchronisation…") : T("Resynchroniser MEMORY.md / USER.md"))),
+        h("div", { className: "grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" },
+          rows.map(function (r) {
+            return [
+              h("div", { key: r[0] + ":l", className: "flex items-center text-muted-foreground" }, r[0], r[2] ? h(Help, { text: r[2] }) : null),
+              h("div", { key: r[0] + ":v" }, r[1])
+            ];
+          })),
+        msg ? h("div", { className: "text-xs text-muted-foreground" }, msg) : null);
     }
 
     function CodemodeLine(props) {

@@ -137,18 +137,91 @@ def test_no_writes_outside_primary_context(plugin, tmp_path, agent_context):
 
 
 def test_memory_write_add_replace_remove(provider):
+    """Une entrée retirée de MEMORY.md / USER.md est archivée, pas effacée (défaut)."""
     provider.on_memory_write("add", "user", "Préfère le français")
     provider.on_memory_write(
         "replace", "user", "Préfère le français et les réponses courtes",
         {"previous_content": "Préfère le français"},
     )
     provider.on_session_end([])
-    assert _call(provider, "whoosh_stats")["by_type"] == {"memory": 1}
+    assert _call(provider, "whoosh_stats")["by_type"] == {"memory": 1, "memory_archive": 1}
     provider.on_memory_write(
         "remove", "user", "", {"previous_content": "Préfère le français et les réponses courtes"}
     )
     provider.on_session_end([])
-    assert _call(provider, "whoosh_stats")["documents"] == 0
+    assert _call(provider, "whoosh_stats")["by_type"] == {"memory_archive": 2}
+    hits = _call(provider, "whoosh_search", query="réponses courtes")["results"]
+    assert hits and hits[0]["doc_id"].startswith("memory:user:")
+    # L'oubli explicite efface vraiment.
+    assert _call(provider, "whoosh_forget", id=hits[0]["doc_id"]) == {"removed": 1}
+
+
+def test_memory_write_without_archive(plugin, tmp_path):
+    data = tmp_path / "whoosh-memory"
+    data.mkdir()
+    (data / "config.json").write_text('{"memory_archive": false}', encoding="utf-8")
+    p = plugin.WhooshMemoryProvider()
+    p.initialize("s", hermes_home=str(tmp_path), platform="cli", agent_context="primary")
+    p.on_memory_write("add", "memory", "Le NAS est un Synology")
+    p.on_memory_write("remove", "memory", "", {"previous_content": "Le NAS est un Synology"})
+    p.on_session_end([])
+    assert _call(p, "whoosh_stats")["documents"] == 0
+    p.shutdown()
+
+
+def _write_memories(home, memory, user=None):
+    folder = home / "memories"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "MEMORY.md").write_text("\n§\n".join(memory), encoding="utf-8")
+    if user is not None:
+        (folder / "USER.md").write_text("\n§\n".join(user), encoding="utf-8")
+
+
+def test_builtin_memory_imported_at_startup(plugin, tmp_path):
+    """Entrées écrites avant le plugin (ou à la main) : indexées au démarrage, sans doublon."""
+    _write_memories(tmp_path, ["Le NAS est un Synology", "Lina tourne sur la VM Oracle"],
+                    ["Préfère le français"])
+    p = plugin.WhooshMemoryProvider()
+    p.initialize("s", hermes_home=str(tmp_path), platform="cli", agent_context="primary")
+    p.on_session_end([])
+    assert _call(p, "whoosh_stats")["by_type"] == {"memory": 3}
+    # Une écriture de l'outil memory sur une entrée déjà importée ne crée pas de doublon.
+    p.on_memory_write("add", "memory", "Le NAS est un Synology")
+    p.on_session_end([])
+    assert _call(p, "whoosh_stats")["documents"] == 3
+    # Entrée retirée du fichier à la main : archivée au prochain passage.
+    _write_memories(tmp_path, ["Lina tourne sur la VM Oracle"])
+    with p._index_lock:
+        result = p._sync_builtin_memory()
+    assert result["archived"] == 1 and result["unchanged"] == 2
+    assert _call(p, "whoosh_stats")["by_type"] == {"memory": 2, "memory_archive": 1}
+    p.shutdown()
+
+
+def test_builtin_memory_unreadable_file_archives_nothing(plugin, tmp_path):
+    _write_memories(tmp_path, ["Le NAS est un Synology"])
+    p = plugin.WhooshMemoryProvider()
+    p.initialize("s", hermes_home=str(tmp_path), platform="cli", agent_context="primary")
+    p.on_session_end([])
+    (tmp_path / "memories" / "MEMORY.md").unlink()
+    with p._index_lock:
+        result = p._sync_builtin_memory()
+    assert result["archived"] == 0 and result["files"]["memory"]["ok"] is False
+    assert _call(p, "whoosh_stats")["by_type"] == {"memory": 1}
+    p.shutdown()
+
+
+def test_archives_weigh_less_in_recall(plugin):
+    from types import SimpleNamespace
+
+    provider_mod = __import__(type(plugin.WhooshMemoryProvider()).__module__, fromlist=["_"])
+    hits = [
+        SimpleNamespace(path="memory-archive:memory", score=1.0),
+        SimpleNamespace(path="memory:memory", score=0.8),
+    ]
+    ranked = provider_mod._weigh_archives(hits, 0.5)
+    assert [h.path for h in ranked] == ["memory:memory", "memory-archive:memory"]
+    assert [h.path for h in provider_mod._weigh_archives(hits, 1.0)] == [h.path for h in hits]
 
 
 def test_tools_round_trip(provider):
