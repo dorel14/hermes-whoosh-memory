@@ -62,7 +62,8 @@ equipment…). Every kind can have a **schema** of extra fields, on top of its b
   ready-made templates (contacts, reading list, recipes, equipment, meeting notes, tech watch,
   memories) and the user's saved ones. Create from one with `template="builtin:contacts"` (schema
   omitted), adapting it if asked. When the user is happy with a schema, offer to keep it:
-  `action="save_template", name=<collection>, title="..."` (shared by every agent).
+  `action="save_template", name=<collection>, title="..."` (kept for this agent; `scope="shared"`
+  offers it to every agent, admin only and when the user turned template sharing on).
 - `action="list"` shows each collection's `fields`: read them before adding or filtering.
 - Filter with `where`: `whoosh_collection_search(collections=["books"], where={"status": "done",
   "read_on": "2026-11"})` (`query` optional).

@@ -273,11 +273,9 @@
     "séparées par des virgules": "separated by commas",
     "un objet JSON est attendu": "a JSON object is expected",
     "Description du modèle (facultatif)": "Template description (optional)",
-    "Enregistre les champs ci-dessus (et la consigne pour des photos) comme modèle réutilisable. Les modèles enregistrés sont partagés entre tous les agents de cette installation Hermes.": "Saves the fields above (and the instructions, for photos) as a reusable template. Saved templates are shared by every agent of this Hermes installation.",
     "Enregistrer comme modèle…": "Save as template…",
     "Enregistrer le modèle": "Save template",
     "Modèle supprimé.": "Template deleted.",
-    "Modèle « {0} » enregistré : il est proposé pour les prochaines collections, dans tous les agents.": "Template \"{0}\" saved: it is offered for the next collections, in every agent.",
     "Mon modèle : {0}": "My template: {0}",
     "Ne pas enregistrer de modèle.": "Do not save a template.",
     "Partir d'un modèle": "Start from a template",
@@ -287,7 +285,12 @@
     "Supprimer le modèle « {0} » ? Les collections déjà créées ne changent pas.": "Delete the template \"{0}\"? Collections already created do not change.",
     "Titre du modèle": "Template title",
     "ex. Ma bibliothèque": "e.g. My library",
-    "à quoi il sert": "what it is for"
+    "à quoi il sert": "what it is for",
+    "Enregistre les champs ci-dessus (et la consigne pour des photos) comme modèle réutilisable par cet agent. Si le partage des modèles est activé dans la configuration, tu peux aussi le proposer à tous les agents de l'installation.": "Saves the fields above (and the instructions, for photos) as a template this agent can reuse. If template sharing is on in the configuration, you can also offer it to every agent of the installation.",
+    "Modèle partagé : {0}": "Shared template: {0}",
+    "Modèle « {0} » enregistré : il est proposé pour les prochaines collections de cet agent.": "Template \"{0}\" saved: it is offered for this agent's next collections.",
+    "Modèle « {0} » enregistré : il est proposé à tous les agents qui partagent les modèles.": "Template \"{0}\" saved: it is offered to every agent that shares templates.",
+    "Partager avec tous les agents de l'installation": "Share with every agent of the installation"
   };
 
   // Interface whoosh-memory partagée entre l'onglet de l'ancien dashboard (dashboard/dist/index.js)
@@ -405,7 +408,7 @@
       schema_json: "Le même schéma en JSON, pour copier, coller ou écrire à la main. Une fiche d'exemple est aussi acceptée : « a / b / c » devient une liste de choix, une liste des mots-clés, un autre texte un champ libre.",
       schema_reset: "Remplacer les champs par le schéma proposé pour ce type.",
       template: "Point de départ du schéma : le schéma proposé, un modèle fourni par le plugin ou un modèle que tu as enregistré. Les champs restent modifiables ensuite ; le modèle n'est qu'une copie.",
-      template_save: "Enregistre les champs ci-dessus (et la consigne pour des photos) comme modèle réutilisable. Les modèles enregistrés sont partagés entre tous les agents de cette installation Hermes.",
+      template_save: "Enregistre les champs ci-dessus (et la consigne pour des photos) comme modèle réutilisable par cet agent. Si le partage des modèles est activé dans la configuration, tu peux aussi le proposer à tous les agents de l'installation.",
       template_delete: "Supprime ce modèle enregistré. Les collections déjà créées avec lui ne changent pas.",
       prompt: "Texte ajouté à la consigne envoyée au modèle de vision : qui est sur les photos, langue, style, ce qu'il faut ignorer. Pour un serveur MCP, il faut aussi renseigner « Argument consigne de l'outil » dans les réglages, sinon la consigne n'est pas transmise.",
       prompt_mode: "« Ajoutée » : ta consigne puis la liste des champs à remplir en JSON (modèles capables : Hermes, API OpenAI). « Seule » : ta consigne est envoyée telle quelle ; la réponse libre va dans le champ « description… » (petits modèles comme moondream).",
@@ -781,7 +784,8 @@
       var list = (props.templates || []).filter(function (t) { return t.kind === props.kind; });
       var current = list.filter(function (t) { return t.id === props.value; })[0] || null;
       function label(t) {
-        return t.source === "user" ? T("Mon modèle : {0}", t.title) : t.title;
+        if (t.source !== "user") return t.title;
+        return t.scope === "shared" ? T("Modèle partagé : {0}", t.title) : T("Mon modèle : {0}", t.title);
       }
       return h(Field, { label: T("Partir d'un modèle"), help: HELP.template,
         hint: current && current.description ? current.description : null },
@@ -803,13 +807,14 @@
       var _t = useState(""), title = _t[0], setTitle = _t[1];
       var _d = useState(""), desc = _d[0], setDesc = _d[1];
       var _b = useState(false), busy = _b[0], setBusy = _b[1];
+      var _s = useState(false), shared = _s[0], setShared = _s[1];
       if (!open) {
         return h("div", null, h(Btn, { help: HELP.template_save, onClick: function () { setOpen(true); } },
           T("Enregistrer comme modèle…")));
       }
       function save() {
         setBusy(true);
-        props.onSave(title, desc).then(function (ok) {
+        props.onSave(title, desc, shared ? "shared" : "profile").then(function (ok) {
           setBusy(false);
           if (ok) { setOpen(false); setTitle(""); setDesc(""); }
         });
@@ -822,6 +827,9 @@
           h(Field, { label: T("Description du modèle (facultatif)") },
             h("input", { className: inputCls, value: desc, placeholder: T("à quoi il sert"),
               onChange: function (e) { setDesc(e.target.value); } }))),
+        props.canShare ? h("label", { className: "flex items-center gap-2 text-sm" },
+          h("input", { type: "checkbox", checked: shared, onChange: function (e) { setShared(e.target.checked); } }),
+          T("Partager avec tous les agents de l'installation")) : null,
         h("div", { className: "flex justify-end gap-2" },
           h(Btn, { help: T("Ne pas enregistrer de modèle."), onClick: function () { setOpen(false); } }, T("Annuler")),
           h(Btn, { help: HELP.template_save, disabled: busy || !title.trim(), onClick: save },
@@ -978,7 +986,7 @@
                 : T("Les champs existants gardent leur nom et leur type ; un champ ajouté s'applique aux prochains enregistrements."))
               : T("Ajouter un champ est possible ensuite ; changer le type d'un champ existant ne l'est pas.")
           }),
-          h(SaveTemplate, { onSave: function (title, desc) {
+          h(SaveTemplate, { canShare: props.templatesShared, onSave: function (title, desc, scope) {
             var rows = f.rows;
             if (f.json !== null && f.json !== undefined) {
               try { rows = rowsFromJson(JSON.parse(f.json)); } catch (e) {
@@ -986,10 +994,12 @@
               }
             }
             return api("/templates", "POST", { title: title, description: desc, kind: f.kind, schema: fromRows(rows),
-              prompt: f.kind === "photos" ? f.prompt : "" })
+              prompt: f.kind === "photos" ? f.prompt : "", scope: scope })
               .then(function (t) {
                 set(Object.assign({}, f, { template: t.id }));
-                props.onMessage(T("Modèle « {0} » enregistré : il est proposé pour les prochaines collections, dans tous les agents.", t.title));
+                props.onMessage(t.scope === "shared"
+                  ? T("Modèle « {0} » enregistré : il est proposé à tous les agents qui partagent les modèles.", t.title)
+                  : T("Modèle « {0} » enregistré : il est proposé pour les prochaines collections de cet agent.", t.title));
                 return true;
               })
               .catch(function (e) { props.onError(errText(e)); return false; });
@@ -1452,7 +1462,7 @@
           // saisie du nom remonterait le champ à chaque lettre (perte du focus).
           key: form.mode === "edit" ? "edit:" + form.name : "create",
           form: form, setForm: setForm,
-          veilleFields: data && data.veille_fields, types: types, templates: data && data.templates,
+          veilleFields: data && data.veille_fields, types: types, templates: data && data.templates, templatesShared: !!(data && data.templates_shared),
           onMessage: flash,
           onDone: function (msg) { setForm(emptyForm(types)); flash(msg); },
           onError: fail,

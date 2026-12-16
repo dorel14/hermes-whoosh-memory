@@ -934,7 +934,7 @@ class WhooshMemoryProvider(MemoryProvider):
                     "kinds, their base fields and default schema; templates: ready-made and "
                     "saved schema templates (kind filters), create with template=<id> to use "
                     "one; save_template: save the schema of collection name (or schema + kind) "
-                    "as a template shared by every agent, with title; delete_template: remove a "
+                    "as a template of this agent, with title; delete_template: remove a "
                     "saved template (admin); list: collections, state and "
                     "schema; create / update: set name, description, source folders, filters, "
                     "schema; index: (re)index the sources; drop: delete (confirm = name). Every "
@@ -980,6 +980,12 @@ class WhooshMemoryProvider(MemoryProvider):
                         "title": {
                             "type": "string",
                             "description": "save_template: template title.",
+                        },
+                        "scope": {
+                            "type": "string",
+                            "enum": ["profile", "shared"],
+                            "description": "save_template: profile (default, this agent "
+                            "only) or shared (every agent; admin, when templates_shared is on).",
                         },
                         "photo_schema": {
                             "type": "object",
@@ -1491,7 +1497,8 @@ class WhooshMemoryProvider(MemoryProvider):
 
         assert self._collections is not None
         lang = i18n.hermes_language(self._hermes_home)
-        templates = Templates(self._hermes_home)
+        templates = Templates(self._hermes_home,
+                              shared=bool(self._config.get("templates_shared", False)))
         try:
             if action == "templates":
                 kind = str(args.get("kind") or "").strip().lower()
@@ -1510,6 +1517,10 @@ class WhooshMemoryProvider(MemoryProvider):
             if action == "save_template":
                 if not self._can_manage_collections():
                     return {"error": "réservé à un admin ou à un agent autorisé"}
+                scope = str(args.get("scope") or "profile").strip().lower()
+                if scope == "shared" and not self._is_admin():
+                    # Gérer les collections de ce profil ne permet pas d'en fournir aux autres.
+                    return {"error": "modèle partagé : réservé à un admin"}
                 schema, kind = args.get("schema"), str(args.get("kind") or "").strip().lower()
                 prompt = str(args.get("prompt") or "")
                 if name:
@@ -1522,7 +1533,7 @@ class WhooshMemoryProvider(MemoryProvider):
                     title=str(args.get("title") or ""), kind=kind, schema=schema,
                     description=str(args.get("description") or ""), prompt=prompt,
                     template_id=str(args.get("template") or ""),
-                    created_by=self._turn_author_id or self._platform,
+                    created_by=self._turn_author_id or self._platform, scope=scope,
                 )
             if not self._is_admin():
                 return {"error": "suppression réservée à un admin"}
@@ -1749,6 +1760,15 @@ class WhooshMemoryProvider(MemoryProvider):
                 "label": "Contextes d'agent autorisés à gérer les collections",
                 "description": "Contextes d'agent qui gèrent les collections (hors suppression).",
                 "default": "cron,subagent",
+            },
+            {
+                "key": "templates_shared",
+                "label": "Partager les modèles de schéma entre les agents",
+                "description": "Désactivé : les modèles enregistrés restent propres à cet agent. "
+                "Activé : un admin peut aussi enregistrer des modèles communs à tous les agents "
+                "de l'installation, visibles par ceux qui ont activé ce réglage.",
+                "type": "boolean",
+                "default": False,
             },
             {
                 "key": "collections_allowed_roots",

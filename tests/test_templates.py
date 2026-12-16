@@ -45,16 +45,53 @@ def test_save_get_delete(tmp_path):
         tpl.get("mes-vins-preferes")
 
 
-def test_saved_templates_are_shared_between_profiles(tmp_path, monkeypatch):
+def test_saved_templates_stay_in_the_profile_unless_shared(tmp_path, monkeypatch):
+    """Par défaut, un modèle enregistré reste dans le profil qui l'a créé ; le partage entre
+    profils est un choix explicite (templates_shared)."""
     root = tmp_path / "hermes"
     fake = types.ModuleType("hermes_constants")
     fake.get_default_hermes_root = lambda home=None: root
     monkeypatch.setitem(sys.modules, "hermes_constants", fake)
-    Templates(root / "profiles" / "lina").save(title="Tenues", kind="records",
-                                               schema={"couleur": "texte"})
-    other = Templates(root / "profiles" / "pro")
-    assert other.get("tenues")["title"] == "Tenues"
-    assert (root / "whoosh-memory" / "templates.json").exists()
+    lina, pro = root / "profiles" / "lina", root / "profiles" / "pro"
+
+    Templates(lina).save(title="Tenues", kind="records", schema={"couleur": "texte"})
+    assert (lina / "whoosh-memory" / "templates.json").exists()
+    assert not (root / "whoosh-memory").exists()
+    with pytest.raises(TemplateError, match="inconnu"):
+        Templates(pro).get("tenues")
+    with pytest.raises(TemplateError, match="désactivé"):
+        Templates(lina).save(title="Commun", kind="records", schema={"a": "x"}, scope="shared")
+
+    saved = Templates(lina, shared=True).save(title="Commun", kind="records",
+                                              schema={"a": "x"}, scope="shared")
+    assert saved["id"] == "shared:commun"
+    assert (root / "whoosh-memory" / "shared-templates.json").exists()
+    assert Templates(pro, shared=True).get("shared:commun")["scope"] == "shared"
+    with pytest.raises(TemplateError, match="inconnu"):  # option désactivée : fichier ignoré
+        Templates(pro).get("shared:commun")
+    with pytest.raises(TemplateError, match="désactivé"):
+        Templates(pro).delete("shared:commun")
+    assert Templates(pro, shared=True).delete("shared:commun") == {"deleted": "shared:commun"}
+
+
+def test_authorized_agent_cannot_share_templates(tmp_path):
+    """Un agent autorisé à gérer les collections (cron) n'enregistre que dans son profil."""
+    from whoosh_memory.provider import WhooshMemoryProvider
+
+    cron = WhooshMemoryProvider()
+    cron.initialize("c", hermes_home=str(tmp_path), platform="cron", agent_context="cron")
+    cron._config["templates_shared"] = True
+
+    def call(tool, **args):
+        return json.loads(cron.handle_tool_call(tool, args))
+
+    refused = call("whoosh_collections", action="save_template", title="X", kind="records",
+                   schema={"a": "x"}, scope="shared")
+    assert "admin" in refused["error"]
+    own = call("whoosh_collections", action="save_template", title="Mes tenues", kind="records",
+               schema={"a": "x"})
+    assert own["scope"] == "profile" and own["id"] == "mes-tenues"
+    cron.shutdown()
 
 
 def test_agent_tools(tmp_path):

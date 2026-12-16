@@ -258,8 +258,15 @@ whoosh_collection_search(collections=["lectures"], where={"statut": "lu", "lu_le
   photos souvenirs) et les modèles enregistrés ; `action="create", template="lectures"` part d'un
   modèle ; `action="save_template", name=<collection>, title=…` enregistre le schéma d'une collection
   (ou `schema` + `kind`) ; `delete_template` (admin) en retire un. Les modèles enregistrés sont
-  **partagés entre tous les agents** de l'installation (`<racine Hermes>/whoosh-memory/templates.json`) ;
-  ce sont des copies : les modifier ne change pas les collections existantes.
+  **propres à l'agent** (`<profil>/whoosh-memory/templates.json`) : gérer les collections d'un profil ne
+  permet pas de fournir des modèles aux autres. Ce sont des copies : les modifier ne change pas les
+  collections existantes.
+- **Partage entre agents, sur option** (`templates_shared`, désactivé par défaut). Activé, un **admin** peut
+  enregistrer un modèle commun (`scope="shared"`, case « Partager avec tous les agents » dans la page),
+  rangé dans `<racine Hermes>/whoosh-memory/shared-templates.json` et identifié `shared:<nom>` ; il n'est
+  proposé qu'aux agents qui ont aussi activé l'option. Un agent autorisé non admin (cron, sous-agent)
+  n'enregistre que dans son profil. *Mise à jour depuis la v0.16 : les modèles enregistrés alors dans
+  `<racine Hermes>/whoosh-memory/templates.json` restent ceux du profil principal.*
 - **Dans la page Whoosh Memory**, un assistant remplace le JSON : une ligne par champ (nom en clair, type,
   indication, valeurs possibles, obligatoire), boutons pour ajouter, déplacer, retirer, revenir au schéma
   proposé, et un mode avancé qui montre le JSON. « Partir d'un modèle » charge un modèle de la galerie

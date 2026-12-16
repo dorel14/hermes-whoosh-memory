@@ -306,3 +306,7 @@ def test_schema_templates(client):
     assert bad.status_code == 400
     assert client.delete(base + "/templates/builtin:contacts").status_code == 400
     assert client.delete(base + "/templates/tenues").json() == {"deleted": "tenues"}
+    shared = client.post(base + "/templates", json={  # partage désactivé par défaut
+        "title": "Commun", "kind": "records", "scope": "shared", "schema": {"a": "x"}})
+    assert shared.status_code == 400 and "templates_shared" in shared.json()["detail"]
+    assert client.get(base + "/collections").json()["templates_shared"] is False

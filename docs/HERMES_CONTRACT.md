@@ -353,9 +353,11 @@ configuration, lue par `hermes_cli.config.load_config_readonly()` (API publique)
   (`conditions` dans les résultats de `whoosh_skill_search`). Les règles sont gardées dans le
   manifeste de l'index (`visibility`), relu une fois s'il vient d'une version antérieure.
 
-## 20. Racine partagée entre profils (modèles de schéma)
+## 20. Racine partagée entre profils (modèles de schéma, sur option)
 
 - `hermes_constants.get_default_hermes_root(home=...)` : racine de l'installation pour un dossier de
-  profil (`<racine>/profiles/<nom>` → `<racine>`). Les modèles de schéma enregistrés y sont rangés
-  (`<racine>/whoosh-memory/templates.json`) pour être proposés dans tous les profils. Import à la
-  demande ; si l'import échoue, repli sur le dossier du profil (modèles propres à l'agent).
+  profil (`<racine>/profiles/<nom>` → `<racine>`). Utilisée **seulement si `templates_shared` est
+  actif** : les modèles partagés y sont rangés (`<racine>/whoosh-memory/shared-templates.json`).
+  Par défaut, les modèles enregistrés restent dans le dossier du profil actif
+  (`<profil>/whoosh-memory/templates.json`). Import à la demande ; si l'import échoue, repli sur le
+  dossier du profil.

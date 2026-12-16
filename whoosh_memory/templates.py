@@ -5,10 +5,15 @@ Un modèle = un type de collection (``kind``), un titre, une description, un sch
 
 - **Galerie** : quelques modèles prêts à l'emploi, en français et en anglais (identifiant
   ``builtin:<nom>``), en plus du schéma proposé pour chaque type (:mod:`collection_types`).
-- **Modèles enregistrés** : partagés entre tous les agents (profils) d'une installation Hermes,
-  dans ``<racine Hermes>/whoosh-memory/templates.json`` (racine donnée par
-  ``hermes_constants.get_default_hermes_root``, sinon le dossier du profil). Un modèle enregistré
-  est une copie : le modifier ne change pas les collections déjà créées.
+- **Modèles enregistrés** : propres à l'agent (profil) actif, dans
+  ``<profil>/whoosh-memory/templates.json``. Gérer les collections d'un profil ne donne pas le
+  droit de fournir des modèles aux autres profils.
+- **Modèles partagés** (sur option, ``templates_shared``) : en plus, un fichier commun à tous les
+  profils, ``<racine Hermes>/whoosh-memory/shared-templates.json`` (racine donnée par
+  ``hermes_constants.get_default_hermes_root``) ; identifiants ``shared:<nom>``. Désactivé, ce
+  fichier n'est ni lu ni écrit.
+
+Un modèle enregistré est une copie : le modifier ne change pas les collections déjà créées.
 """
 
 from __future__ import annotations
@@ -27,9 +32,11 @@ from .photo_schema import SchemaError, fold, normalize_schema
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["TemplateError", "Templates", "BUILTIN_PREFIX"]
+__all__ = ["TemplateError", "Templates", "BUILTIN_PREFIX", "SHARED_PREFIX"]
 
 BUILTIN_PREFIX = "builtin:"
+SHARED_PREFIX = "shared:"
+SCOPES = ("profile", "shared")
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,39}$")
 _LOCK = threading.Lock()
 MAX_TEMPLATES = 200
@@ -226,7 +233,7 @@ def _lang(lang: str) -> str:
 
 
 def shared_root(hermes_home: Path) -> Path:
-    """Dossier partagé par tous les profils : racine Hermes, sinon le dossier du profil."""
+    """Dossier commun à tous les profils : racine Hermes, sinon le dossier du profil."""
     try:
         from hermes_constants import get_default_hermes_root
 
@@ -252,33 +259,54 @@ def _validate(kind: str, schema: Any) -> list[dict[str, Any]]:
 
 
 class Templates:
-    """Galerie + modèles enregistrés (fichier partagé entre les profils)."""
+    """Galerie + modèles enregistrés du profil (+ modèles partagés si ``shared``)."""
 
-    def __init__(self, hermes_home: Path, *, path: Optional[Path] = None) -> None:
-        self.path = Path(path) if path else shared_root(hermes_home) / "whoosh-memory" / \
-            "templates.json"
+    def __init__(self, hermes_home: Path, *, shared: bool = False,
+                 path: Optional[Path] = None, shared_path: Optional[Path] = None) -> None:
+        """``shared`` : option ``templates_shared`` ; sans elle, le fichier commun n'est ni lu
+        ni écrit."""
+        self.path = Path(path) if path else Path(hermes_home) / "whoosh-memory" / "templates.json"
+        self.shared = bool(shared)
+        self.shared_path = Path(shared_path) if shared_path else \
+            shared_root(Path(hermes_home)) / "whoosh-memory" / "shared-templates.json"
 
     # -- stockage --
 
-    def _load(self) -> dict[str, dict[str, Any]]:
+    def _file(self, scope: str) -> Path:
+        return self.shared_path if scope == "shared" else self.path
+
+    def _load(self, scope: str = "profile") -> dict[str, dict[str, Any]]:
+        if scope == "shared" and not self.shared:
+            return {}
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
+            data = json.loads(self._file(scope).read_text(encoding="utf-8"))
             return data if isinstance(data, dict) else {}
         except (OSError, ValueError):
             return {}
 
-    def _save(self, data: dict[str, dict[str, Any]]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".json.tmp")
+    def _save(self, data: dict[str, dict[str, Any]], scope: str = "profile") -> None:
+        path = self._file(scope)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(self.path)
+        tmp.replace(path)
+
+    def _check_scope(self, scope: str) -> str:
+        scope = scope or "profile"
+        if scope not in SCOPES:
+            raise TemplateError(f"scope inconnu : {scope!r} (profile, shared)")
+        if scope == "shared" and not self.shared:
+            raise TemplateError("le partage des modèles entre agents est désactivé (réglage "
+                                "templates_shared)")
+        return scope
 
     # -- lecture --
 
     def list(self, lang: str = "fr", kind: str = "") -> list[dict[str, Any]]:
         """Modèles d'un type (tous sinon) : schéma proposé, galerie, puis modèles enregistrés.
         Chaque entrée : ``{id, kind, title, description, schema, prompt?, source}`` avec
-        ``source`` = ``default`` | ``builtin`` | ``user``."""
+        ``source`` = ``default`` | ``builtin`` | ``user`` et, pour un modèle enregistré, ``scope``
+        = ``profile`` | ``shared``."""
         lang = _lang(lang)
         out: list[dict[str, Any]] = []
         for k in collection_types.KINDS:
@@ -301,11 +329,14 @@ class Templates:
             if text.get("prompt"):
                 entry["prompt"] = text["prompt"]
             out.append(entry)
-        user = sorted(self._load().items(), key=lambda kv: fold(kv[1].get("title") or kv[0]))
-        for tid, item in user:
-            if kind and item.get("kind") != kind:
-                continue
-            out.append({"id": tid, "source": "user", **copy.deepcopy(item)})
+        for scope, prefix in (("profile", ""), ("shared", SHARED_PREFIX)):
+            user = sorted(self._load(scope).items(),
+                          key=lambda kv: fold(kv[1].get("title") or kv[0]))
+            for tid, item in user:
+                if kind and item.get("kind") != kind:
+                    continue
+                out.append({**copy.deepcopy(item), "id": prefix + tid, "source": "user",
+                            "scope": scope})
         return out
 
     def get(self, template_id: str, lang: str = "fr") -> dict[str, Any]:
@@ -319,12 +350,17 @@ class Templates:
     # -- écriture --
 
     def save(self, *, title: str, kind: str, schema: Any, description: str = "",
-             prompt: str = "", template_id: str = "", created_by: str = "") -> dict[str, Any]:
-        """Crée ou remplace un modèle enregistré ; l'identifiant est déduit du titre."""
+             prompt: str = "", template_id: str = "", created_by: str = "",
+             scope: str = "profile") -> dict[str, Any]:
+        """Crée ou remplace un modèle enregistré ; l'identifiant est déduit du titre.
+        ``scope="shared"`` : fichier commun aux profils, seulement si l'option est active."""
+        scope = self._check_scope(scope)
         title = (title or "").strip()
         if not title:
             raise TemplateError("title est obligatoire")
         tid = (template_id or fold(title).replace(" ", "-")).strip().lower()
+        if tid.startswith(SHARED_PREFIX):
+            tid = tid[len(SHARED_PREFIX):]
         tid = re.sub(r"[^a-z0-9_-]+", "-", tid).strip("-")[:40]
         if tid.startswith(BUILTIN_PREFIX.rstrip(":")) or not _ID_RE.match(tid):
             raise TemplateError("identifiant de modèle invalide : 2 à 40 caractères, minuscules, "
@@ -339,21 +375,25 @@ class Templates:
         if created_by:
             entry["created_by"] = created_by
         with _LOCK:
-            data = self._load()
+            data = self._load(scope)
             if tid not in data and len(data) >= MAX_TEMPLATES:
                 raise TemplateError(f"trop de modèles enregistrés ({MAX_TEMPLATES} au plus)")
             data[tid] = entry
-            self._save(data)
-        return {"id": tid, "source": "user", **entry}
+            self._save(data, scope)
+        prefix = SHARED_PREFIX if scope == "shared" else ""
+        return {**entry, "id": prefix + tid, "source": "user", "scope": scope}
 
     def delete(self, template_id: str) -> dict[str, Any]:
         tid = str(template_id or "").strip()
         if tid.startswith(BUILTIN_PREFIX):
             raise TemplateError("les modèles fournis par le plugin ne se suppriment pas")
+        scope = "shared" if tid.startswith(SHARED_PREFIX) else "profile"
+        self._check_scope(scope)
+        key = tid[len(SHARED_PREFIX):] if scope == "shared" else tid
         with _LOCK:
-            data = self._load()
-            if tid not in data:
+            data = self._load(scope)
+            if key not in data:
                 raise TemplateError(f"modèle enregistré inconnu : {tid!r}")
-            data.pop(tid)
-            self._save(data)
+            data.pop(key)
+            self._save(data, scope)
         return {"deleted": tid}
