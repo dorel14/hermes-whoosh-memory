@@ -25,13 +25,17 @@ jobs:
           pip install "whoosh-ng>=5.4,<6" "mcp>=1.24,<3" uvicorn pyyaml pytest ruff "fastapi==0.165.0" "opentelemetry-api==1.45.2" httpx  # versions alignées sur Hermes
 
       # Les tests du fournisseur tournent contre le VRAI contrat Hermes :
-      # agent/memory_provider.py n'utilise que la bibliothèque standard.
+      # agent/memory_provider.py et hermes_scope.py (qu'il importe depuis décembre 2026)
+      # n'utilisent que la bibliothèque standard. Nouvelles tentatives : raw.githubusercontent.com
+      # répond parfois 429.
       - name: Fetch Hermes MemoryProvider contract
         run: |
           mkdir -p .hermes-contract/agent
           touch .hermes-contract/agent/__init__.py
-          curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/agent/memory_provider.py \
-            -o .hermes-contract/agent/memory_provider.py
+          base=https://raw.githubusercontent.com/NousResearch/hermes-agent/main
+          for f in agent/memory_provider.py hermes_scope.py; do
+            curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors "$base/$f" -o ".hermes-contract/$f"
+          done
 
       - name: Lint
         run: ruff check __init__.py whoosh_memory/__init__.py whoosh_memory/provider.py whoosh_memory/tools.py whoosh_memory/skills_index.py whoosh_memory/veille_index.py whoosh_memory/collections.py whoosh_memory/collection_types.py whoosh_memory/templates.py whoosh_memory/photo_schema.py whoosh_memory/photo_index.py whoosh_memory/photo_jobs.py whoosh_memory/progress.py whoosh_memory/code_tools.py whoosh_memory/i18n.py whoosh_memory/http.py scripts/check_commits.py scripts/catalog_entry.py scripts/catalog_pr_body.py scripts/build_ui.py whoosh_memory/vision dashboard/plugin_api.py tests/
