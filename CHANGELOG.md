@@ -5,6 +5,14 @@ messages de commit. Les versions antérieures à 0.11.0 sont décrites dans les 
 
 <!-- version list -->
 
+## v0.16.1 (2026-12-16)
+
+### Bug Fixes
+
+- **templates**: Saved templates stay in the active profile, sharing is opt-in
+  ([`62276c4`](https://github.com/dorel14/hermes-whoosh-memory/commit/62276c4e89f8d8c80c83cc4169168bc05f0877cb))
+
+
 ## v0.16.0 (2026-12-14)
 
 ### Bug Fixes
