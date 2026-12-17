@@ -26,6 +26,7 @@ except ImportError as exc:  # whoosh-ng est une dépendance déclarée du plugin
         "Installez-le (ex. `pip install whoosh-ng`) avant d'importer ce module."
     ) from exc
 
+from .embeddings import l2_normalize
 from .schema import TYPE_SESSION_TURN, SCHEMA, get_schema
 
 logger = logging.getLogger("hermes.plugins.whoosh-memory.indexer")
@@ -126,7 +127,7 @@ def index_document(index: WhooshIndex, *, id: str, type: str, source: str,
     if role:
         fields["role"] = str(role)
     if embedding is not None:
-        fields["embedding"] = list(embedding)
+        fields["embedding"] = l2_normalize(embedding)
 
     with index.writer() as writer:
         writer.update_document(**fields)

@@ -209,7 +209,8 @@ def _field_filter(schema: Any, f: PhotoField, value: Any) -> Any:
         for v in items:
             text = str(v).strip()
             full = normalize_date(text) if len(text) >= 10 else ""
-            out.append(Term(key, full) if full else Prefix(key, text))
+            # Filtre : score constant (whoosh-ng 7 classe les préfixes par pertinence).
+            out.append(Term(key, full) if full else Prefix(key, text, constantscore=True))
         return Or(out)
     parser = QueryParser(key, schema)
     return parser.parse(" ".join(str(v) for v in items))

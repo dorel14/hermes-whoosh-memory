@@ -1,0 +1,164 @@
+{
+  "veille": {
+    "kind": "veille",
+    "description": "Veille IA",
+    "sources": [],
+    "extensions": [],
+    "exclude": [],
+    "recall": false,
+    "private": false,
+    "created_by": "cron",
+    "created_at": 1797539243,
+    "last_scan": null,
+    "settings": {
+      "half_life_days": 30.0,
+      "max_age_days": 180.0,
+      "prefetch": false,
+      "prefetch_top_k": 2,
+      "prefetch_days": 30.0,
+      "prefetch_max_chars": 1200
+    }
+  },
+  "lectures": {
+    "kind": "records",
+    "description": "Livres",
+    "sources": [],
+    "extensions": [],
+    "exclude": [],
+    "recall": false,
+    "private": false,
+    "created_by": "cron",
+    "created_at": 1797539243,
+    "last_scan": null,
+    "fields": [
+      {
+        "name": "author",
+        "type": "text",
+        "description": "",
+        "required": true
+      },
+      {
+        "name": "status",
+        "type": "choice",
+        "description": "",
+        "values": [
+          "to read",
+          "reading",
+          "read",
+          "dropped"
+        ]
+      },
+      {
+        "name": "rating",
+        "type": "number",
+        "description": "Rating from 0 to 5."
+      },
+      {
+        "name": "read_on",
+        "type": "date",
+        "description": ""
+      },
+      {
+        "name": "themes",
+        "type": "keywords",
+        "description": ""
+      },
+      {
+        "name": "review",
+        "type": "text",
+        "description": "Review in a few sentences."
+      }
+    ],
+    "schema_hash": "856067feb68dddfd"
+  },
+  "docs": {
+    "kind": "files",
+    "description": "Documents",
+    "sources": [
+      "@HOME@/docs"
+    ],
+    "extensions": [],
+    "exclude": [],
+    "recall": false,
+    "private": false,
+    "created_by": "cron",
+    "created_at": 1797539243,
+    "last_scan": {
+      "files": 1,
+      "indexed": 1,
+      "removed": 0,
+      "errors": 0,
+      "empty": 0,
+      "with_metadata": 1,
+      "seconds": 0.0,
+      "at": 1797539243
+    },
+    "fields": [
+      {
+        "name": "auteur",
+        "type": "text",
+        "description": ""
+      }
+    ],
+    "schema_hash": "3a28080147ffdc49"
+  },
+  "lina": {
+    "kind": "photos",
+    "description": "Photos",
+    "sources": [
+      "@HOME@/photos"
+    ],
+    "extensions": [
+      ".bmp",
+      ".gif",
+      ".heic",
+      ".jpeg",
+      ".jpg",
+      ".png",
+      ".tif",
+      ".tiff",
+      ".webp"
+    ],
+    "exclude": [],
+    "recall": false,
+    "private": false,
+    "created_by": "cron",
+    "created_at": 1797539243,
+    "last_scan": {
+      "files": 2,
+      "indexed": 2,
+      "described": 2,
+      "cached": 0,
+      "errors": 0,
+      "removed": 0,
+      "pending": 0,
+      "seconds": 0.02,
+      "at": 1797539243
+    },
+    "fields": [
+      {
+        "name": "description",
+        "type": "text",
+        "description": ""
+      },
+      {
+        "name": "lieu",
+        "type": "text",
+        "description": ""
+      },
+      {
+        "name": "interieur_exterieur",
+        "type": "choice",
+        "description": "",
+        "values": [
+          "intérieur",
+          "extérieur",
+          "indéterminé"
+        ]
+      }
+    ],
+    "schema_hash": "022575b50e2ab27c",
+    "prompt": "",
+    "prompt_mode": "complete"
+  }
+}

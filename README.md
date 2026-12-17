@@ -48,7 +48,7 @@ hermes plugins install dorel14/hermes-whoosh-memory --enable
 ```
 
 Hermes installe le plugin dans `$HERMES_HOME/plugins/whoosh-memory/`, puis demande l'accord pour
-installer sa dépendance Python (`whoosh-ng>=5.4,<6`, déclarée dans `pyproject.toml`). En mode non
+installer sa dépendance Python (`whoosh-ng>=7.0.1,<8`, déclarée dans `pyproject.toml`). En mode non
 interactif, ajoute `--yes-deps`.
 
 Active-le ensuite comme fournisseur de mémoire (un seul fournisseur externe peut être actif à la fois) :

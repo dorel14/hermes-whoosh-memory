@@ -36,6 +36,7 @@ from .extractors import (
     ExtractedDocument,
     chunk_text,
 )
+from .embeddings import l2_normalize
 from .schema import DEFAULT_EMBEDDING_DIM
 from .skills_parser import ParsedSkill
 
@@ -66,6 +67,34 @@ except Exception:  # ImportError / ModuleNotFoundError / numpy absent
     _VECTOR_AVAILABLE = False
 
 
+def _allow_vector_dtypes() -> bool:
+    """whoosh-ng 7.0.1 : ``VectorColumn`` enregistre la classe ``numpy.float32`` (ou
+    ``float16``) dans le schéma, que son propre chargeur restreint refuse ensuite
+    (``UnsafePickleError``) : un index créé avec un champ ``VECTOR`` ne se rouvre pas.
+
+    Ajoute ces deux seuls noms à la liste autorisée (des constructeurs de nombres, sans effet de
+    bord), sans désactiver la vérification. Sans effet si whoosh-ng les autorise déjà. À retirer
+    quand la dépendance minimale contiendra le correctif."""
+    try:
+        from whoosh.util import safe_pickle
+    except Exception:  # whoosh-ng < 7 : pas de chargeur restreint
+        return False
+    try:
+        safe_pickle.check_global("numpy", "float32")
+        return False
+    except safe_pickle.UnsafePickleError:
+        pass
+    allowed = getattr(safe_pickle, "_SAFE_GLOBALS", None)
+    if not isinstance(allowed, dict) or not isinstance(allowed.get("numpy"), frozenset):
+        return False
+    allowed["numpy"] = allowed["numpy"] | {"float32", "float16"}
+    return True
+
+
+if _VECTOR_AVAILABLE:
+    _allow_vector_dtypes()
+
+
 #: Métadonnées d'un souvenir (v0.9) : d'où il vient et qui l'a écrit.
 #: ``scope`` identifie la conversation (clé de session du gateway, sinon plateforme + chat).
 META_ID_FIELDS = (
@@ -94,8 +123,11 @@ def _make_schema(dimension: int) -> Schema:
         **_meta_field_types(),
     }
     if _VECTOR_AVAILABLE:
-        # whoosh-ng 5.x : VECTOR(stored, dimension), sans ``normalized``.
-        fields["embedding"] = VECTOR(stored=True, dimension=dimension)
+        # whoosh-ng 7 : VectorSearcher calcule un produit scalaire et suppose des vecteurs
+        # normalisés (``normalized=True``) ; le plugin normalise toujours avant d'écrire et de
+        # chercher (``l2_normalize``). Un index créé en 5.4 (sans ce drapeau) s'ouvre tel quel :
+        # ses vecteurs étaient déjà normalisés par défaut.
+        fields["embedding"] = VECTOR(stored=True, dimension=dimension, normalized=True)
     return Schema(**fields)
 
 
@@ -304,7 +336,7 @@ class _Index:
                 if key in names:
                     fields[key] = int(value) if key == "created_at" else str(value)
             if embedding is not None and _VECTOR_AVAILABLE and "embedding" in names:
-                fields["embedding"] = list(embedding)
+                fields["embedding"] = l2_normalize(embedding)
             writer = self._whoosh.writer(timeout=10.0, delay=0.1)
             writer.update_document(**fields)
             writer.commit()
@@ -527,7 +559,7 @@ class _Index:
             return []
         with self._whoosh.searcher() as searcher:
             vs = VectorSearcher(searcher.reader(), "embedding")
-            hits = vs.search(list(query_vector), k=top_k)  # [(docnum, score)]
+            hits = vs.search(l2_normalize(query_vector), k=top_k)  # [(docnum, score)]
             out: list[dict] = []
             for docnum, score in hits:
                 stored = searcher.stored_fields(docnum) or {}
@@ -569,7 +601,7 @@ class _Index:
             )
             results = hybrid.search(
                 parsed,  # objet Query pre-parsé (évite le défaut schema.names()[0])
-                query_vector=list(query_vector),
+                query_vector=l2_normalize(query_vector),
                 limit=top_k,
                 alpha=alpha,
                 method=method,
