@@ -219,6 +219,17 @@ EN: dict[str, str] = {
     "aussi, dans un index à part.": "As in Hermes: when the conversation's working folder is in a "
     "git repository listed in skills.trusted_project_dirs, its skills (.hermes/skills, "
     ".agents/skills) are searched too, in a separate index.",
+    "Rappeler aussi la conversation en cours": "Also recall the current conversation",
+    "Rappeler les messages des autres agents": "Recall messages from other agents",
+    "Désactivé (conseillé) : dans un groupe, les messages écrits par d'autres bots restent "
+    "cherchables (whoosh_search, marqués author_is_bot) mais ne sont pas injectés avant chaque "
+    "tour, pour que l'agent ne les prenne pas pour les siens.": "Off (recommended): in a group, "
+    "messages written by other bots stay searchable (whoosh_search, flagged author_is_bot) but "
+    "are not injected before each turn, so the agent does not take them for its own.",
+    "Désactivé (conseillé) : le rappel automatique ignore les échanges de la conversation en "
+    "cours, déjà sous les yeux de l'agent ; les réinjecter le pousse à les répéter.": "Off "
+    "(recommended): automatic recall skips the exchanges of the current conversation, which the "
+    "agent already sees; injecting them again makes it repeat them.",
     "Partager les modèles de schéma entre les agents": "Share schema templates between agents",
     "Désactivé : les modèles enregistrés restent propres à cet agent. Activé : un admin peut "
     "aussi enregistrer des modèles communs à tous les agents de l'installation, visibles par ceux "

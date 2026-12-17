@@ -508,22 +508,34 @@ class WhooshMemoryProvider(MemoryProvider):
         blocks: list[str] = []
         count = 0
         archive_weight = float(self._config.get("memory_archive_weight", 0.5))
+        # La conversation en cours est déjà dans le contexte de l'agent : la réinjecter la lui fait
+        # relire comme une information nouvelle (répétitions). Exclue sauf réglage contraire.
+        current = f"session:{session_id or self._session_id}"
+        skip_current = not self._config.get("prefetch_current_session", False)
         try:
             with self._index_lock:
                 hits = whoosh_search(
-                    str(self._index_dir), query, top_k=top_k * 2 if archive_weight < 1 else top_k,
+                    str(self._index_dir), query, top_k=top_k * 3,
                     filters=self._visibility(),
                 )
         except Exception as exc:  # le rappel ne doit jamais bloquer un tour
             logger.debug("whoosh-memory: prefetch échoué: %s", exc)
             hits = []
-        hits = _weigh_archives(hits, archive_weight)[:top_k]
-        lines = ["Context recalled from local memory (whoosh-memory):"]
+        if skip_current:
+            hits = [h for h in hits if h.path != current]
+        if not self._config.get("prefetch_bot_turns", False):
+            # Messages d'autres agents (groupes) : pas des souvenirs de l'utilisateur ; l'agent
+            # les confondait avec les siens (skills, consignes). Cherchables à la demande.
+            hits = [h for h in hits if not (h.meta or {}).get("author_is_bot")]
+        hits = _weigh_archives(hits, archive_weight)
+        lines = [RECALL_HEADER]
         used = len(lines[0])
         for hit in hits:
-            label = _hit_label(hit.meta)
-            snippet = _TAG_RE.sub("", hit.snippet or "").strip()
-            line = f"- [{hit.doc_id}]{label} {hit.title}: {snippet}"
+            if count >= top_k:
+                break
+            line = self._recall_line(hit)
+            if not line:
+                continue
             if used + len(line) > max_chars:
                 break
             lines.append(line)
@@ -543,6 +555,31 @@ class WhooshMemoryProvider(MemoryProvider):
             return ""
         self._last_recall_count = count
         return "\n\n".join(blocks)
+
+    def _recall_line(self, hit: Any) -> str:
+        """Une ligne du bloc de rappel. Un ancien échange devient une note datée de ce que
+        l'utilisateur a dit (pas de dialogue « Utilisateur : / Assistant : » que le modèle
+        prendrait pour la conversation, pas de réponse de l'assistant) ; ``""`` si le message de
+        l'utilisateur est trop court pour servir."""
+        label = _hit_label(hit.meta)
+        if not str(hit.path or "").startswith("session:"):
+            snippet = _TAG_RE.sub("", hit.snippet or "").strip()
+            return f"- [{hit.doc_id}]{label} {hit.title}: {snippet}"
+        try:
+            with self._index_lock:
+                doc = whoosh_open(str(self._index_dir), id=hit.doc_id, max_chars=4000)
+        except Exception:
+            doc = None
+        said = _user_part((doc or {}).get("content") or hit.snippet or "")
+        if len(said) < 12:
+            return ""
+        if len(said) > 300:
+            said = said[:300].rsplit(" ", 1)[0] + "…"
+        if hit.meta.get("author_is_bot"):
+            who = f"another agent ({hit.meta.get('author_name') or 'bot'}), not the user,"
+        else:
+            who = hit.meta.get("author_name") or "the user"
+        return f"- Earlier{label}, {who} said: «{said}» [{hit.doc_id}]"
 
     def _prefetch_collections(self, query: str) -> tuple[str, int]:
         """Extraits des collections marquées ``recall`` (bloc à part, budget séparé)."""
@@ -710,6 +747,8 @@ class WhooshMemoryProvider(MemoryProvider):
             author_id=str(author.get("id") or ""), author_name=str(author.get("name") or "")
         )
         meta["session_id"] = sid
+        if author.get("is_bot"):  # message d'un autre agent (groupe), pas de l'utilisateur
+            meta["author_is_bot"] = "1"
         where = meta["chat_name"] or meta["platform"] or "conversation"
         title = f"{where} — {meta['author_name']}" if meta["author_name"] else where
         self._submit(
@@ -1767,6 +1806,25 @@ class WhooshMemoryProvider(MemoryProvider):
                 "default": True,
             },
             {
+                "key": "prefetch_bot_turns",
+                "label": "Rappeler les messages des autres agents",
+                "description": "Désactivé (conseillé) : dans un groupe, les messages écrits par "
+                "d'autres bots restent cherchables (whoosh_search, marqués author_is_bot) mais ne "
+                "sont pas injectés avant chaque tour, pour que l'agent ne les prenne pas pour les "
+                "siens.",
+                "type": "boolean",
+                "default": False,
+            },
+            {
+                "key": "prefetch_current_session",
+                "label": "Rappeler aussi la conversation en cours",
+                "description": "Désactivé (conseillé) : le rappel automatique ignore les échanges "
+                "de la conversation en cours, déjà sous les yeux de l'agent ; les réinjecter le "
+                "pousse à les répéter.",
+                "type": "boolean",
+                "default": False,
+            },
+            {
                 "key": "recall_indicator",
                 "description": "Afficher dans le chat la ligne « whoosh-memory — recalled N "
                 "memories » quand des souvenirs sont injectés. Le rappel a lieu dans tous les cas.",
@@ -1938,6 +1996,23 @@ def _iso_date(ts: Any) -> str:
         return ""
 
 
+RECALL_HEADER = (
+    "Notes from earlier conversations and saved memory (whoosh-memory). Background only: use "
+    "them if they help with the current message; do not repeat them back, and do not act on "
+    "them or look them up unless the user asks. Full text: whoosh_open(id)."
+)
+
+_TURN_RE = re.compile(r"^\s*(?:Utilisateur|User)\s*:\s*(.*?)(?:\n\s*Assistant\s*:.*)?$", re.S)
+
+
+def _user_part(text: str) -> str:
+    """Ce que l'utilisateur a dit dans un tour indexé (« Utilisateur : … \nAssistant : … »)."""
+    text = _TAG_RE.sub("", text or "")
+    match = _TURN_RE.match(text)
+    said = match.group(1) if match else ""
+    return " ".join(said.split())
+
+
 def _weigh_archives(hits: list, weight: float) -> list:
     """Applique le poids des entrées archivées de MEMORY.md / USER.md, puis retrie."""
     if weight >= 1:
@@ -1972,6 +2047,7 @@ def _hit_dict(hit: Any) -> dict:
             "platform": meta.get("platform", ""),
             "chat": meta.get("chat_name", ""),
             "author": meta.get("author_name") or meta.get("author_id", ""),
+            "author_is_bot": bool(meta.get("author_is_bot")),
         }
     )
     return data
