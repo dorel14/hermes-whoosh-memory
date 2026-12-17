@@ -361,3 +361,18 @@ configuration, lue par `hermes_cli.config.load_config_readonly()` (API publique)
   Par défaut, les modèles enregistrés restent dans le dossier du profil actif
   (`<profil>/whoosh-memory/templates.json`). Import à la demande ; si l'import échoue, repli sur le
   dossier du profil.
+
+## 21. Skills du projet (hermes-agent e84079c3)
+
+- `agent/skill_utils.py` : `get_skill_search_roots()` place en tête les dossiers de skills du projet
+  (`get_project_skills_dirs`) : `.hermes/skills` et `.agents/skills` (`PROJECT_SKILLS_SUBDIRS`) de la
+  racine du projet, hors dossier de skills du profil. Racine : `find_project_root()`, ancêtre le plus
+  proche qui contient `.git` (le dossier personnel n'en est pas une), à partir de
+  `agent.runtime_cwd.resolve_agent_cwd()`. Chargée seulement si `skills.project_discovery` n'est pas
+  `false` et si la racine est dans `skills.trusted_project_dirs` (`is_project_root_trusted`).
+- Dossier de travail côté plugin : `cwd` passé à `initialize()` quand Hermes le fournit, sinon
+  `agent.runtime_cwd.resolve_agent_cwd()`, que `developer-guide/memory-provider-plugin.md`
+  recommande aux fournisseurs de mémoire (« If `cwd` is absent and directory routing is needed »).
+  Les règles de `skill_utils` (module interne) sont réimplémentées dans `skills_index.py`, comme le
+  reste du scan des skills.
+

@@ -116,6 +116,12 @@ et les tags, puis les titres de section, puis le texte, et renvoie un résultat 
 
 - **Un index par agent** : chaque profil a le sien, construit à partir de ses répertoires de skills
   (`skills/` du profil, `skills.create_dir`, `skills.external_dirs`).
+- **Skills du dossier de travail** (`skills_project_dirs`, activé par défaut), comme Hermes : quand le
+  dossier de travail de la conversation est dans un dépôt git listé dans `skills.trusted_project_dirs`
+  (et que `skills.project_discovery` n'est pas désactivé), ses skills (`.hermes/skills`,
+  `.agents/skills`) sont cherchés aussi, dans un index à part par projet
+  (`whoosh-memory/skills-projects/`). Les résultats portent `source` (`project` | `profile`) ; un
+  skill du projet masque celui du profil qui porte le même nom. Un projet non approuvé est ignoré.
 - **Mêmes règles que la liste de skills de Hermes** pour l'agent et le canal de la conversation : la
   recherche écarte les skills désactivés (`skills.disabled`, et `skills.platform_disabled.<canal>`
   pour le canal en cours), ceux faits pour un autre système (`platforms:`) et ceux réservés à

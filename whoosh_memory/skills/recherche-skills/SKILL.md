@@ -34,5 +34,7 @@ less context than opening the files.
   or `full=true` to rebuild everything.
 - Results follow Hermes' rules for this agent and channel: disabled skills (including for this
   channel), skills for another OS and skills reserved to other channels are left out.
+- `source: project` marks a skill of this conversation's working folder (an approved project); it
+  only applies to that project. `source: profile` is one of your own skills.
 - A result may carry `conditions` (toolsets or tools the skill needs, or that make it a fallback):
   skip that skill if you do not have those tools, or if the primary tool is available.

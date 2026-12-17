@@ -83,11 +83,20 @@ def _engines(home: Path) -> dict[str, Any]:
         config = load_config(data / "config.json")
         engines: dict[str, Any] = {"config": config}
         try:
-            from .skills_index import SkillsIndex, default_disabled_skills, default_skills_dirs
+            from .skills_index import (
+                ProjectSkills,
+                SkillsIndex,
+                default_disabled_skills,
+                default_skills_dirs,
+            )
 
             engines["skills"] = SkillsIndex(
                 data / "skills", default_skills_dirs(home), disabled=default_disabled_skills
             )
+            if config.get("skills_project_dirs", True):
+                engines["project_skills"] = ProjectSkills(
+                    data / "skills-projects", home / "skills", disabled=default_disabled_skills
+                )
         except Exception as exc:
             logger.debug("whoosh-memory code: index des skills indisponible: %s", exc)
         try:
@@ -121,8 +130,20 @@ def skill_search(args: dict[str, Any], **_kw: Any) -> str:
     query = str(args.get("query") or "").strip()
     if not query:
         return _json({"error": "query est obligatoire"})
-    return _json({"results": engine.search(
-        query, limit=_limit(args, 5, 10), category=args.get("category") or None
+    from .skills_index import active_project, current_workspace, search_with_project
+
+    home = _home()
+    root, project = None, None
+    manager = _engines(home).get("project_skills")
+    if manager is not None:
+        try:  # skills du projet approuvé de la conversation, comme dans Hermes
+            root = active_project(home, current_workspace())
+            project = manager.index_for(root, refresh=False) if root is not None else None
+        except Exception as exc:
+            logger.debug("whoosh-memory code: skills du projet ignorés: %s", exc)
+    return _json({"results": search_with_project(
+        engine, project, query, limit=_limit(args, 5, 10), project_root=root,
+        category=args.get("category") or None,
     )})
 
 
