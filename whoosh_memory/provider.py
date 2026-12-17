@@ -16,7 +16,6 @@ Contrat respecté (voir docs/HERMES_CONTRACT.md) :
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import queue
@@ -35,7 +34,7 @@ from agent.memory_provider import (
     spawn_context_thread,
 )
 
-from . import code_tools, vision
+from . import builtin_memory, code_tools, vision
 from .collections import CollectionError, Collections
 from .config import load_config
 from .photo_jobs import make_describer
@@ -153,10 +152,7 @@ def _compact_schema(schema: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _memory_doc_id(target: str, content: str) -> str:
-    """Identifiant stable d'une entrée MEMORY.md / USER.md (dérivé du contenu)."""
-    digest = hashlib.sha256(content.strip().encode("utf-8")).hexdigest()[:20]
-    return f"memory:{target}:{digest}"
+_memory_doc_id = builtin_memory.entry_id  # compatibilité (tests, code existant)
 
 
 class WhooshMemoryProvider(MemoryProvider):
@@ -268,6 +264,8 @@ class WhooshMemoryProvider(MemoryProvider):
         self._initialized = True
         if self._writes_enabled:
             self._sync_codemode()
+            if self._config.get("builtin_memory_sync", True):
+                self._submit(self._sync_builtin_memory)
         logger.info(
             "whoosh-memory: initialisé (context=%s, index=%s)", agent_context, self._index_dir
         )
@@ -477,14 +475,17 @@ class WhooshMemoryProvider(MemoryProvider):
         max_chars = int(self._config.get("prefetch_max_chars", 3000))
         blocks: list[str] = []
         count = 0
+        archive_weight = float(self._config.get("memory_archive_weight", 0.5))
         try:
             with self._index_lock:
                 hits = whoosh_search(
-                    str(self._index_dir), query, top_k=top_k, filters=self._visibility()
+                    str(self._index_dir), query, top_k=top_k * 2 if archive_weight < 1 else top_k,
+                    filters=self._visibility(),
                 )
         except Exception as exc:  # le rappel ne doit jamais bloquer un tour
             logger.debug("whoosh-memory: prefetch échoué: %s", exc)
             hits = []
+        hits = _weigh_archives(hits, archive_weight)[:top_k]
         lines = ["Context recalled from local memory (whoosh-memory):"]
         used = len(lines[0])
         for hit in hits:
@@ -701,28 +702,34 @@ class WhooshMemoryProvider(MemoryProvider):
         """Reflète une écriture de la mémoire intégrée (add | replace | remove)."""
         previous = (metadata or {}).get("previous_content") or ""
         index_dir = str(self._index_dir)
-        path = f"memory:{target}"
-        title = "Profil utilisateur" if target == "user" else "Mémoire"
         # La mémoire intégrée (MEMORY.md / USER.md) est celle du profil : portée « global ».
         meta = self._meta(scope="global")
+        keep_archive = bool(self._config.get("memory_archive", True))
 
         def job() -> None:
             if action in ("replace", "remove"):
                 old = previous or (content if action == "remove" else "")
                 if old:
-                    whoosh_forget(index_dir, id=_memory_doc_id(target, old))
+                    # Une entrée retirée de MEMORY.md / USER.md reste cherchable (archive) ;
+                    # seul un oubli explicite (whoosh_forget) l'efface.
+                    if keep_archive:
+                        builtin_memory.archive_entry(index_dir, target, old)
+                    else:
+                        whoosh_forget(index_dir, id=_memory_doc_id(target, old))
             if action in ("add", "replace") and content:
-                whoosh_add(
-                    index_dir,
-                    id=_memory_doc_id(target, content),
-                    path=path,
-                    title=title,
-                    content=content,
-                    type="memory",
-                    meta=meta,
-                )
+                builtin_memory.add_entry(index_dir, target, content, meta)
 
         self._submit(job)
+
+    def _sync_builtin_memory(self) -> dict[str, Any]:
+        """Rattrape MEMORY.md / USER.md dans l'index (appelant : tient ``_index_lock``)."""
+        result = builtin_memory.sync(
+            self._hermes_home, self._index_dir, self._meta(scope="global"),
+            archive=bool(self._config.get("memory_archive", True)),
+        )
+        if result["added"] or result["archived"] or result["removed"]:
+            logger.info("whoosh-memory: MEMORY.md / USER.md synchronisés (%s)", result)
+        return result
 
     # -- outils -------------------------------------------------------------------
 
@@ -1676,6 +1683,27 @@ class WhooshMemoryProvider(MemoryProvider):
                 "default": True,
             },
             {
+                "key": "builtin_memory_sync",
+                "description": "Au démarrage, indexer les entrées de MEMORY.md et USER.md "
+                "absentes de l'index (écrites avant le plugin ou à la main).",
+                "type": "boolean",
+                "default": True,
+            },
+            {
+                "key": "memory_archive",
+                "description": "Garder dans l'index, comme archive, les entrées retirées de "
+                "MEMORY.md et USER.md (condensation, remplacement) au lieu de les effacer.",
+                "type": "boolean",
+                "default": True,
+            },
+            {
+                "key": "memory_archive_weight",
+                "description": "Poids des entrées archivées au rappel automatique "
+                "(1 : comme les autres souvenirs).",
+                "type": "number",
+                "default": 0.5,
+            },
+            {
                 "key": "prefetch_top_k",
                 "description": "Nombre de souvenirs injectés avant chaque tour.",
                 "type": "integer",
@@ -1861,6 +1889,19 @@ def _iso_date(ts: Any) -> str:
         return time.strftime("%Y-%m-%d", time.gmtime(int(ts)))
     except (TypeError, ValueError):
         return ""
+
+
+def _weigh_archives(hits: list, weight: float) -> list:
+    """Applique le poids des entrées archivées de MEMORY.md / USER.md, puis retrie."""
+    if weight >= 1:
+        return list(hits)
+    archived = builtin_memory.archive_path("")
+
+    def score(hit: Any) -> float:
+        is_archive = str(getattr(hit, "path", "")).startswith(archived)
+        return float(getattr(hit, "score", 0.0) or 0.0) * (weight if is_archive else 1.0)
+
+    return sorted(hits, key=score, reverse=True)
 
 
 def _hit_label(meta: dict) -> str:

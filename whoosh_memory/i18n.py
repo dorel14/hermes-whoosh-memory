@@ -105,6 +105,14 @@ EN: dict[str, str] = {
     "Collections": "Collections",
     # -- réglages de la mémoire (Configuration › Mémoire) --------------------------------------
     "Indexer chaque tour de conversation.": "Index every conversation turn.",
+    "Au démarrage, indexer les entrées de MEMORY.md et USER.md absentes de l'index (écrites avant "
+    "le plugin ou à la main).": "At startup, index the MEMORY.md and USER.md entries missing from "
+    "the index (written before the plugin or by hand).",
+    "Garder dans l'index, comme archive, les entrées retirées de MEMORY.md et USER.md "
+    "(condensation, remplacement) au lieu de les effacer.": "Keep entries removed from MEMORY.md "
+    "and USER.md (consolidation, replacement) in the index as an archive instead of deleting them.",
+    "Poids des entrées archivées au rappel automatique (1 : comme les autres souvenirs).":
+    "Weight of archived entries in automatic recall (1: same as other memories).",
     "Afficher dans le chat la ligne « whoosh-memory — recalled N memories » quand des souvenirs "
     "sont injectés. Le rappel a lieu dans tous les cas.": "Show the \"whoosh-memory — recalled N "
     "memories\" line in the chat when memories are injected. Recall happens either way.",

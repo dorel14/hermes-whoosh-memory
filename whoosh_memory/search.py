@@ -345,6 +345,67 @@ class _Index:
                 }
         return None
 
+    def list_docs(self, paths: Iterable[str]) -> list[dict]:
+        """Documents dont le ``path`` est l'un de ``paths`` : ``{id, path, type, text, meta}``."""
+        wanted = set(paths)
+        out: list[dict] = []
+        if not wanted:
+            return out
+        if self._whoosh is not None:
+            from whoosh.query import Or, Term
+
+            with self._whoosh.searcher() as searcher:
+                query = Or([Term("path", p) for p in sorted(wanted)])
+                for hit in searcher.search(query, limit=None):
+                    stored = hit.fields()
+                    out.append({
+                        "id": stored.get("doc_id"),
+                        "path": stored.get("path"),
+                        "type": stored.get("type", ""),
+                        "text": stored.get("content", ""),
+                        "meta": {k: stored[k] for k in META_FIELDS
+                                 if stored.get(k) not in (None, "")},
+                    })
+            return out
+        assert self._py is not None
+        for doc in self._py.docs:
+            if doc.get("path") in wanted:
+                out.append({
+                    "id": doc.get("id"),
+                    "path": doc.get("path"),
+                    "type": doc.get("type", ""),
+                    "text": doc.get("text", ""),
+                    "meta": dict(doc.get("meta") or {}),
+                })
+        return out
+
+    def type_counts(self) -> dict[str, int]:
+        """Nombre de documents par ``type`` (sans charger le texte quand whoosh est là)."""
+        counts: dict[str, int] = {}
+        if self._whoosh is not None:
+            with self._whoosh.searcher() as searcher:
+                reader = searcher.reader()
+                if "type" in self._whoosh.schema.names():
+                    from whoosh.query import Term
+
+                    for term in list(reader.lexicon("type")):
+                        value = term.decode("utf-8") if isinstance(term, bytes) else str(term)
+                        # Une recherche (et non doc_frequency) ignore les documents supprimés.
+                        n = len(searcher.search(Term("type", value), limit=None, scored=False))
+                        if n:
+                            counts[value or "unknown"] = counts.get(value or "unknown", 0) + n
+                    known = sum(counts.values())
+                    if reader.doc_count() > known:
+                        counts["unknown"] = counts.get("unknown", 0) + reader.doc_count() - known
+                else:
+                    counts["unknown"] = int(reader.doc_count())
+            return counts
+        assert self._py is not None
+        for doc in self._py.docs:
+            t = doc.get("type") or "unknown"
+            counts[t] = counts.get(t, 0) + 1
+        return counts
+
     def delete(self, doc_id: Optional[str] = None, path: Optional[str] = None) -> int:
         """Supprime par ``doc_id`` ou par ``path`` ; renvoie le nombre supprimé."""
         if not doc_id and not path:

@@ -21,6 +21,9 @@ __all__ = ["DEFAULTS", "hermes_home", "config_path", "load_config"]
 DEFAULTS: Dict[str, Any] = {
     # --- Indexing sources (P0/P1) ---
     "index_sessions": True,
+    "builtin_memory_sync": True,  # relit MEMORY.md / USER.md au démarrage
+    "memory_archive": True,  # entrée retirée de MEMORY.md / USER.md : archivée, pas effacée
+    "memory_archive_weight": 0.5,  # poids des entrées archivées au rappel automatique
     "index_tool_results": False,
     "index_paths": [],  # aucun dossier personnel par défaut (opt-in)
     "index_skills": True,

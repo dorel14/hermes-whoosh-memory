@@ -4,7 +4,12 @@ Fournisseur de mémoire (`MemoryProvider`) pour [Hermes Agent](https://github.co
 basé sur [whoosh-ng](https://github.com/dorel14/whoosh-ng). Il indexe localement :
 
 - chaque tour de conversation (`sync_turn`) ;
-- les écritures de la mémoire intégrée, MEMORY.md et USER.md (`on_memory_write`, avec ajout, remplacement et suppression) ;
+- les écritures de la mémoire intégrée, MEMORY.md et USER.md (`on_memory_write`, avec ajout, remplacement et suppression).
+  Au démarrage, les entrées déjà présentes dans ces fichiers (écrites avant le plugin ou à la main) sont rattrapées.
+  Une entrée retirée de MEMORY.md / USER.md (condensation, remplacement) reste dans l'index comme archive,
+  avec un poids réduit au rappel ; seul `whoosh_forget` l'efface (réglages `builtin_memory_sync`, `memory_archive`,
+  `memory_archive_weight`). La page du plugin détaille l'index (entrées actives, archives, conversations, notes,
+  taille sur le disque) et l'état des deux fichiers face aux plafonds de Hermes ;
 - les notes que l'agent enregistre explicitement (outil `whoosh_add`).
 
 Avant chaque tour, il injecte les souvenirs pertinents (`prefetch`). Par défaut, tout reste local, sans
