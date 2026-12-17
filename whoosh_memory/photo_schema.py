@@ -322,22 +322,14 @@ def validate_values(payload: Any, fields: list[PhotoField]) -> tuple[dict[str, A
     fields = filled_fields(fields)
     data = _parse(payload)
     if data is None:
-        text = str(payload or "").strip()
-        texts = [f for f in fields if f.type == "text"]
-        first_text = next((f for f in texts if "description" in f.name), None) or (
-            texts[0] if texts else None
-        )
-        if not text or first_text is None:
-            return {f.name: _empty(f) for f in fields}, ["réponse non JSON et inexploitable"]
-        values = {f.name: _empty(f) for f in fields}
-        values[first_text.name] = text[:MAX_TEXT]
-        return values, ["réponse en texte libre : seul le champ " + first_text.name + " est rempli"]
+        return _free_text(str(payload or "").strip(), fields)
     folded = {fold(k).replace(" ", "_"): v for k, v in data.items()}
     if not any(f.name in data or f.name in folded for f in fields):
-        # objet sans aucun des champs (ex. {"caption": ...} d'un backend en consigne libre)
+        # objet sans aucun des champs (ex. {"caption": ...} d'un backend en consigne libre) :
+        # traité comme du texte libre, sans relire le JSON (sinon boucle sans fin).
         text = next((str(data[k]) for k in ("description", "caption", "text", "answer")
                      if data.get(k)), "")
-        return validate_values(text or json.dumps(data, ensure_ascii=False), fields)
+        return _free_text(text or json.dumps(data, ensure_ascii=False), fields)
     values: dict[str, Any] = {}
     for f in fields:
         raw = data.get(f.name, folded.get(f.name))
@@ -374,6 +366,20 @@ def validate_values(payload: Any, fields: list[PhotoField]) -> tuple[dict[str, A
             text = ", ".join(map(str, raw)) if isinstance(raw, list) else str(raw)
             values[f.name] = text.strip()[:MAX_TEXT]
     return values, errors
+
+
+def _free_text(text: str, fields: list[PhotoField]) -> tuple[dict[str, Any], list[str]]:
+    """Réponse non structurée : le texte va dans le premier champ texte « description » (à
+    défaut le premier champ texte), les autres restent vides."""
+    texts = [f for f in fields if f.type == "text"]
+    first_text = next((f for f in texts if "description" in f.name), None) or (
+        texts[0] if texts else None
+    )
+    if not text or first_text is None:
+        return {f.name: _empty(f) for f in fields}, ["réponse non JSON et inexploitable"]
+    values = {f.name: _empty(f) for f in fields}
+    values[first_text.name] = text[:MAX_TEXT]
+    return values, ["réponse en texte libre : seul le champ " + first_text.name + " est rempli"]
 
 
 def validate_record(data: Any, fields: list[PhotoField]) -> dict[str, Any]:
