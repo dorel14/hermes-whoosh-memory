@@ -213,6 +213,12 @@ EN: dict[str, str] = {
     "URL de base des images": "Base URL of the images",
     "Argument consigne de l'outil": "Tool's instruction argument",
     "Argument schéma de l'outil": "Tool's schema argument",
+    "Inclure les skills du dossier de travail": "Include the working folder's skills",
+    "Comme Hermes : quand le dossier de travail de la conversation est dans un dépôt git listé "
+    "dans skills.trusted_project_dirs, ses skills (.hermes/skills, .agents/skills) sont cherchés "
+    "aussi, dans un index à part.": "As in Hermes: when the conversation's working folder is in a "
+    "git repository listed in skills.trusted_project_dirs, its skills (.hermes/skills, "
+    ".agents/skills) are searched too, in a separate index.",
     "Rappeler aussi la conversation en cours": "Also recall the current conversation",
     "Rappeler les messages des autres agents": "Recall messages from other agents",
     "Désactivé (conseillé) : dans un groupe, les messages écrits par d'autres bots restent "

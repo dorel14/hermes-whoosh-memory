@@ -611,3 +611,141 @@ class SkillsIndex:
         with self._ix.searcher() as searcher:
             docs = searcher.doc_count()
         return {"skills": len(self._manifest), "documents": docs}
+
+
+# -- skills du projet (dossier de travail de la conversation) -------------------------
+
+#: Dossiers de skills d'un projet, comme ``agent.skill_utils.PROJECT_SKILLS_SUBDIRS``.
+PROJECT_SKILLS_SUBDIRS = (Path(".hermes") / "skills", Path(".agents") / "skills")
+_PROJECT_ROOT_MAX_DEPTH = 64
+
+
+def current_workspace(explicit: Optional[str] = None) -> Optional[Path]:
+    """Dossier de travail de la conversation : ``cwd`` reçu de Hermes à l'initialisation, sinon
+    ``agent.runtime_cwd.resolve_agent_cwd()`` (API documentée pour les fournisseurs de mémoire :
+    cwd de la session, puis ``terminal.cwd`` du profil, puis dossier de lancement)."""
+    if explicit:
+        return Path(explicit)
+    try:
+        from agent.runtime_cwd import resolve_agent_cwd
+
+        return Path(resolve_agent_cwd())
+    except Exception:  # Hermes absent (tests) ou ancien
+        return None
+
+
+def find_project_root(start: Optional[Path]) -> Optional[Path]:
+    """Ancêtre le plus proche qui contient ``.git`` (le dossier personnel n'est pas un projet),
+    comme ``agent.skill_utils.find_project_root``."""
+    if start is None:
+        return None
+    try:
+        cur = Path(start).resolve()
+        home = Path.home().resolve()
+        for _ in range(_PROJECT_ROOT_MAX_DEPTH):
+            if (cur / ".git").exists():
+                return None if cur == home else cur
+            if cur.parent == cur:
+                return None
+            cur = cur.parent
+    except OSError:
+        pass
+    return None
+
+
+def active_project(hermes_home: Path, workspace: Optional[Path]) -> Optional[Path]:
+    """Racine du projet dont Hermes charge les skills pour cette conversation : découverte active
+    (``skills.project_discovery``) et racine listée dans ``skills.trusted_project_dirs``."""
+    from .hermes_config import string_list
+
+    cfg = _skills_config(hermes_home)
+    if cfg.get("project_discovery") is False:
+        return None
+    root = find_project_root(workspace)
+    if root is None:
+        return None
+    trusted: set[Path] = set()
+    for entry in string_list(cfg.get("trusted_project_dirs")):
+        try:
+            trusted.add(Path(os.path.expanduser(os.path.expandvars(entry))).resolve())
+        except OSError:
+            continue
+    return root if root in trusted else None
+
+
+def project_skills_dirs(root: Path, local_skills: Path) -> list[Path]:
+    """Dossiers de skills existants d'un projet, hors dossier de skills du profil."""
+    try:
+        local = local_skills.resolve()
+    except OSError:
+        local = local_skills
+    out: list[Path] = []
+    for sub in PROJECT_SKILLS_SUBDIRS:
+        cand = root / sub
+        try:
+            if cand.is_dir() and cand.resolve() != local:
+                out.append(cand.resolve())
+        except OSError:
+            continue
+    return out
+
+
+class ProjectSkills:
+    """Un index de skills par projet approuvé, sous ``<base>/<empreinte de la racine>``, mis à
+    jour à la demande (au plus toutes les ``interval`` secondes)."""
+
+    def __init__(self, base_dir: Path, local_skills: Path, *,
+                 disabled: Callable[..., set[str]] = default_disabled_skills,
+                 interval: float = 5.0, **index_kwargs: Any) -> None:
+        self.base_dir = Path(base_dir)
+        self.local_skills = Path(local_skills)
+        self._disabled = disabled
+        self._interval = interval
+        self._kwargs = index_kwargs
+        self._indexes: dict[Path, SkillsIndex] = {}
+        self._checked: dict[Path, float] = {}
+
+    def index_for(self, root: Path, *, refresh: bool = True) -> Optional[SkillsIndex]:
+        """Index du projet ; ``None`` s'il n'a aucun dossier de skills. ``refresh=False`` (hors
+        session principale) : seulement un index déjà construit."""
+        import hashlib
+        import time
+
+        dirs = project_skills_dirs(root, self.local_skills)
+        if not dirs:
+            return None
+        key = hashlib.sha256(str(root).encode()).hexdigest()[:12]
+        index_dir = self.base_dir / key
+        if root not in self._indexes:
+            if not refresh and not index_dir.exists():
+                return None
+            self._indexes[root] = SkillsIndex(index_dir, lambda: dirs, disabled=self._disabled,
+                                              **self._kwargs)
+        index = self._indexes[root]
+        now = time.monotonic()
+        if refresh and now - self._checked.get(root, -1e9) >= self._interval:
+            index.scan()
+            self._checked[root] = now
+        return index
+
+
+def search_with_project(profile: Optional[SkillsIndex], project: Optional[SkillsIndex],
+                        query: str, *, limit: int = 5, project_root: Optional[Path] = None,
+                        **kwargs: Any) -> list[dict[str, Any]]:
+    """Résultats du projet et du profil, entrelacés en commençant par le projet (les scores de
+    deux index ne se comparent pas). Un skill du projet masque celui du profil qui porte le même
+    nom, comme dans Hermes. Chaque résultat porte ``source`` (``project`` | ``profile``)."""
+    lists: list[list[dict[str, Any]]] = []
+    for source, index in (("project", project), ("profile", profile)):
+        items = index.search(query, limit=limit, **kwargs) if index is not None else []
+        for item in items:
+            item["source"] = source
+            if source == "project" and project_root is not None:
+                item["project"] = str(project_root)
+        lists.append(items)
+    project_names = {item["skill"] for item in lists[0]}
+    lists[1] = [item for item in lists[1] if item["skill"] not in project_names]
+    out: list[dict[str, Any]] = []
+    for pair in zip(*[lst + [None] * (limit - len(lst)) for lst in lists]):
+        out.extend(item for item in pair if item is not None)
+    return out[:limit]

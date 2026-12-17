@@ -40,7 +40,15 @@ from .config import load_config
 from .photo_jobs import make_describer
 from .progress import Progress
 from .search import _meta_matches, whoosh_search
-from .skills_index import SkillsIndex, default_disabled_skills, default_skills_dirs
+from .skills_index import (
+    ProjectSkills,
+    SkillsIndex,
+    active_project,
+    current_workspace,
+    default_disabled_skills,
+    default_skills_dirs,
+    search_with_project,
+)
 from .tools import whoosh_add, whoosh_forget, whoosh_open, whoosh_stats
 
 logger = logging.getLogger(__name__)
@@ -175,6 +183,8 @@ class WhooshMemoryProvider(MemoryProvider):
         self._skills_lock = threading.Lock()
         self._skills_checked_at = 0.0
         self._platform = ""
+        self._cwd = ""
+        self._project_skills: Optional[ProjectSkills] = None
         # Collections : index nommés créés à la demande (admin ou agent autorisé).
         self._collections: Optional[Collections] = None
         self._collections_lock = threading.Lock()
@@ -214,6 +224,7 @@ class WhooshMemoryProvider(MemoryProvider):
         self._session_id = session_id or ""
         agent_context = kwargs.get("agent_context") or "primary"
         self._platform = str(kwargs.get("platform") or "")
+        self._cwd = str(kwargs.get("cwd") or "")  # espace de travail donné par Hermes (facultatif)
         self._agent_context = str(agent_context)
         self._user_id = str(kwargs.get("user_id") or "")
         self._chat = {
@@ -243,6 +254,12 @@ class WhooshMemoryProvider(MemoryProvider):
                 self._skills = None
             if self._skills is not None:
                 self._submit(self._refresh_skills, lock=self._skills_lock)
+                if self._config.get("skills_project_dirs", True):
+                    self._project_skills = ProjectSkills(
+                        self._data_dir / "skills-projects", self._hermes_home / "skills",
+                        disabled=default_disabled_skills, interval=_SKILLS_CHECK_INTERVAL,
+                        max_file_kb=int(self._config.get("skills_max_file_kb", 256)),
+                    )
         roots = [self._hermes_home, *[
             Path(r).expanduser() for r in _csv(self._config.get("collections_allowed_roots"))
         ]]
@@ -418,6 +435,21 @@ class WhooshMemoryProvider(MemoryProvider):
         if stats.get("indexed") or stats.get("removed"):
             logger.info("whoosh-memory: skills réindexés %s", stats)
         return stats
+
+    def _project_skills_index(self) -> tuple[Optional[Path], Optional[SkillsIndex]]:
+        """Skills du projet approuvé de cette conversation (comme Hermes : dépôt git qui contient
+        le dossier de travail, listé dans ``skills.trusted_project_dirs``). Appelant : tient
+        ``_skills_lock``."""
+        if self._project_skills is None:
+            return None, None
+        try:
+            root = active_project(self._hermes_home, current_workspace(self._cwd or None))
+            if root is None:
+                return None, None
+            return root, self._project_skills.index_for(root, refresh=self._writes_enabled)
+        except Exception as exc:  # le projet ne doit jamais casser la recherche du profil
+            logger.debug("whoosh-memory: skills du projet ignorés: %s", exc)
+            return None, None
 
     def _ensure_skills_fresh(self) -> None:
         """Avant une recherche : rescan rapide (au plus toutes les 5 s), en contexte primary."""
@@ -1287,9 +1319,15 @@ class WhooshMemoryProvider(MemoryProvider):
                 self._ensure_skills_fresh()
                 # Mêmes règles que la liste de skills de Hermes pour cet agent et ce canal :
                 # désactivés (y compris pour ce canal), autre système, autres canaux.
-                results = self._skills.search(query, limit=limit, category=args.get("category"),
-                                              platform=self._platform or None)
+                root, project = self._project_skills_index()
+                results = search_with_project(
+                    self._skills, project, query, limit=limit, project_root=root,
+                    category=args.get("category"), platform=self._platform or None,
+                )
             hint = "Charge le skill choisi avec skill_view(name)." if results else ""
+            if root is not None and any(r.get("source") == "project" for r in results):
+                hint += (" « source: project » : skill du dossier de travail de cette "
+                         "conversation.")
             if any(r.get("conditions") for r in results):
                 hint += (" « conditions » : outils dont le skill a besoin ; ignore-le si tu ne les "
                          "as pas.")
@@ -1757,6 +1795,15 @@ class WhooshMemoryProvider(MemoryProvider):
                 "default": 3000,
                 "minimum": 200,
                 "maximum": 20000,
+            },
+            {
+                "key": "skills_project_dirs",
+                "label": "Inclure les skills du dossier de travail",
+                "description": "Comme Hermes : quand le dossier de travail de la conversation est "
+                "dans un dépôt git listé dans skills.trusted_project_dirs, ses skills "
+                "(.hermes/skills, .agents/skills) sont cherchés aussi, dans un index à part.",
+                "type": "boolean",
+                "default": True,
             },
             {
                 "key": "prefetch_bot_turns",
