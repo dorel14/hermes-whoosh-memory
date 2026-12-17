@@ -641,3 +641,15 @@ def test_every_setting_text_has_an_english_translation(provider):
         texts.add(section["title"])
     missing = sorted(t for t in texts - {None} if t not in EN and t.upper() != t)
     assert not missing, missing
+
+
+def test_other_agents_messages_are_not_recalled_as_the_users(provider):
+    """Dans un groupe, le message d'un autre bot n'est pas réinjecté comme un souvenir de
+    l'utilisateur (l'agent confondait ses skills et consignes avec celles des autres)."""
+    provider.sync_turn("J'utilise mon skill de traduction japonaise pour ça", "D'accord.",
+                       session_id="g1", turn_author={"id": "99", "name": "Kenji", "is_bot": True})
+    provider.on_session_end([])
+    assert provider.prefetch("skill de traduction japonaise", session_id="s9") == ""
+    provider._config["prefetch_bot_turns"] = True
+    recalled = provider.prefetch("skill de traduction japonaise", session_id="s9")
+    assert "another agent (Kenji), not the user, said" in recalled

@@ -214,6 +214,12 @@ EN: dict[str, str] = {
     "Argument consigne de l'outil": "Tool's instruction argument",
     "Argument schéma de l'outil": "Tool's schema argument",
     "Rappeler aussi la conversation en cours": "Also recall the current conversation",
+    "Rappeler les messages des autres agents": "Recall messages from other agents",
+    "Désactivé (conseillé) : dans un groupe, les messages écrits par d'autres bots restent "
+    "cherchables (whoosh_search, marqués author_is_bot) mais ne sont pas injectés avant chaque "
+    "tour, pour que l'agent ne les prenne pas pour les siens.": "Off (recommended): in a group, "
+    "messages written by other bots stay searchable (whoosh_search, flagged author_is_bot) but "
+    "are not injected before each turn, so the agent does not take them for its own.",
     "Désactivé (conseillé) : le rappel automatique ignore les échanges de la conversation en "
     "cours, déjà sous les yeux de l'agent ; les réinjecter le pousse à les répéter.": "Off "
     "(recommended): automatic recall skips the exchanges of the current conversation, which the "

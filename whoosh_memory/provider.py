@@ -491,6 +491,10 @@ class WhooshMemoryProvider(MemoryProvider):
             hits = []
         if skip_current:
             hits = [h for h in hits if h.path != current]
+        if not self._config.get("prefetch_bot_turns", False):
+            # Messages d'autres agents (groupes) : pas des souvenirs de l'utilisateur ; l'agent
+            # les confondait avec les siens (skills, consignes). Cherchables à la demande.
+            hits = [h for h in hits if not (h.meta or {}).get("author_is_bot")]
         hits = _weigh_archives(hits, archive_weight)
         lines = [RECALL_HEADER]
         used = len(lines[0])
@@ -539,7 +543,10 @@ class WhooshMemoryProvider(MemoryProvider):
             return ""
         if len(said) > 300:
             said = said[:300].rsplit(" ", 1)[0] + "…"
-        who = hit.meta.get("author_name") or "the user"
+        if hit.meta.get("author_is_bot"):
+            who = f"another agent ({hit.meta.get('author_name') or 'bot'}), not the user,"
+        else:
+            who = hit.meta.get("author_name") or "the user"
         return f"- Earlier{label}, {who} said: «{said}» [{hit.doc_id}]"
 
     def _prefetch_collections(self, query: str) -> tuple[str, int]:
@@ -708,6 +715,8 @@ class WhooshMemoryProvider(MemoryProvider):
             author_id=str(author.get("id") or ""), author_name=str(author.get("name") or "")
         )
         meta["session_id"] = sid
+        if author.get("is_bot"):  # message d'un autre agent (groupe), pas de l'utilisateur
+            meta["author_is_bot"] = "1"
         where = meta["chat_name"] or meta["platform"] or "conversation"
         title = f"{where} — {meta['author_name']}" if meta["author_name"] else where
         self._submit(
@@ -1750,6 +1759,16 @@ class WhooshMemoryProvider(MemoryProvider):
                 "maximum": 20000,
             },
             {
+                "key": "prefetch_bot_turns",
+                "label": "Rappeler les messages des autres agents",
+                "description": "Désactivé (conseillé) : dans un groupe, les messages écrits par "
+                "d'autres bots restent cherchables (whoosh_search, marqués author_is_bot) mais ne "
+                "sont pas injectés avant chaque tour, pour que l'agent ne les prenne pas pour les "
+                "siens.",
+                "type": "boolean",
+                "default": False,
+            },
+            {
                 "key": "prefetch_current_session",
                 "label": "Rappeler aussi la conversation en cours",
                 "description": "Désactivé (conseillé) : le rappel automatique ignore les échanges "
@@ -1981,6 +2000,7 @@ def _hit_dict(hit: Any) -> dict:
             "platform": meta.get("platform", ""),
             "chat": meta.get("chat_name", ""),
             "author": meta.get("author_name") or meta.get("author_id", ""),
+            "author_is_bot": bool(meta.get("author_is_bot")),
         }
     )
     return data

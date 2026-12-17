@@ -72,7 +72,7 @@ META_ID_FIELDS = (
     "platform", "session_id", "chat_id", "chat_type", "thread_id", "scope",
     "author_id", "author_key", "user_id",
 )
-META_STORED_FIELDS = ("author_name", "chat_name")
+META_STORED_FIELDS = ("author_name", "chat_name", "author_is_bot")  # author_is_bot : "1"
 META_FIELDS = (*META_ID_FIELDS, *META_STORED_FIELDS, "created_at")
 
 
