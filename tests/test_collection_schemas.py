@@ -165,7 +165,7 @@ def test_agent_tools_for_records(tmp_path):
 def test_answer_without_any_expected_field_does_not_loop():
     """Un objet JSON sans aucun des champs attendus (noms dans une autre langue, réponse d'un
     modèle hors sujet) ne doit pas boucler : texte libre, ou erreur listant les champs."""
-    from whoosh_memory.photo_schema import validate_values, validate_record
+    from whoosh_memory.photo_schema import validate_record, validate_values
 
     fields = normalize_schema({"fields": [{"name": "author", "type": "text"},
                                           {"name": "status", "type": "choice",
