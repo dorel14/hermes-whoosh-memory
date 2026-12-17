@@ -160,3 +160,17 @@ def test_agent_tools_for_records(tmp_path):
     assert listed["fields"][0]["name"] == "auteur"
     assert "records: add with whoosh_collection_add" in cron.system_prompt_block()
     cron.shutdown()
+
+
+def test_answer_without_any_expected_field_does_not_loop():
+    """Un objet JSON sans aucun des champs attendus (noms dans une autre langue, réponse d'un
+    modèle hors sujet) ne doit pas boucler : texte libre, ou erreur listant les champs."""
+    from whoosh_memory.photo_schema import validate_values, validate_record
+
+    fields = normalize_schema({"fields": [{"name": "author", "type": "text"},
+                                          {"name": "status", "type": "choice",
+                                           "values": ["read", "to read"]}]})
+    values, errors = validate_values({"foo": "bar"}, fields)
+    assert values["author"] == '{"foo": "bar"}' and errors
+    with pytest.raises(SchemaError, match="inconnu"):
+        validate_record({"auteur": "Herbert", "statut": "lu"}, fields)
