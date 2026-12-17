@@ -5,6 +5,14 @@ messages de commit. Les versions antérieures à 0.11.0 sont décrites dans les 
 
 <!-- version list -->
 
+## v0.17.0 (2026-12-17)
+
+### Features
+
+- **memory**: Import MEMORY.md / USER.md, archive removed entries, show index size
+  ([`240dded`](https://github.com/dorel14/hermes-whoosh-memory/commit/240ddedd46ca53b918bfa1bb423d1f2c03dfe30c))
+
+
 ## v0.16.1 (2026-12-16)
 
 ### Bug Fixes
