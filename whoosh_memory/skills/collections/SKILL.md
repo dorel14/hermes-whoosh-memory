@@ -1,7 +1,7 @@
 ---
 name: collections
 description: "Create and fill whoosh-memory indexes dedicated to specific content (file folders, notes produced by the agent), then search them."
-version: 0.17.0
+version: 0.18.0
 author: David Orel (dorel14)
 license: MIT
 metadata:

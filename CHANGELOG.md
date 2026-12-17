@@ -5,6 +5,28 @@ messages de commit. Les versions antérieures à 0.11.0 sont décrites dans les 
 
 <!-- version list -->
 
+## v0.18.0 (2026-12-17)
+
+### Bug Fixes
+
+- **recall**: Do not recall other agents' messages as the user's
+  ([`de1d127`](https://github.com/dorel14/hermes-whoosh-memory/commit/de1d127cfd9f57c3b1985ced02e58266e9a7df59))
+
+- **recall**: Stop re-injecting the current conversation, recall past turns as notes
+  ([`da6d84f`](https://github.com/dorel14/hermes-whoosh-memory/commit/da6d84fd93437539ded693b9328926d592782c95))
+
+- **schema**: No endless recursion when an answer has none of the expected fields
+  ([`d0a1ea0`](https://github.com/dorel14/hermes-whoosh-memory/commit/d0a1ea0a66f30da9c76f0e14ffca2a6fd70d6eff))
+
+### Features
+
+- **deps**: Whoosh-ng 7.0.1 (SPEC v0.17, phase A)
+  ([`2805532`](https://github.com/dorel14/hermes-whoosh-memory/commit/2805532c2788d6e186bd8a6e818ae298de7e0052))
+
+- **skills**: Search the working folder's skills, as Hermes does
+  ([`f1f583b`](https://github.com/dorel14/hermes-whoosh-memory/commit/f1f583b0f0f849e1a39e83a80d6b3d5107dd3399))
+
+
 ## v0.17.0 (2026-12-17)
 
 ### Features
