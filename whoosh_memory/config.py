@@ -35,8 +35,8 @@ DEFAULTS: Dict[str, Any] = {
     "prefetch_max_chars": 3000,
     "prefetch_min_score": 0.25,
     "prefetch_use_hybrid": True,
-    "prefetch_current_session": False,
-    "prefetch_bot_turns": False,  # messages d'autres agents (groupes) : pas de rappel automatique  # ne pas réinjecter la conversation en cours
+    "prefetch_current_session": False,  # ne pas réinjecter la conversation en cours
+    "prefetch_bot_turns": False,  # messages d'autres agents (groupes) : pas de rappel automatique
     "recall_indicator": True,  # ligne « 🧠 whoosh-memory — recalled N memories » dans le chat
     "templates_shared": False,  # modèles de schéma communs à tous les profils (sur option)
     # --- Hybrid search (Phase 2; BM25-only is the MVP fallback) ---
