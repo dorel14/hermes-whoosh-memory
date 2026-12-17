@@ -532,6 +532,8 @@ de la page Whoosh Memory ; les réglages de veille sont propres à chaque collec
 | `index_sessions` | `true` | Indexer chaque tour de conversation |
 | `prefetch_top_k` | `3` | Nombre de souvenirs injectés avant un tour |
 | `prefetch_max_chars` | `3000` | Budget de caractères du contexte injecté |
+| `prefetch_bot_turns` | `false` | Rappeler aussi, dans un groupe, les messages d'autres bots (toujours cherchables, marqués `author_is_bot`) |
+| `prefetch_current_session` | `false` | Rappeler aussi les échanges de la conversation en cours (déjà dans le contexte : les réinjecter fait répéter l'agent) |
 | `recall_indicator` | `true` | Ligne « 🧠 whoosh-memory — recalled N memories » dans le chat ; `false` la masque sans couper le rappel |
 | `skills_index` | `true` | Indexer le contenu des skills |
 | `skills_max_file_kb` | `256` | Taille maximale d'un fichier annexe indexé |

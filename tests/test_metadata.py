@@ -70,7 +70,9 @@ def test_turns_carry_platform_chat_author_and_date(make):
     assert hit["platform"] == "telegram" and hit["chat"] == "Famille" and hit["author"] == "Paul"
     assert hit["date"] == time.strftime("%Y-%m-%d", time.gmtime())
     assert hit["title"] == "Famille — Paul"
-    assert "(" in group.prefetch("quand est le barbecue ?")  # libellé date · chat · auteur
+    # Depuis une autre conversation (la conversation en cours n'est jamais rappelée).
+    recalled = group.prefetch("quand est le barbecue ?", session_id="autre")
+    assert "(" in recalled and "said" in recalled  # libellé date · chat · auteur
 
 
 def test_group_never_sees_private_conversations(make):
