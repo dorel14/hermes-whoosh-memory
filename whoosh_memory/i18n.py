@@ -213,6 +213,11 @@ EN: dict[str, str] = {
     "URL de base des images": "Base URL of the images",
     "Argument consigne de l'outil": "Tool's instruction argument",
     "Argument schéma de l'outil": "Tool's schema argument",
+    "Rappeler aussi la conversation en cours": "Also recall the current conversation",
+    "Désactivé (conseillé) : le rappel automatique ignore les échanges de la conversation en "
+    "cours, déjà sous les yeux de l'agent ; les réinjecter le pousse à les répéter.": "Off "
+    "(recommended): automatic recall skips the exchanges of the current conversation, which the "
+    "agent already sees; injecting them again makes it repeat them.",
     "Partager les modèles de schéma entre les agents": "Share schema templates between agents",
     "Désactivé : les modèles enregistrés restent propres à cet agent. Activé : un admin peut "
     "aussi enregistrer des modèles communs à tous les agents de l'installation, visibles par ceux "

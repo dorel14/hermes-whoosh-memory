@@ -102,13 +102,31 @@ def test_hooks_in_manifest_are_implemented(plugin):
 def test_turn_is_indexed_then_recalled(provider):
     provider.sync_turn("Mon serveur Proxmox s'appelle optiplex", "Noté.", session_id="s1")
     provider.on_session_end([])  # attend la fin des écritures
-    context = provider.prefetch("comment s'appelle mon serveur Proxmox ?")
+    later = {"session_id": "s2"}  # une conversation suivante
+    context = provider.prefetch("comment s'appelle mon serveur Proxmox ?", **later)
     assert "optiplex" in context
     assert provider.recall_status().count >= 1
     # Ligne d'indicateur masquée sur demande, rappel inchangé.
     provider._config["recall_indicator"] = False
-    assert "optiplex" in provider.prefetch("comment s'appelle mon serveur Proxmox ?")
+    assert "optiplex" in provider.prefetch("comment s'appelle mon serveur Proxmox ?", **later)
     assert provider.recall_status() is None
+
+
+def test_recall_skips_current_conversation_and_reads_as_past_notes(provider):
+    """Un échange de la conversation en cours n'est pas réinjecté (l'agent le voit déjà et le
+    répétait) ; un ancien échange devient une note datée de ce que l'utilisateur a dit, sans
+    dialogue « Utilisateur : / Assistant : » ni réponse de l'assistant."""
+    provider.sync_turn("Je pars à Lisbonne samedi avec Marc", "Super, bon voyage à Lisbonne !",
+                       session_id="s1")
+    provider.on_session_end([])
+    assert provider.prefetch("où je pars samedi ?", session_id="s1") == ""
+    assert provider.recall_status() is None
+    recalled = provider.prefetch("où je pars samedi ?", session_id="s2")
+    assert "said: «Je pars à Lisbonne samedi avec Marc»" in recalled
+    assert "Utilisateur :" not in recalled and "bon voyage" not in recalled
+    assert recalled.startswith("Notes from earlier conversations") and "do not repeat" in recalled
+    provider._config["prefetch_current_session"] = True  # réglage : ancien comportement
+    assert "Lisbonne" in provider.prefetch("où je pars samedi ?", session_id="s1")
 
 
 def test_trivial_prompt_skips_recall(provider):

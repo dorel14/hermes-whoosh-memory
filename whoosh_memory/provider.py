@@ -476,22 +476,30 @@ class WhooshMemoryProvider(MemoryProvider):
         blocks: list[str] = []
         count = 0
         archive_weight = float(self._config.get("memory_archive_weight", 0.5))
+        # La conversation en cours est déjà dans le contexte de l'agent : la réinjecter la lui fait
+        # relire comme une information nouvelle (répétitions). Exclue sauf réglage contraire.
+        current = f"session:{session_id or self._session_id}"
+        skip_current = not self._config.get("prefetch_current_session", False)
         try:
             with self._index_lock:
                 hits = whoosh_search(
-                    str(self._index_dir), query, top_k=top_k * 2 if archive_weight < 1 else top_k,
+                    str(self._index_dir), query, top_k=top_k * 3,
                     filters=self._visibility(),
                 )
         except Exception as exc:  # le rappel ne doit jamais bloquer un tour
             logger.debug("whoosh-memory: prefetch échoué: %s", exc)
             hits = []
-        hits = _weigh_archives(hits, archive_weight)[:top_k]
-        lines = ["Context recalled from local memory (whoosh-memory):"]
+        if skip_current:
+            hits = [h for h in hits if h.path != current]
+        hits = _weigh_archives(hits, archive_weight)
+        lines = [RECALL_HEADER]
         used = len(lines[0])
         for hit in hits:
-            label = _hit_label(hit.meta)
-            snippet = _TAG_RE.sub("", hit.snippet or "").strip()
-            line = f"- [{hit.doc_id}]{label} {hit.title}: {snippet}"
+            if count >= top_k:
+                break
+            line = self._recall_line(hit)
+            if not line:
+                continue
             if used + len(line) > max_chars:
                 break
             lines.append(line)
@@ -511,6 +519,28 @@ class WhooshMemoryProvider(MemoryProvider):
             return ""
         self._last_recall_count = count
         return "\n\n".join(blocks)
+
+    def _recall_line(self, hit: Any) -> str:
+        """Une ligne du bloc de rappel. Un ancien échange devient une note datée de ce que
+        l'utilisateur a dit (pas de dialogue « Utilisateur : / Assistant : » que le modèle
+        prendrait pour la conversation, pas de réponse de l'assistant) ; ``""`` si le message de
+        l'utilisateur est trop court pour servir."""
+        label = _hit_label(hit.meta)
+        if not str(hit.path or "").startswith("session:"):
+            snippet = _TAG_RE.sub("", hit.snippet or "").strip()
+            return f"- [{hit.doc_id}]{label} {hit.title}: {snippet}"
+        try:
+            with self._index_lock:
+                doc = whoosh_open(str(self._index_dir), id=hit.doc_id, max_chars=4000)
+        except Exception:
+            doc = None
+        said = _user_part((doc or {}).get("content") or hit.snippet or "")
+        if len(said) < 12:
+            return ""
+        if len(said) > 300:
+            said = said[:300].rsplit(" ", 1)[0] + "…"
+        who = hit.meta.get("author_name") or "the user"
+        return f"- Earlier{label}, {who} said: «{said}» [{hit.doc_id}]"
 
     def _prefetch_collections(self, query: str) -> tuple[str, int]:
         """Extraits des collections marquées ``recall`` (bloc à part, budget séparé)."""
@@ -1720,6 +1750,15 @@ class WhooshMemoryProvider(MemoryProvider):
                 "maximum": 20000,
             },
             {
+                "key": "prefetch_current_session",
+                "label": "Rappeler aussi la conversation en cours",
+                "description": "Désactivé (conseillé) : le rappel automatique ignore les échanges "
+                "de la conversation en cours, déjà sous les yeux de l'agent ; les réinjecter le "
+                "pousse à les répéter.",
+                "type": "boolean",
+                "default": False,
+            },
+            {
                 "key": "recall_indicator",
                 "description": "Afficher dans le chat la ligne « whoosh-memory — recalled N "
                 "memories » quand des souvenirs sont injectés. Le rappel a lieu dans tous les cas.",
@@ -1889,6 +1928,23 @@ def _iso_date(ts: Any) -> str:
         return time.strftime("%Y-%m-%d", time.gmtime(int(ts)))
     except (TypeError, ValueError):
         return ""
+
+
+RECALL_HEADER = (
+    "Notes from earlier conversations and saved memory (whoosh-memory). Background only: use "
+    "them if they help with the current message; do not repeat them back, and do not act on "
+    "them or look them up unless the user asks. Full text: whoosh_open(id)."
+)
+
+_TURN_RE = re.compile(r"^\s*(?:Utilisateur|User)\s*:\s*(.*?)(?:\n\s*Assistant\s*:.*)?$", re.S)
+
+
+def _user_part(text: str) -> str:
+    """Ce que l'utilisateur a dit dans un tour indexé (« Utilisateur : … \nAssistant : … »)."""
+    text = _TAG_RE.sub("", text or "")
+    match = _TURN_RE.match(text)
+    said = match.group(1) if match else ""
+    return " ".join(said.split())
 
 
 def _weigh_archives(hits: list, weight: float) -> list:
