@@ -298,5 +298,6 @@ var WM_EN = {
   "Modèle partagé : {0}": "Shared template: {0}",
   "Modèle « {0} » enregistré : il est proposé pour les prochaines collections de cet agent.": "Template \"{0}\" saved: it is offered for this agent's next collections.",
   "Modèle « {0} » enregistré : il est proposé à tous les agents qui partagent les modèles.": "Template \"{0}\" saved: it is offered to every agent that shares templates.",
-  "Partager avec tous les agents de l'installation": "Share with every agent of the installation"
+  "Partager avec tous les agents de l'installation": "Share with every agent of the installation",
+  "Dépendance manquante : whoosh-ng": "Missing dependency: whoosh-ng"
 };

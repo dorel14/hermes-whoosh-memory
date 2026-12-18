@@ -278,7 +278,14 @@ def status() -> dict[str, Any]:
         "jobs": jobs,
         "codemode": _localized_codemode(_codemode_status()),
         "memory": _memory_detail(),
+        "dependencies": _dependencies(),
     }
+
+
+def _dependencies() -> dict[str, Any]:
+    """whoosh-ng présent dans l'environnement Python de Hermes, sinon marche à suivre."""
+    _engine()
+    return importlib.import_module(f"{_PKG}.deps").dependency_status(_LANG.get())
 
 
 def _builtin_memory():
@@ -384,9 +391,12 @@ def _start_skills_scan(*, full: bool, announce: bool) -> bool:
                 progress.start(0, unit="skills")  # rien n'avait changé : le dire quand même
                 progress.finish(stats)
         except Exception as exc:  # index tenu par l'agent, whoosh-ng absent…
+            deps = importlib.import_module(f"{_PKG}.deps")
+            message = (deps.missing_message(lang=_LANG.get()) if deps.is_missing_whoosh(exc)
+                       else str(exc))
             logger.info("whoosh-memory: index des skills non mis à jour depuis la page: %s", exc)
             if announce:
-                progress.fail(str(exc))
+                progress.fail(message)
 
     with _jobs_lock:
         job = _jobs.get(key)
