@@ -5,6 +5,14 @@ messages de commit. Les versions antérieures à 0.11.0 sont décrites dans les 
 
 <!-- version list -->
 
+## v0.18.1 (2026-12-18)
+
+### Bug Fixes
+
+- **deps**: Explain a missing whoosh-ng instead of "No module named 'whoosh'"
+  ([`d66f61e`](https://github.com/dorel14/hermes-whoosh-memory/commit/d66f61e5d2699172af0b6e10da6200b3f1f12865))
+
+
 ## v0.18.0 (2026-12-17)
 
 ### Bug Fixes
