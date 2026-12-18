@@ -549,7 +549,8 @@ var WM_EN = {
   "Modèle partagé : {0}": "Shared template: {0}",
   "Modèle « {0} » enregistré : il est proposé pour les prochaines collections de cet agent.": "Template \"{0}\" saved: it is offered for this agent's next collections.",
   "Modèle « {0} » enregistré : il est proposé à tous les agents qui partagent les modèles.": "Template \"{0}\" saved: it is offered to every agent that shares templates.",
-  "Partager avec tous les agents de l'installation": "Share with every agent of the installation"
+  "Partager avec tous les agents de l'installation": "Share with every agent of the installation",
+  "Dépendance manquante : whoosh-ng": "Missing dependency: whoosh-ng"
 };
 
 // Interface whoosh-memory partagée entre l'onglet de l'ancien dashboard (dashboard/dist/index.js)
@@ -1373,6 +1374,12 @@ function createWhooshMemoryUI(env) {
         skillsMsg ? h("div", { className: "text-xs text-muted-foreground" }, skillsMsg) : null),
       h(CardContent, { className: "flex flex-col gap-4" },
         error ? h("div", { className: "text-sm text-destructive" }, error) : null,
+        // whoosh-ng absent de l'environnement de Hermes : message du serveur (déjà traduit).
+        data && data.dependencies && data.dependencies.ok === false
+          ? h("div", { className: "rounded-md border border-destructive p-3 text-sm text-destructive", role: "alert" },
+            h("div", { className: "font-medium" }, T("Dépendance manquante : whoosh-ng")),
+            h("div", null, data.dependencies.message))
+          : null,
         data ? h("div", { className: "grid grid-cols-3 gap-2 text-center" },
           [[T("Mémoire"), data.indexes.memory, HELP.idx_memory], [T("Skills"), data.indexes.skills, HELP.idx_skills],
             [T("Veille"), data.indexes.veille, HELP.idx_veille]].map(function (x) {

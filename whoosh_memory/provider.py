@@ -250,7 +250,10 @@ class WhooshMemoryProvider(MemoryProvider):
                     max_file_kb=int(self._config.get("skills_max_file_kb", 256)),
                 )
             except Exception as exc:  # whoosh-ng absent : l'index des skills est désactivé
-                logger.warning("whoosh-memory: index des skills indisponible: %s", exc)
+                from .deps import is_missing_whoosh, missing_message
+
+                logger.warning("whoosh-memory: index des skills indisponible: %s",
+                               missing_message() if is_missing_whoosh(exc) else exc)
                 self._skills = None
             if self._skills is not None:
                 self._submit(self._refresh_skills, lock=self._skills_lock)
@@ -1409,6 +1412,11 @@ class WhooshMemoryProvider(MemoryProvider):
         if tool_name == "whoosh_stats":
             with self._index_lock:
                 stats = whoosh_stats(index_dir)
+            from .deps import dependency_status
+
+            deps = dependency_status()
+            if not deps["ok"]:
+                stats["dependencies"] = deps  # whoosh-ng absent : dire quoi faire
             if self._skills is not None:
                 with self._skills_lock:
                     stats["skills_index"] = self._skills.stats()

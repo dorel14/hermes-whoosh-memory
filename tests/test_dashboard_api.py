@@ -332,3 +332,8 @@ def test_schema_templates(client):
         "title": "Commun", "kind": "records", "scope": "shared", "schema": {"a": "x"}})
     assert shared.status_code == 400 and "templates_shared" in shared.json()["detail"]
     assert client.get(base + "/collections").json()["templates_shared"] is False
+
+
+def test_status_reports_dependencies(client):
+    deps = client.get("/api/plugins/whoosh-memory/status").json()["dependencies"]
+    assert deps["ok"] is True and deps["whoosh_ng"]
