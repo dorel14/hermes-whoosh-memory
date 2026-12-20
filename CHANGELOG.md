@@ -5,6 +5,14 @@ messages de commit. Les versions antérieures à 0.11.0 sont décrites dans les 
 
 <!-- version list -->
 
+## v0.18.3 (2026-12-20)
+
+### Bug Fixes
+
+- **ui**: Use generic placeholders instead of a personal example
+  ([`19b1dee`](https://github.com/dorel14/hermes-whoosh-memory/commit/19b1dee8eab832a2986850814853ce54037eb8f0))
+
+
 ## v0.18.2 (2026-12-20)
 
 ### Bug Fixes
