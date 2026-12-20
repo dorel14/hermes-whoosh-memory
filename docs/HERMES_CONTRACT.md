@@ -376,3 +376,19 @@ configuration, lue par `hermes_cli.config.load_config_readonly()` (API publique)
   Les règles de `skill_utils` (module interne) sont réimplémentées dans `skills_index.py`, comme le
   reste du scan des skills.
 
+
+## 22. Secrets et variables du backend vision : portée du profil, sans repli
+
+Revue du catalogue Hermes. Module : `whoosh_memory/hermes_config.py`.
+
+- Jeton de vision (`WHOOSH_MEMORY_VISION_TOKEN`) : `agent.secret_scope.get_secret`. Interpolation
+  `${VAR}` / `${env:VAR}` des serveurs MCP : `get_secret`, puis `hermes_cli.config.get_env_value`
+  (`.env` du profil, lui aussi limité à la portée, hermes-agent #67027).
+- **Une erreur de portée vaut « indisponible »**. Exemple : `UnscopedSecretError` levée sous
+  multiplexage sans portée active. Dans ce cas, le jeton est vide et `${VAR}` reste non résolu ;
+  le serveur MCP échoue alors à l'authentification, sans recevoir la valeur d'un autre profil.
+  Aucune erreur de Hermes ne mène à `os.environ`.
+- Même règle pour la configuration (`load_config_readonly`) et le dossier du profil
+  (`hermes_constants.get_hermes_home`). Une erreur donne une configuration vide, sans relire le
+  `config.yaml` du `HERMES_HOME` du lancement.
+- L'environnement du processus n'est lu que hors de Hermes (`ImportError` : tests, outil autonome).

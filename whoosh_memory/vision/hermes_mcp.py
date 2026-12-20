@@ -3,8 +3,10 @@
 Contrat (hermes-agent 374a44e1) :
 
 - Lecture de ``mcp_servers`` par ``hermes_cli.config.load_config_readonly()`` (API publique,
-  configuration fusionnée avec les ``${VAR}`` résolus) ; hors de Hermes, lecture directe de
-  ``config.yaml`` et résolution des ``${VAR}`` (environnement puis ``.env`` du profil).
+  configuration fusionnée avec les ``${VAR}`` résolus) ; les ``${VAR}`` restants sont résolus
+  dans la portée du profil (``hermes_config.env_value``) ; une erreur de portée les laisse
+  non résolus, sans repli sur l'environnement du processus. Hors de Hermes, lecture directe de
+  ``config.yaml`` et de l'environnement.
 - Clés d'une entrée : ``url`` (serveur HTTP ; sans ``url`` c'est un serveur stdio
   ``command``/``args``/``env``/``cwd``), ``headers`` (dict), ``transport`` (``"sse"``, sinon
   streamable HTTP avec repli SSE), ``auth`` (``"oauth"``), ``enabled`` (vrai par défaut).
@@ -51,19 +53,24 @@ def _interpolate(value: Any) -> Any:
     return value
 
 
-def _hermes_home(hermes_home: Optional[Path]) -> Path:
+def _hermes_home(hermes_home: Optional[Path]) -> Optional[Path]:
+    """Dossier du profil : celui reçu, sinon celui de la portée de Hermes. Une erreur de portée
+    donne ``None`` (indisponible) ; ``HERMES_HOME`` du processus seulement hors de Hermes."""
     if hermes_home is not None:
         return Path(hermes_home)
     try:
         from hermes_constants import get_hermes_home
-
+    except ImportError:  # hors de Hermes
+        return Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes")
+    try:
         return Path(get_hermes_home())
     except Exception:
-        return Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes")
+        return None
 
 
 def load_servers(hermes_home: Optional[Path] = None) -> dict[str, dict[str, Any]]:
-    """Tous les serveurs MCP déclarés dans Hermes, ``${VAR}`` résolus."""
+    """Tous les serveurs MCP déclarés dans Hermes, ``${VAR}`` résolus dans la portée du profil
+    (une variable indisponible reste ``${VAR}`` : jamais la valeur d'un autre profil)."""
     from ..hermes_config import read_config
 
     servers = read_config(_hermes_home(hermes_home)).get("mcp_servers")
