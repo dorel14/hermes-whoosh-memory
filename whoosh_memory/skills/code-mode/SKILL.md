@@ -56,7 +56,7 @@ return done;
 Photos: return only the paths and two fields:
 
 ```js
-const r = tools.wm_collection_search({collections: ["lina"], where: {level: "soft"},
+const r = tools.wm_collection_search({collections: ["holidays"], where: {level: "soft"},
                                       fields: ["outfit", "setting"], limit: 20});
 return r.results.map(x => `${x.filename}: ${x.fields.outfit} (${x.fields.setting})`);
 ```
