@@ -5,6 +5,14 @@ messages de commit. Les versions antérieures à 0.11.0 sont décrites dans les 
 
 <!-- version list -->
 
+## v0.18.2 (2026-12-20)
+
+### Bug Fixes
+
+- **vision**: Keep vision credentials and MCP interpolation profile-scoped
+  ([`7578f78`](https://github.com/dorel14/hermes-whoosh-memory/commit/7578f7869f2893084701b8620debcfd1a96564a1))
+
+
 ## v0.18.1 (2026-12-18)
 
 ### Bug Fixes
