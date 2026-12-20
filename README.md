@@ -176,9 +176,9 @@ chaque photo **selon les champs que tu as choisis**, puis la fiche est indexée.
 donner une fiche d'exemple :
 
 ```
-whoosh_collections(action="create", name="lina", description="Photos de Lina (agent IA)",
-                   paths=["/opt/data/photos/lina"],
-                   photo_schema={"filename": "lina_001.jpg",
+whoosh_collections(action="create", name="vacances", description="Photos de vacances",
+                   paths=["/opt/data/photos/vacances"],
+                   photo_schema={"filename": "vacances_001.jpg",
                                  "contexte": "cabine / extérieur / lit / etc.",
                                  "tenue": "description de la tenue",
                                  "niveau": "soft / suggestif / sensuel / nsfw",
@@ -218,7 +218,7 @@ acceptée. `filename` et `path` sont remplis par le plugin.
   - `openai` : `response_format` de type `json_schema` (sortie contrainte d'Ollama, vLLM, LM
     Studio…) ; si le serveur le refuse (HTTP 400 ou 422), repli sur `json_object`.
   Le schéma n'est pas envoyé en mode `replace` avec une consigne de collection (réponse libre).
-- **Consigne de la collection** (`prompt`) : contexte ou style donné au modèle (« Lina est un agent IA,
+- **Consigne de la collection** (`prompt`) : contexte ou style donné au modèle (« photos de famille,
   décris en français »). `prompt_mode="complete"` (défaut) la place avant les consignes des champs ;
   `"replace"` l'envoie seule, pour un petit modèle comme moondream qui répond en texte libre.
   `{champs}` est remplacé par la liste des champs. Changer la consigne relance les descriptions.

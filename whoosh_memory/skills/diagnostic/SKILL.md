@@ -43,7 +43,7 @@ model), `mcp` (MCP server, e.g. moondream) or `openai` (OpenAI-compatible API), 
    explicit error.
 2. **MCP server**:
    - `whoosh_vision_mcp_list()` lists the MCP servers declared in Hermes;
-     `whoosh_vision_mcp_list(server="linas-vision")` lists its tools and their parameters.
+     `whoosh_vision_mcp_list(server="my-vision")` lists its tools and their parameters.
    - Settings: `vision_mcp_server` (any server declared in Hermes, HTTP or stdio: Hermes' open
      connection is reused, otherwise the plugin connects with the declared URL and headers or runs
      the declared command; OAuth servers only through Hermes' connection; nothing to enter again), `vision_mcp_tool` (tool that describes the image), `vision_mcp_image_arg`

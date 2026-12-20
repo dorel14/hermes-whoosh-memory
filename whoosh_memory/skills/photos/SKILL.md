@@ -25,15 +25,15 @@ it is then indexed and filterable. The model writes the values in the language s
    **example entry** in `photo_schema`:
 
    ```
-   whoosh_collections(action="create", name="lina",
-     description="Photos of Lina (AI character): outfits, places, mood",
-     paths=["/opt/data/photos/lina"],
+   whoosh_collections(action="create", name="holidays",
+     description="Holiday photos: places, people, activities",
+     paths=["/opt/data/photos/holidays"],
      photo_schema={"setting": "cabin / outdoor / bed / etc.",
                    "outfit": "outfit description",
                    "level": "soft / suggestive / sensual / nsfw",
                    "keywords": ["winter", "selfie"],
                    "short_description": "one sentence"},
-     prompt="The person in the photos is Lina, an AI character.",
+     prompt="Family photos taken outdoors.",
      limit=20)
    ```
 
@@ -56,13 +56,13 @@ it is then indexed and filterable. The model writes the values in the language s
 
 ## Describe in batches
 
-- `whoosh_collections(action="index", name="lina", limit=50)` describes at most `limit` images
+- `whoosh_collections(action="index", name="holidays", limit=50)` describes at most `limit` images
   (default: `photos_batch_size` setting). In a normal session the batch runs in the background; in
   cron, it runs during the call.
 - Follow the progress with `whoosh_collections(action="list")` (`last_scan`: `described`, `cached`,
   `pending`, `errors`) or on the Whoosh Memory page (Webapp, Hermes Desktop).
 - Run it again while `pending` > 0. For a large folder, suggest a cron job that calls
-  `whoosh_collections(action="index", name="lina", limit=100)` every hour.
+  `whoosh_collections(action="index", name="holidays", limit=100)` every hour.
 - Descriptions are cached by content hash: a renamed or moved photo is not described again. Adding a
   field or changing the instructions (`action="update"`) redoes the descriptions; changing a field's
   type is refused (create a new field).
@@ -71,7 +71,7 @@ it is then indexed and filterable. The model writes the values in the language s
 
 ## Search
 
-- By criteria: `whoosh_collection_search(collections=["lina"], where={"level": "soft",
+- By criteria: `whoosh_collection_search(collections=["holidays"], where={"level": "soft",
   "keywords": ["beach"]})`. List of choices: one value or a list (any of them); keywords: a word or a
   list (all of them); number: `{"min": 2, "max": 5}`.
 - By text: `query="red dress sunset"`, can be combined with `where`.
