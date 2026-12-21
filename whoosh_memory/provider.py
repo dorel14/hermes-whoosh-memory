@@ -386,7 +386,12 @@ class WhooshMemoryProvider(MemoryProvider):
             return []
         manager = self._can_manage_collections()
         out = []
-        for name in self._collections.names():
+        try:
+            names = self._collections.names()
+        except CollectionError as exc:  # registre illisible : signalé, jamais écrasé
+            logger.warning("whoosh-memory: %s", exc)
+            return []
+        for name in names:
             try:
                 if manager or not self._collections.get(name).get("private"):
                     out.append(name)

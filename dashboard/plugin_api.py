@@ -560,8 +560,12 @@ def _summary(colls: Any, name: str) -> dict[str, Any]:
 @router.get("/collections")
 def list_collections() -> dict[str, Any]:
     colls, config = _collections()
+    try:
+        names = colls.names()
+    except sys.modules[f"{_PKG}.collections"].CollectionError as exc:
+        raise _error(exc) from exc
     return {
-        "collections": [_summary(colls, n) for n in colls.names()],
+        "collections": [_summary(colls, n) for n in names],
         "veille_defaults": sys.modules[f"{_PKG}.collections"].VEILLE_DEFAULTS,
         "veille_fields": [
             {"name": n, "type": _t(t), "filled_by": _t(by), "description": _t(d)}

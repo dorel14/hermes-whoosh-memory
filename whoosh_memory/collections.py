@@ -253,11 +253,30 @@ class Collections:
     # -- registre --
 
     def _load(self) -> dict[str, dict[str, Any]]:
+        """Registre des collections ; ``{}`` s'il n'existe pas encore.
+
+        Un registre présent mais illisible (droits après une copie, JSON abîmé) lève
+        :class:`CollectionError` au lieu de passer pour vide : sinon la première création
+        l'écraserait et toutes les collections seraient perdues."""
         try:
-            data = json.loads(self._registry_path.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
-        except (OSError, ValueError):
+            text = self._registry_path.read_text(encoding="utf-8")
+        except FileNotFoundError:
             return {}
+        except OSError as exc:
+            raise CollectionError(
+                f"registre des collections illisible : {self._registry_path} ({exc}). "
+                "Vérifiez le propriétaire et les droits du dossier whoosh-memory."
+            ) from exc
+        try:
+            data = json.loads(text)
+        except ValueError as exc:
+            raise CollectionError(
+                f"registre des collections abîmé : {self._registry_path} ({exc}). "
+                "Restaurez-le depuis une sauvegarde ; il n'est pas écrasé."
+            ) from exc
+        if not isinstance(data, dict):
+            raise CollectionError(f"registre des collections invalide : {self._registry_path}")
+        return data
 
     def _save(self, registry: dict[str, dict[str, Any]]) -> None:
         tmp = self._registry_path.with_suffix(".json.tmp")
