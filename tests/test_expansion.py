@@ -111,3 +111,8 @@ def test_prf_respects_filters(tmp_path):
     exp = expansion.Expansion({}, mode="synonyms+prf")
     whoosh_search(idx, "projet", top_k=5, filters={"eq": {"user_id": "autre"}}, expansion=exp)
     assert all(t["term"] != "zanzibar" for t in exp.added)
+
+
+def test_question_mark_is_not_a_wildcard(tmp_path):
+    idx = _memory(tmp_path, {"a": "le serveur proxmox de la maison", "b": "autre chose"})
+    assert [h.doc_id for h in whoosh_search(idx, "c'est quoi proxmox?", top_k=5)] == ["a"]

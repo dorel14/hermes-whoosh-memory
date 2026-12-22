@@ -24,6 +24,8 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from .search import natural_query
+
 logger = logging.getLogger(__name__)
 
 __all__ = ["VeilleIndex", "normalize_url", "parse_date"]
@@ -378,7 +380,7 @@ class VeilleIndex:
                 parser = MultifieldParser(
                     self.SEARCH_FIELDS + extra, self._ix.schema, group=OrGroup.factory(0.9)
                 )
-                q = parser.parse(query)
+                q = parser.parse(natural_query(query))
                 if expansion is not None:
                     q = expansion.expand_query(
                         q, self._ix.schema, ["summary", *self.SEARCH_FIELDS, *extra],

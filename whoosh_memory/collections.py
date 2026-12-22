@@ -59,6 +59,7 @@ from .photo_schema import (
     schema_hash,
     validate_record,
 )
+from .search import natural_query
 
 logger = logging.getLogger(__name__)
 
@@ -941,7 +942,7 @@ class Collections:
                 if f.type in ("text", "keywords") and prefix + f.name in ix.schema
             ]
             parser = MultifieldParser(searchable, ix.schema, group=OrGroup.factory(0.9))
-            parts.append(parser.parse(query))
+            parts.append(parser.parse(natural_query(query)))
         out: list[tuple[float, dict[str, Any]]] = []
         seen: set[str] = set()
         with ix.searcher() as searcher:
@@ -1003,7 +1004,7 @@ class Collections:
                 if f.type in ("text", "keywords") and prefix + f.name in ix.schema
             ]
             parser = MultifieldParser(searchable, ix.schema, group=OrGroup.factory(0.9))
-            parts.append(parser.parse(query))
+            parts.append(parser.parse(natural_query(query)))
         out: list[tuple[float, dict[str, Any]]] = []
         with ix.searcher() as searcher:
             if parts and expansion is not None:

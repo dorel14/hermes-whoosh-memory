@@ -25,6 +25,16 @@ from pathlib import Path
 from typing import Any, Iterable, Optional, Sequence
 
 
+_QMARK_RE = re.compile(r"[?¿]")
+
+
+def natural_query(text: str) -> str:
+    """Requête en langage naturel pour le ``QueryParser`` : sans ``?``, que whoosh lit comme un
+    joker d'un caractère. « c'est quoi proxmox? » devenait ``Wildcard('proxmox?')``, qui exige
+    un caractère de plus : aucun résultat. ``*`` est gardé (joker voulu : ``proxm*``)."""
+    return _QMARK_RE.sub(" ", text or "")
+
+
 def _tokenize(text: str) -> list[str]:
     """Tokenise un texte en minuscules (alphanumérique uniquement)."""
     return re.findall(r"[a-zA-Z0-9\u00c0-\u024f]+", text.lower())
@@ -474,7 +484,7 @@ class _Index:
             with self._whoosh.searcher(weighting=BM25F) as searcher:
                 parser = QueryParser("content", self._whoosh.schema, group=OrGroup.factory(0.9))
                 try:
-                    q = parser.parse(query)
+                    q = parser.parse(natural_query(query))
                 except Exception:
                     return []
                 fq = _whoosh_filter(filters, self._whoosh.schema.names())
@@ -570,7 +580,7 @@ class _Index:
         with self._whoosh.searcher(weighting=BM25F) as searcher:
             parser = QueryParser("content", self._whoosh.schema, group=OrGroup.factory(0.9))
             try:
-                parsed = parser.parse(query)
+                parsed = parser.parse(natural_query(query))
             except Exception:
                 return []
             if expansion is not None:
