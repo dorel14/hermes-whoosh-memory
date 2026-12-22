@@ -1,6 +1,6 @@
 # Contrat whoosh-ng (v0.17)
 
-API de whoosh-ng utilisées par le plugin, vérifiées dans le source **7.0.1** (PyPI). Même principe
+API de whoosh-ng utilisées par le plugin, vérifiées dans le source **7.0.1**, revues pour **7.2.0** (PyPI). Même principe
 que `HERMES_CONTRACT.md` : chaque API est citée avant d'être utilisée. Complété phase par phase
 (SPEC v0.17, `specs/SPEC-v0.17-whoosh-ng-7.md` dans le projet).
 
@@ -8,7 +8,7 @@ que `HERMES_CONTRACT.md` : chaque API est citée avant d'être utilisée. Compl�
 
 ### Dépendance
 
-`whoosh-ng>=7.0.1,<8` (`pyproject.toml`). Les vecteurs restent optionnels : `whoosh_modern` et
+`whoosh-ng>=7.0.1,<8` (`pyproject.toml`, relevé à 7.1.0, voir plus bas). Les vecteurs restent optionnels : `whoosh_modern` et
 `numpy` (extra `vector`) ; sans eux, BM25 pur comme avant. La CI installe `whoosh-ng[vector]` pour
 couvrir les deux chemins.
 
@@ -40,20 +40,13 @@ classement, ce qui est voulu.
   `embedding_normalize` est désactivé. Les index existants (5.4, sans le drapeau) ne sont pas
   reconstruits : leurs vecteurs étaient normalisés par défaut.
 
-### Défaut de whoosh-ng 7.0.1 : index vectoriel non rouvrable
+### Index vectoriels : rouvrables depuis 7.1.0
 
-`whoosh_modern.columns.vector_column.VectorColumn.__init__` garde la classe
-`numpy.float32` (ou `float16`) dans `self._np_dtype`, qui est enregistrée avec le schéma.
-`whoosh.util.safe_pickle` n'autorise de `numpy` que `ndarray` et `dtype` : **tout index créé
-en 7.0.1 avec un champ `VECTOR` lève `UnsafePickleError` à la réouverture.** Le plugin retombait
-alors en BM25 pur sans le dire.
-
-Correctif local (`search._allow_vector_dtypes`, appelé quand les vecteurs sont disponibles) :
-ajoute seulement `numpy.float32` et `numpy.float16` (des constructeurs de nombres) à la liste
-autorisée de `safe_pickle._SAFE_GLOBALS`, sans désactiver la vérification. Sans effet si
-whoosh-ng les autorise déjà. **À retirer** quand whoosh-ng corrigera `VectorColumn` (ne pas
-enregistrer la classe numpy, la retrouver depuis `dtype` au chargement) ; la dépendance minimale
-passera alors à cette version. Test : `tests/test_vectors_ng7.py`.
+whoosh-ng 7.0.1 enregistrait `numpy.float32` dans le schéma d'un champ `VECTOR`, que son chargeur
+restreint refusait ensuite (dorel14/whoosh-ng#572). Corrigé en **7.1.0** (« Reopen indexes with a
+VECTOR field under the safe unpickler ») : la dépendance minimale passe à `whoosh-ng>=7.1.0,<8` et
+le correctif local `search._allow_vector_dtypes` est retiré. Vérifié : un index créé en 7.0.1 se
+rouvre sous 7.2.0 sans correctif. Test : `tests/test_vectors_ng7.py`.
 
 ### Écritures : `BatchIndexWriter` non retenu
 

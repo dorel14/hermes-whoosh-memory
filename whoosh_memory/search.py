@@ -67,34 +67,6 @@ except Exception:  # ImportError / ModuleNotFoundError / numpy absent
     _VECTOR_AVAILABLE = False
 
 
-def _allow_vector_dtypes() -> bool:
-    """whoosh-ng 7.0.1 : ``VectorColumn`` enregistre la classe ``numpy.float32`` (ou
-    ``float16``) dans le schéma, que son propre chargeur restreint refuse ensuite
-    (``UnsafePickleError``) : un index créé avec un champ ``VECTOR`` ne se rouvre pas.
-
-    Ajoute ces deux seuls noms à la liste autorisée (des constructeurs de nombres, sans effet de
-    bord), sans désactiver la vérification. Sans effet si whoosh-ng les autorise déjà. À retirer
-    quand la dépendance minimale contiendra le correctif."""
-    try:
-        from whoosh.util import safe_pickle
-    except Exception:  # whoosh-ng < 7 : pas de chargeur restreint
-        return False
-    try:
-        safe_pickle.check_global("numpy", "float32")
-        return False
-    except safe_pickle.UnsafePickleError:
-        pass
-    allowed = getattr(safe_pickle, "_SAFE_GLOBALS", None)
-    if not isinstance(allowed, dict) or not isinstance(allowed.get("numpy"), frozenset):
-        return False
-    allowed["numpy"] = allowed["numpy"] | {"float32", "float16"}
-    return True
-
-
-if _VECTOR_AVAILABLE:
-    _allow_vector_dtypes()
-
-
 #: Métadonnées d'un souvenir (v0.9) : d'où il vient et qui l'a écrit.
 #: ``scope`` identifie la conversation (clé de session du gateway, sinon plateforme + chat).
 META_ID_FIELDS = (

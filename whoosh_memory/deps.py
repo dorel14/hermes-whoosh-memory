@@ -15,7 +15,7 @@ from typing import Any, Optional
 __all__ = ["dependency_status", "missing_message", "is_missing_whoosh"]
 
 PLUGIN_ID = "whoosh-memory"
-REQUIREMENT = "whoosh-ng>=7.0.1,<8"
+REQUIREMENT = "whoosh-ng>=7.1.0,<8"
 
 
 def _version(dist: str) -> Optional[str]:

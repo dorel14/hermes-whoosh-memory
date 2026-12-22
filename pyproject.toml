@@ -20,7 +20,7 @@ requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "David Orel (dorel14)" }]
 dependencies = [
-    "whoosh-ng>=7.0.1,<8",
+    "whoosh-ng>=7.1.0,<8",
 ]
 
 [project.urls]
