@@ -342,6 +342,13 @@ EN: dict[str, str] = {
     "collections_allowed_roots)": "path outside the allowed roots: {0} (allowed: {1}; "
     "collections_allowed_roots setting)",
     "chemin introuvable : {0}": "path not found: {0}",
+    "test réservé aux collections de photos": "testing is only for photo collections",
+    "réservé aux collections de photos": "only for photo collections",
+    "le modèle de vision a échoué : {0}": "the vision model failed: {0}",
+    "élément introuvable : {0}": "item not found: {0}",
+    "{0} : champ inconnu {1}": "{0}: unknown field {1}",
+    "{0} n'est pas une collection de photos": "{0} is not a photo collection",
+    "aucun backend vision configuré": "no vision backend configured",
     "kind inconnu : {0} (files, photos, veille)": "unknown kind: {0} (files, photos, veille)",
     "nom invalide : 2 à 40 caractères, minuscules, chiffres, '-' ou '_'": "invalid name: 2 to 40 "
     "characters, lowercase letters, digits, '-' or '_'",

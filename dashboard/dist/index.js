@@ -315,7 +315,46 @@
     "Modèle « {0} » enregistré : il est proposé pour les prochaines collections de cet agent.": "Template \"{0}\" saved: it is offered for this agent's next collections.",
     "Modèle « {0} » enregistré : il est proposé à tous les agents qui partagent les modèles.": "Template \"{0}\" saved: it is offered to every agent that shares templates.",
     "Partager avec tous les agents de l'installation": "Share with every agent of the installation",
-    "Dépendance manquante : whoosh-ng": "Missing dependency: whoosh-ng"
+    "Dépendance manquante : whoosh-ng": "Missing dependency: whoosh-ng",
+    "(réponse non conservée : décrite avant cette version, utilise « Redécrire »)": "(answer not kept: described before this version, use \"Describe again\")",
+    "Aperçu de l'index": "Index preview",
+    "Aucun élément.": "No items.",
+    "Chemin de l'image": "Image path",
+    "Description…": "Describing…",
+    "Décrite le {0}": "Described on {0}",
+    "Envoie une seule image au modèle avec la consigne et le schéma de la collection, et montre ce qu'il répond. Rien n'est indexé : pratique pour ajuster la consigne avant de tout relancer.": "Sends a single image to the model with the collection's instructions and schema, and shows its answer. Nothing is indexed: handy to adjust the instructions before running everything again.",
+    "Filtrer par titre ou texte": "Filter by title or text",
+    "Masquer": "Hide",
+    "Masquer les échecs": "Hide failures",
+    "Montre ce que l'index contient vraiment : les valeurs relevées pour chaque élément, leur répartition par champ, les champs vides, les valeurs hors des choix ou « indéterminé », et les photos dont la description a échoué. Clique sur une valeur pour filtrer.": "Shows what the index really holds: the values recorded for each item, how they spread per field, empty fields, values outside the choices or \"undetermined\", and photos whose description failed. Click a value to filter.",
+    "Nouvelle description de {0} lancée.": "New description of {0} started.",
+    "Oublie la description de cette photo et la fait redécrire tout de suite, avec la consigne et le schéma actuels.": "Forgets this photo's description and has it described again right away, with the current instructions and schema.",
+    "Pas de schéma : seuls le titre et le texte sont indexés.": "No schema: only the title and text are indexed.",
+    "Photos : la réponse brute du modèle de vision, telle qu'il l'a renvoyée. Autres collections : le texte réellement indexé.": "Photos: the vision model's raw answer, as it returned it. Other collections: the text actually indexed.",
+    "Précédent": "Previous",
+    "Redécrire": "Describe again",
+    "Réponse du modèle": "Model answer",
+    "Seulement les éléments hors schéma": "Only items off the schema",
+    "Suivant": "Next",
+    "Tester": "Test",
+    "Tester la consigne et le schéma sur une image": "Test the instructions and schema on one image",
+    "Texte indexé": "Indexed text",
+    "Voir les échecs ({0})": "Show failures ({0})",
+    "décrite par {0}": "described by {0}",
+    "hors des choix": "not in the choices",
+    "indéterminé": "undetermined",
+    "obligatoire": "required",
+    "obligatoire vide": "required, empty",
+    "vide": "empty",
+    "{0} extrait(s) indexé(s)": "{0} indexed chunk(s)",
+    "{0} hors schéma": "{0} off the schema",
+    "{0} résultat(s)": "{0} result(s)",
+    "{0} · {1} ms · rien n'est indexé": "{0} · {1} ms · nothing is indexed",
+    "{0} échec(s) de description": "{0} failed description(s)",
+    "{0} élément(s) indexé(s)": "{0} indexed item(s)",
+    "{0}–{1} sur {2}": "{0}–{1} of {2}",
+    "Écarts relevés à la description : {0}": "Issues found when describing: {0}",
+    "{0} : {1}": "{0}: {1}"
   };
 
   // Interface whoosh-memory partagée entre l'onglet de l'ancien dashboard (dashboard/dist/index.js)
@@ -469,7 +508,11 @@
       skills_update: "Indexe les skills ajoutés ou modifiés depuis le dernier passage. Fait aussi automatiquement à l'ouverture de cette page et au début de chaque conversation.",
       skills_rebuild: "Vide l'index des skills et réindexe tous les skills.",
       veille_schema: "Le schéma est le même pour toutes les collections de veille : l'agent remplit les champs « agent » avec whoosh_veille_add, les autres sont tenus à jour automatiquement. La recherche porte sur le titre, le résumé, les points clés et les thèmes.",
-      secret: "Secret rangé dans le .env du profil par Hermes ; jamais affiché ici."
+      secret: "Secret rangé dans le .env du profil par Hermes ; jamais affiché ici.",
+      preview: "Montre ce que l'index contient vraiment : les valeurs relevées pour chaque élément, leur répartition par champ, les champs vides, les valeurs hors des choix ou « indéterminé », et les photos dont la description a échoué. Clique sur une valeur pour filtrer.",
+      preview_detail: "Photos : la réponse brute du modèle de vision, telle qu'il l'a renvoyée. Autres collections : le texte réellement indexé.",
+      redescribe: "Oublie la description de cette photo et la fait redécrire tout de suite, avec la consigne et le schéma actuels.",
+      describe_test: "Envoie une seule image au modèle avec la consigne et le schéma de la collection, et montre ce qu'il répond. Rien n'est indexé : pratique pour ajuster la consigne avant de tout relancer."
     };
 
     // Aide traduite à l'affichage (la langue peut changer pendant que la page est ouverte).
@@ -1438,6 +1481,206 @@
 
     // -- page -------------------------------------------------------------------
 
+    // -- aperçu : ce que l'index contient réellement ----------------------------------
+
+    function issueLabel(k) {
+      return T(({ required: "obligatoire vide", empty: "vide", choice: "hors des choix",
+        undetermined: "indéterminé" })[k] || k);
+    }
+
+    function fmtValue(v) {
+      if (v === null || v === undefined || v === "") return "—";
+      if (Array.isArray(v)) return v.length ? v.join(", ") : "—";
+      return String(v);
+    }
+
+    function ValuesList(props) {
+      var bad = {};
+      (props.problems || []).forEach(function (p) { bad[p.field] = p.issue; });
+      var fields = props.fields || [];
+      if (!fields.length) return null;
+      return h("dl", { className: "grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs" },
+        fields.map(function (f) {
+          var issue = bad[f.name];
+          return [
+            h("dt", { key: f.name + ":k", className: "text-muted-foreground" }, f.name),
+            h("dd", { key: f.name + ":v", className: issue ? "text-destructive" : "" },
+              fmtValue(props.values[f.name]) + (issue ? " (" + issueLabel(issue) + ")" : ""))
+          ];
+        }));
+    }
+
+    function Chip(props) {
+      return h("button", {
+        type: "button", onClick: props.onClick, title: props.title,
+        className: "rounded-full border px-2 py-0.5 text-xs " +
+          (props.active ? "border-primary bg-primary text-primary-foreground" : "border-border hover:bg-muted") +
+          (props.warn && !props.active ? " text-destructive" : "")
+      }, props.children);
+    }
+
+    function FieldStats(props) {
+      var d = props.data, filter = props.filter;
+      if (!d.fields.length) return h("div", { className: "text-xs text-muted-foreground" },
+        T("Pas de schéma : seuls le titre et le texte sont indexés."));
+      return h("div", { className: "flex flex-col gap-2" },
+        d.fields.map(function (f) {
+          var counts = d.distribution[f.name] || {};
+          var empty = d.empty[f.name] || 0;
+          var pct = d.total ? Math.round(100 * empty / d.total) : 0;
+          var undetermined = {};
+          if (f.type === "choice") Object.keys(counts).forEach(function (v) {
+            if (/^(ind[ée]termin[ée]|inconnu|unknown|undetermined|n\/a)$/i.test(v)) undetermined[v] = true;
+          });
+          var allowed = (f.values || []).map(function (v) { return v.toLowerCase(); });
+          return h("div", { key: f.name, className: "flex flex-col gap-1" },
+            h("div", { className: "text-xs" }, h("strong", null, f.name), " · " + T(typeLabel(f.type)) +
+              (f.required ? " · " + T("obligatoire") : "")),
+            h("div", { className: "flex flex-wrap gap-1" },
+              Object.keys(counts).map(function (v) {
+                var off = f.type === "choice" && allowed.length && allowed.indexOf(v.toLowerCase()) < 0;
+                return h(Chip, {
+                  key: v, active: filter.field === f.name && filter.value === v,
+                  warn: undetermined[v] || off, title: off ? T("hors des choix") : undefined,
+                  onClick: function () { props.onFilter(f.name, v); }
+                }, v + " · " + counts[v]);
+              }),
+              empty === 0 ? null : h(Chip, {
+                active: filter.field === f.name && filter.value === "", warn: true,
+                onClick: function () { props.onFilter(f.name, ""); }
+              }, T("vide") + " · " + empty + (empty ? " (" + pct + " %)" : ""))));
+        }));
+    }
+
+    function PreviewItem(props) {
+      var it = props.item, d = props.data, photos = d.kind === "photos";
+      var _o = useState(null), detail = _o[0], setDetail = _o[1];
+      function toggle() {
+        if (detail) { setDetail(null); return; }
+        api("/collections/" + encodeURIComponent(d.name) + "/item?path=" + encodeURIComponent(it.path))
+          .then(setDetail).catch(function (e) { props.onError(errText(e)); });
+      }
+      return h("div", { className: "flex flex-col gap-2 rounded-md border p-2 " + (it.problems.length ? "border-destructive" : "border-border") },
+        h("div", { className: "flex gap-2" },
+          photos ? h(Thumb, { path: it.path }) : null,
+          h("div", { className: "flex min-w-0 flex-1 flex-col gap-1" },
+            h("div", { className: "truncate text-sm font-medium", title: it.path }, it.title || it.path),
+            !photos && it.chunks ? h("div", { className: "text-xs text-muted-foreground" }, T("{0} extrait(s) indexé(s)", it.chunks)) : null,
+            it.snippet ? h("div", { className: "line-clamp-3 text-xs text-muted-foreground" }, it.snippet) : null,
+            h(ValuesList, { fields: d.fields, values: it.values, problems: it.problems }),
+            it.model ? h("div", { className: "text-xs text-muted-foreground" }, T("décrite par {0}", it.model)) : null)),
+        h("div", { className: "flex flex-wrap gap-2" },
+          h(Btn, { onClick: toggle, help: HELP.preview_detail }, detail ? T("Masquer") : photos ? T("Réponse du modèle") : T("Texte indexé")),
+          photos ? h(Btn, { onClick: function () { props.onRedescribe(it); }, help: HELP.redescribe }, T("Redécrire")) : null),
+        detail ? h("div", { className: "flex flex-col gap-1" },
+          photos && detail.model_problems && detail.model_problems.length ? h("div", { className: "text-xs text-destructive" },
+            T("Écarts relevés à la description : {0}", detail.model_problems.join(" ; "))) : null,
+          detail.described_at ? h("div", { className: "text-xs text-muted-foreground" },
+            T("Décrite le {0}", new Date(detail.described_at * 1000).toLocaleString())) : null,
+          h("pre", { className: "max-h-64 overflow-auto whitespace-pre-wrap rounded bg-muted p-2 text-xs" },
+            photos ? (detail.raw || T("(réponse non conservée : décrite avant cette version, utilise « Redécrire »)"))
+              : (detail.text || "") + (detail.truncated ? "\n…" : ""))) : null);
+    }
+
+    function DescribeTest(props) {
+      var d = props.data;
+      var _p = useState(props.initialPath || ""), path = _p[0], setPath = _p[1];
+      var _r = useState(null), res = _r[0], setRes = _r[1];
+      var _b = useState(false), busy = _b[0], setBusy = _b[1];
+      useEffect(function () { if (!path && props.initialPath) setPath(props.initialPath); }, [props.initialPath]);
+      function run() {
+        setBusy(true); setRes(null);
+        api("/collections/" + encodeURIComponent(d.name) + "/test", "POST", { path: path })
+          .then(setRes).catch(function (e) { props.onError(errText(e)); })
+          .then(function () { setBusy(false); });
+      }
+      return h("div", { className: "flex flex-col gap-2 rounded-md border border-border p-2" },
+        h(Field, { label: T("Tester la consigne et le schéma sur une image"), help: HELP.describe_test },
+          h("div", { className: "flex gap-2" },
+            h("input", { className: inputCls, value: path, placeholder: T("Chemin de l'image"),
+              onChange: function (e) { setPath(e.target.value); } }),
+            h(Btn, { onClick: run, disabled: busy || !path }, busy ? T("Description…") : T("Tester")))),
+        res ? h("div", { className: "flex gap-2" },
+          h(Thumb, { path: res.path }),
+          h("div", { className: "flex min-w-0 flex-1 flex-col gap-1" },
+            h("div", { className: "text-xs text-muted-foreground" }, T("{0} · {1} ms · rien n'est indexé", res.model || "?", res.elapsed_ms)),
+            h(ValuesList, { fields: d.fields, values: res.values, problems: res.problems }),
+            res.model_problems && res.model_problems.length ? h("div", { className: "text-xs text-destructive" },
+              T("Écarts relevés à la description : {0}", res.model_problems.join(" ; "))) : null,
+            h("pre", { className: "max-h-48 overflow-auto whitespace-pre-wrap rounded bg-muted p-2 text-xs" }, res.raw))) : null);
+    }
+
+    var PAGE = 24;
+
+    function CollectionPreview(props) {
+      var c = props.collection;
+      var _d = useState(null), data = _d[0], setData = _d[1];
+      var _f = useState({ problems: false, field: "", value: null, query: "" }), filter = _f[0], setFilter = _f[1];
+      var _o = useState(0), offset = _o[0], setOffset = _o[1];
+      var _q = useState(""), q = _q[0], setQ = _q[1];
+      var _s = useState(false), showFail = _s[0], setShowFail = _s[1];
+
+      var load = useCallback(function () {
+        var params = ["offset=" + offset, "limit=" + PAGE];
+        if (filter.problems) params.push("problems=true");
+        if (filter.field) { params.push("field=" + encodeURIComponent(filter.field)); params.push("value=" + encodeURIComponent(filter.value || "")); }
+        if (filter.query) params.push("query=" + encodeURIComponent(filter.query));
+        return api("/collections/" + encodeURIComponent(c.name) + "/preview?" + params.join("&"))
+          .then(setData).catch(function (e) { props.onError(errText(e)); });
+      }, [c.name, offset, filter]);
+      useEffect(function () { load(); }, [load, c.documents, c.running]);
+
+      function setF(patch) { setOffset(0); setFilter(Object.assign({}, filter, patch)); }
+      function onFilter(field, value) {
+        if (filter.field === field && filter.value === value) setF({ field: "", value: null });
+        else setF({ field: field, value: value });
+      }
+      function redescribe(it) {
+        api("/collections/" + encodeURIComponent(c.name) + "/redescribe", "POST", { path: it.path })
+          .then(function (r) {
+            props.onMessage(r.running ? T("Un passage est déjà en cours.") : T("Nouvelle description de {0} lancée.", it.title || it.path));
+          })
+          .catch(function (e) { props.onError(errText(e)); });
+      }
+      if (!data) return h("div", { className: "text-sm" }, T("Chargement…"));
+      var issueText = Object.keys(data.issues || {}).map(function (k) { return T("{0} : {1}", issueLabel(k), data.issues[k]); }).join(" · ");
+      return h("div", { className: "flex flex-col gap-3 rounded-md bg-muted/40 p-3" },
+        h("div", { className: "flex flex-wrap items-center gap-2 text-sm" },
+          h("strong", null, T("Aperçu de l'index")), h(Help, { text: HELP.preview }),
+          h("span", { className: "text-xs text-muted-foreground" },
+            T("{0} élément(s) indexé(s)", data.total) + " · " + T("{0} hors schéma", data.with_problems) +
+            (data.failure_count !== undefined ? " · " + T("{0} échec(s) de description", data.failure_count) : "") +
+            (issueText ? " — " + issueText : ""))),
+        h(FieldStats, { data: data, filter: filter, onFilter: onFilter }),
+        data.failures && data.failures.length ? h("div", { className: "flex flex-col gap-1" },
+          h("button", { type: "button", className: "self-start text-xs text-destructive underline", onClick: function () { setShowFail(!showFail); } },
+            showFail ? T("Masquer les échecs") : T("Voir les échecs ({0})", data.failure_count)),
+          showFail ? h("ul", { className: "flex flex-col gap-0.5 text-xs" }, data.failures.map(function (f) {
+            return h("li", { key: f.path }, h("span", { className: "font-mono" }, f.path), " — ", f.error);
+          })) : null) : null,
+        data.kind === "photos" ? h(DescribeTest, { data: data, onError: props.onError,
+          initialPath: data.items[0] ? data.items[0].path : "" }) : null,
+        h("div", { className: "flex flex-wrap items-center gap-2" },
+          h("label", { className: "flex items-center gap-1 text-xs" },
+            h("input", { type: "checkbox", checked: filter.problems, onChange: function (e) { setF({ problems: e.target.checked }); } }),
+            T("Seulement les éléments hors schéma")),
+          h("input", { className: inputCls + " w-56", value: q, placeholder: T("Filtrer par titre ou texte"),
+            onChange: function (e) { setQ(e.target.value); },
+            onKeyDown: function (e) { if (e.key === "Enter") setF({ query: q }); },
+            onBlur: function () { if (q !== filter.query) setF({ query: q }); } }),
+          filter.field ? h(Chip, { active: true, onClick: function () { setF({ field: "", value: null }); } },
+            filter.field + " = " + (filter.value === "" ? T("vide") : filter.value) + " ×") : null,
+          h("span", { className: "text-xs text-muted-foreground" }, T("{0} résultat(s)", data.matched))),
+        data.items.length === 0 ? h("div", { className: "text-sm text-muted-foreground" }, T("Aucun élément.")) :
+          h("div", { className: "grid gap-2 md:grid-cols-2" }, data.items.map(function (it) {
+            return h(PreviewItem, { key: it.path || it.id, item: it, data: data, onError: props.onError, onRedescribe: redescribe });
+          })),
+        data.matched > PAGE ? h("div", { className: "flex items-center gap-2" },
+          h(Btn, { disabled: offset === 0, onClick: function () { setOffset(Math.max(0, offset - PAGE)); } }, T("Précédent")),
+          h("span", { className: "text-xs text-muted-foreground" }, T("{0}–{1} sur {2}", offset + 1, Math.min(offset + PAGE, data.matched), data.matched)),
+          h(Btn, { disabled: offset + PAGE >= data.matched, onClick: function () { setOffset(offset + PAGE); } }, T("Suivant"))) : null);
+    }
+
     function WhooshMemoryPage() {
       var lang = useLang();
       var _l = useState(null), data = _l[0], setData = _l[1];
@@ -1453,6 +1696,7 @@
         });
       }, [types]);
       var _x = useState({}), limits = _x[0], setLimits = _x[1];
+      var _v = useState(""), previewed = _v[0], setPreviewed = _v[1];
       var formRef = useRef(null);
 
       var refresh = useCallback(function () {
@@ -1548,8 +1792,11 @@
                         ? h(Btn, { help: HELP.purge, disabled: c.running, onClick: function () { index(c, false); } }, T("Purger les anciennes"))
                         : h(Btn, { help: HELP.index, disabled: c.running, onClick: function () { index(c, false); } }, T("Indexer")),
                       c.kind !== "veille" && c.kind !== "records" ? h(Btn, { help: HELP.rebuild, disabled: c.running, onClick: function () { index(c, true); } }, T("Tout reconstruire")) : null,
+                      h(Btn, { help: HELP.preview, active: previewed === c.name,
+                        onClick: function () { setPreviewed(previewed === c.name ? "" : c.name); } }, T("Aperçu")),
                       h(Btn, { help: HELP.edit, onClick: function () { edit(c); } }, T("Modifier")),
-                      h(Btn, { help: HELP.drop, onClick: function () { drop(c); } }, T("Supprimer"))));
+                      h(Btn, { help: HELP.drop, onClick: function () { drop(c); } }, T("Supprimer"))),
+                    previewed === c.name ? h(CollectionPreview, { collection: c, onMessage: flash, onError: fail }) : null);
                 }))),
         env.inlineSettings ? h(SettingsPanel, { onSaved: refresh }) : null,
         h("div", { ref: formRef }, h(CollectionForm, {

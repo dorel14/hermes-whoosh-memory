@@ -337,3 +337,53 @@ def test_schema_templates(client):
 def test_status_reports_dependencies(client):
     deps = client.get("/api/plugins/whoosh-memory/status").json()["dependencies"]
     assert deps["ok"] is True and deps["whoosh_ng"]
+
+
+def test_collection_preview_test_and_redescribe(client, monkeypatch):
+    calls = []
+
+    def fake_describer(config, home, entry):
+        def describe(path, fields):
+            calls.append(path)
+            lieu = "extérieur" if "plage" in path else "indéterminé"
+            return {"lieu": lieu, "description": Path(path).stem}, "fake"
+        return describe, []
+
+    _collections, _config, photo_jobs, _index = client.module._engine()
+    monkeypatch.setattr(photo_jobs, "make_describer", fake_describer)
+    api = "/api/plugins/whoosh-memory/collections"
+    folder = client.home / "photos" / "lina"
+    res = client.post(api, json={
+        "name": "vacances", "description": "Photos", "kind": "photos", "paths": [str(folder)],
+        "schema": {"fields": [
+            {"name": "lieu", "type": "choice", "values": ["intérieur", "extérieur", "indéterminé"]},
+            {"name": "description", "type": "text"}]},
+    })
+    assert res.status_code == 200, res.text
+    client.post(f"{api}/vacances/index", json={})
+    _wait(client, "vacances")
+
+    preview = client.get(f"{api}/vacances/preview").json()
+    assert preview["total"] == 2 and preview["with_problems"] == 1
+    assert preview["distribution"]["lieu"] == {"extérieur": 1, "indéterminé": 1}
+    flagged = client.get(f"{api}/vacances/preview", params={"problems": True}).json()
+    neige = flagged["items"][0]
+    assert neige["title"] == "neige.jpg" and neige["problems"][0]["issue"] == "undetermined"
+    detail = client.get(f"{api}/vacances/item", params={"path": neige["path"]}).json()
+    assert detail["model"] == "fake" and "indéterminé" in detail["raw"]
+    assert client.get(f"{api}/vacances/preview", params={"field": "nope"}).status_code == 400
+
+    tested = client.post(f"{api}/vacances/test", json={"path": str(folder / "plage.jpg")}).json()
+    assert tested["values"]["lieu"] == "extérieur" and tested["problems"] == []
+    assert client.post(f"{api}/vacances/test",
+                       json={"path": str(client.outside)}).status_code in (403, 404)
+
+    before = len(calls)
+    out = client.post(f"{api}/vacances/redescribe", json={"path": neige["path"]}).json()
+    assert out["forgotten"] is True
+    for _ in range(100):
+        if len(calls) > before:
+            break
+        time.sleep(0.05)
+    _wait(client, "vacances")
+    assert calls[-1] == neige["path"] and len(calls) == before + 1

@@ -225,6 +225,23 @@ acceptée. `filename` et `path` sont remplis par le plugin.
 - Le schéma de l'index est déduit avec `SchemaDiscovery` de whoosh-ng quand il est disponible (options de
   champ natives à partir de whoosh-ng 5.5), sinon construit directement.
 
+### Contrôler le contenu d'une collection (aperçu)
+
+Bouton **Aperçu** de chaque collection (Webapp, Desktop) : ce que l'index contient vraiment, pour tous
+les types.
+
+- Répartition des valeurs de chaque champ « choix » et « mots-clés », nombre de valeurs vides ; un clic
+  sur une valeur filtre les éléments. Les valeurs hors des choix et « indéterminé » sont signalées.
+- Éléments page par page avec leurs valeurs ; filtre « seulement les éléments hors schéma » (champ
+  obligatoire vide, valeur hors des choix, indéterminé) et filtre texte.
+- Fichiers : nombre d'extraits indexés et texte réellement indexé. Veille et fiches : résumé et champs.
+- Photos : vignette, modèle qui l'a décrite, **réponse brute du modèle** (conservée à partir de 0.19 ;
+  « Redécrire » pour les photos plus anciennes), photos dont la description a échoué avec l'erreur,
+  **test de la consigne et du schéma sur une image** sans rien indexer.
+- Côté agent : `whoosh_collections(action="check", name=...)` donne le même bilan, en abrégé.
+- Routes : `GET /collections/{name}/preview`, `GET /collections/{name}/item`,
+  `POST /collections/{name}/test`, `POST /collections/{name}/redescribe`.
+
 ### Schéma de champs pour chaque type, et collections de fiches
 
 Chaque type de collection garde ses **champs de base** (chemin et texte pour un document, URL, résumé

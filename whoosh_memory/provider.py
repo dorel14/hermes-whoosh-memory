@@ -1034,8 +1034,11 @@ class WhooshMemoryProvider(MemoryProvider):
                     "properties": {
                         "action": {
                             "type": "string",
-                            "enum": ["types", "templates", "list", "create", "update", "index",
-                                     "drop", "save_template", "delete_template"],
+                            "enum": ["types", "templates", "list", "check", "create", "update",
+                                     "index", "drop", "save_template", "delete_template"],
+                            "description": "check: what the index really holds for one "
+                            "collection (value counts, empty fields, entries off the schema, "
+                            "failed photo descriptions).",
                         },
                         "name": {"type": "string"},
                         "description": {"type": "string"},
@@ -1529,6 +1532,18 @@ class WhooshMemoryProvider(MemoryProvider):
         if action == "list":
             with self._collections_lock:
                 return {"collections": [colls.summary(n) for n in self._visible_collections()]}
+        if action == "check":
+            if name not in self._visible_collections():
+                return {"error": f"collection '{name}' inconnue ou privée"}
+            with self._collections_lock:
+                report = colls.preview(name, limit=5, problems_only=True)
+            report["sample_problems"] = [
+                {"path": i["path"], "problems": i["problems"], "values": i["values"]}
+                for i in report.pop("items")]
+            report["failures"] = report.get("failures", [])[:5]
+            for key in ("offset", "limit", "matched"):
+                report.pop(key, None)
+            return report
         if action == "drop":
             if not self._is_admin():
                 return {"error": "suppression réservée à un admin"}
