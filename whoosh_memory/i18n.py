@@ -220,6 +220,16 @@ EN: dict[str, str] = {
     "aussi, dans un index à part.": "As in Hermes: when the conversation's working folder is in a "
     "git repository listed in skills.trusted_project_dirs, its skills (.hermes/skills, "
     ".agents/skills) are searched too, in a separate index.",
+    "Images sensibles dans le dashboard": "Sensitive images in the dashboard",
+    "blur : floutées, un clic les montre ; hide : pas affichées du tout ; show : affichées "
+    "normalement. Une image est sensible quand ses valeurs correspondent à la règle ci-dessous.":
+    "blur: blurred, one click shows them; hide: not shown at all; show: shown normally. An image "
+    "is sensitive when its values match the rule below.",
+    "Règle des images sensibles": "Sensitive image rule",
+    "champ: valeurs, séparées par des virgules ; plusieurs champs séparés par « ; ». Exemple : "
+    "niveau: nsfw, sensuel. Une image qui a l'une de ces valeurs est sensible.": "field: values, "
+    "separated by commas; several fields separated by \";\". Example: niveau: nsfw, sensuel. An "
+    "image with one of these values is sensitive.",
     "Notes en cours de travail": "Notes while working",
     "Pendant que l'agent travaille (à chaque nouvelle demande, puis toutes les 5 actions ou après "
     "un outil en échec), une recherche tourne en arrière-plan ; un souvenir pertinent et nouveau "

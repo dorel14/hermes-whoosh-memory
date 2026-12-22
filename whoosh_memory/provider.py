@@ -2423,6 +2423,25 @@ class WhooshMemoryProvider(MemoryProvider):
                 "when": {"vision_backend": ["hermes", "mcp", "openai"]},
             },
             {
+                "key": "photos_sensitive_display",
+                "label": "Images sensibles dans le dashboard",
+                "description": "blur : floutées, un clic les montre ; hide : pas affichées du "
+                "tout ; show : affichées normalement. Une image est sensible quand ses valeurs "
+                "correspondent à la règle ci-dessous.",
+                "type": "string",
+                "choices": ["blur", "hide", "show"],
+                "default": "blur",
+            },
+            {
+                "key": "photos_sensitive_rule",
+                "label": "Règle des images sensibles",
+                "description": "champ: valeurs, séparées par des virgules ; plusieurs champs "
+                "séparés par « ; ». Exemple : niveau: nsfw, sensuel. Une image qui a l'une de "
+                "ces valeurs est sensible.",
+                "type": "string",
+                "default": "niveau: nsfw",
+            },
+            {
                 "key": "photos_language",
                 "label": "Langue des descriptions",
                 "description": "Langue dans laquelle le modèle de vision remplit les champs "

@@ -40,6 +40,8 @@ DEFAULTS: Dict[str, Any] = {
     "prefetch_bot_turns": False,  # messages d'autres agents (groupes) : pas de rappel automatique
     "recall_indicator": True,  # ligne « 🧠 whoosh-memory — recalled N memories » dans le chat
     "templates_shared": False,
+    "photos_sensitive_display": "blur",  # blur | hide | show (dashboard)
+    "photos_sensitive_rule": "niveau: nsfw",
     "work_notes": False,  # notes en cours de travail (façon Hindsight Thoughts)
     "work_notes_per_turn": 2,
     "recall_dates": True,

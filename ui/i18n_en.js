@@ -385,5 +385,9 @@ var WM_EN = {
   "Note": "Note",
   "Verdict": "Verdict",
   "Aucune note pour l'instant.": "No notes yet.",
-  "Pendant que l'agent travaille, une recherche tourne en arrière-plan à chaque nouvelle demande, puis toutes les 5 actions ou après un outil en échec. Un souvenir pertinent et nouveau est ajouté au résultat de l'outil suivant, cité avec son id ; l'agent répond par un verdict. « utilisée » et « périmée » ajustent le score de confiance du souvenir. Réglage « Notes en cours de travail » de la page Mémoire de Hermes.": "While the agent works, a search runs in the background at each new request, then every 5 actions or after a failed tool. A relevant new memory is added to the next tool result, quoted with its id; the agent answers with a verdict. \"used\" and \"outdated\" adjust the memory's trust score. Setting \"Notes while working\" on Hermes' Memory page."
+  "Pendant que l'agent travaille, une recherche tourne en arrière-plan à chaque nouvelle demande, puis toutes les 5 actions ou après un outil en échec. Un souvenir pertinent et nouveau est ajouté au résultat de l'outil suivant, cité avec son id ; l'agent répond par un verdict. « utilisée » et « périmée » ajustent le score de confiance du souvenir. Réglage « Notes en cours de travail » de la page Mémoire de Hermes.": "While the agent works, a search runs in the background at each new request, then every 5 actions or after a failed tool. A relevant new memory is added to the next tool result, quoted with its id; the agent answers with a verdict. \"used\" and \"outdated\" adjust the memory's trust score. Setting \"Notes while working\" on Hermes' Memory page.",
+  "Image sensible masquée (réglage « Images sensibles dans le dashboard »)": "Sensitive image hidden (setting \"Sensitive images in the dashboard\")",
+  "Image masquée": "Image hidden",
+  "Image sensible : cliquer pour l'afficher": "Sensitive image: click to show",
+  "Afficher": "Show"
 };

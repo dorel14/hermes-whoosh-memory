@@ -753,6 +753,22 @@ def _collection_or_404(name: str):
     return colls, config, entry, collections_mod
 
 
+def _mark_sensitive(out: dict[str, Any], config: dict[str, Any],
+                   entry: dict[str, Any]) -> dict[str, Any]:
+    """Photos : ``sensitive`` sur chaque élément selon ``photos_sensitive_rule``, et le mode
+    d'affichage (``blur`` | ``hide`` | ``show``). En ``hide``, la page ne télécharge pas la
+    vignette d'une image sensible."""
+    mode = str(config.get("photos_sensitive_display", "blur")).strip().lower()
+    out["sensitive_display"] = mode if mode in ("blur", "hide", "show") else "blur"
+    if entry.get("kind") != "photos":
+        return out
+    schema_mod = importlib.import_module(f"{_PKG}.photo_schema")
+    rule = schema_mod.parse_sensitive_rule(config.get("photos_sensitive_rule", "niveau: nsfw"))
+    for item in out.get("items", []):
+        item["sensitive"] = schema_mod.is_sensitive(item.get("values") or {}, rule)
+    return out
+
+
 @router.get("/collections/{name}/preview")
 def preview_collection(
     name: str,
@@ -764,10 +780,11 @@ def preview_collection(
     query: str = Query(""),
 ) -> dict[str, Any]:
     """Éléments réellement indexés, écarts avec le schéma, répartition des valeurs, échecs."""
-    colls, _config, _entry, collections_mod = _collection_or_404(name)
+    colls, config, entry, collections_mod = _collection_or_404(name)
     try:
-        return colls.preview(name, offset=offset, limit=limit, problems_only=problems,
-                             field=field, value=value, query=query)
+        out = colls.preview(name, offset=offset, limit=limit, problems_only=problems,
+                            field=field, value=value, query=query)
+        return _mark_sensitive(out, config, entry)
     except collections_mod.CollectionError as exc:
         raise _error(exc) from exc
 
@@ -801,7 +818,11 @@ def test_description(name: str, body: dict = Body(...)) -> dict[str, Any]:
     except Exception as exc:
         raise _http(502, f"le modèle de vision a échoué : {exc}") from exc
     values, problems = schema_mod.validate_values(raw, fields)
+    rule = schema_mod.parse_sensitive_rule(config.get("photos_sensitive_rule", "niveau: nsfw"))
+    mode = str(config.get("photos_sensitive_display", "blur")).strip().lower()
     return {
+        "sensitive": schema_mod.is_sensitive(values, rule),
+        "sensitive_display": mode if mode in ("blur", "hide", "show") else "blur",
         "path": str(file), "model": model,
         "elapsed_ms": round((time.perf_counter() - start) * 1000),
         "raw": photo_index._raw_text(raw), "values": values,

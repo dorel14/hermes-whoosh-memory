@@ -551,3 +551,26 @@ def record_problems(fields: list[PhotoField], values: dict[str, Any]) -> list[di
             elif f.values and folded not in {fold(v) for v in f.values}:
                 out.append({"field": f.name, "issue": "choice"})
     return out
+
+
+def parse_sensitive_rule(rule: Any) -> dict[str, set[str]]:
+    """Règle des images sensibles : ``"niveau: nsfw, sensuel; contenu: adulte"`` →
+    ``{champ: {valeurs repliées}}``."""
+    out: dict[str, set[str]] = {}
+    for part in str(rule or "").split(";"):
+        name, _, values = part.partition(":")
+        name = name.strip()
+        vals = {fold(v) for v in values.split(",") if v.strip()}
+        if name and vals:
+            out.setdefault(name, set()).update(vals)
+    return out
+
+
+def is_sensitive(values: dict[str, Any], rule: dict[str, set[str]]) -> bool:
+    """Vrai si l'une des valeurs de la fiche correspond à la règle (choix ou mots-clés)."""
+    for name, wanted in rule.items():
+        value = values.get(name)
+        items = value if isinstance(value, list) else [value]
+        if any(fold(str(v)) in wanted for v in items if v not in (None, "")):
+            return True
+    return False

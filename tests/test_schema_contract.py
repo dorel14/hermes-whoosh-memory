@@ -94,3 +94,14 @@ def test_schema_change_is_reported_as_drift(setup):
     colls.update("vacances", prompt="Décris sobrement.")
     q = colls.preview("vacances")["quality"]
     assert q["drift"] == 2 and q["valid"] == 0
+
+
+def test_sensitive_rule():
+    from whoosh_memory.photo_schema import is_sensitive, parse_sensitive_rule
+
+    rule = parse_sensitive_rule("niveau: NSFW, sensuel; mots_cles: adulte")
+    assert rule == {"niveau": {"nsfw", "sensuel"}, "mots_cles": {"adulte"}}
+    assert is_sensitive({"niveau": "nsfw"}, rule)
+    assert is_sensitive({"niveau": "commun", "mots_cles": ["plage", "Adulte"]}, rule)
+    assert not is_sensitive({"niveau": "commun", "mots_cles": ["plage"]}, rule)
+    assert not is_sensitive({}, parse_sensitive_rule(""))

@@ -314,6 +314,12 @@ les types.
 - Photos : vignette, modèle qui l'a décrite, **réponse brute du modèle** (conservée à partir de 0.19 ;
   « Redécrire » pour les photos plus anciennes), photos dont la description a échoué avec l'erreur,
   **test de la consigne et du schéma sur une image** sans rien indexer.
+- **Images sensibles** : réglage `photos_sensitive_display` (onglet Whoosh Memory) — `blur` (défaut :
+  floutées, un clic les montre), `hide` (pas affichées, vignette jamais téléchargée) ou `show`.
+  Une image est sensible si ses valeurs correspondent à `photos_sensitive_rule` (défaut
+  `niveau: nsfw` ; ex. `niveau: nsfw, sensuel; mots_cles: adulte`). S'applique à l'aperçu et au
+  test de description ; le navigateur de dossiers montre des images pas encore décrites, donc non
+  classées.
 - Côté agent : `whoosh_collections(action="check", name=...)` donne le même bilan, en abrégé.
 - Routes : `GET /collections/{name}/preview`, `GET /collections/{name}/item`,
   `POST /collections/{name}/test`, `POST /collections/{name}/redescribe`.

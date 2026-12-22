@@ -407,3 +407,27 @@ def test_work_notes_endpoint(client):
         encoding="utf-8")
     out = client.get("/api/plugins/whoosh-memory/notes").json()
     assert out["notes"][0]["verdict"] == "used" and out["verdicts"] == {"used": 1}
+
+
+def test_preview_marks_sensitive_photos(client, monkeypatch):
+    def fake_describer(config, home, entry):
+        def describe(path, fields):
+            return {"niveau": "nsfw" if "neige" in path else "commun"}, "fake"
+        return describe, []
+
+    _c, _cfg, photo_jobs, _i = client.module._engine()
+    monkeypatch.setattr(photo_jobs, "make_describer", fake_describer)
+    api = "/api/plugins/whoosh-memory/collections"
+    folder = client.home / "photos" / "lina"
+    client.post(api, json={"name": "perso", "description": "Photos", "kind": "photos",
+                           "paths": [str(folder)], "schema": {"fields": [
+                               {"name": "niveau", "type": "choice",
+                                "values": ["commun", "nsfw", "indéterminé"]}]}})
+    client.post(f"{api}/perso/index", json={})
+    _wait(client, "perso")
+    out = client.get(f"{api}/perso/preview").json()
+    assert out["sensitive_display"] == "blur"
+    assert {i["title"]: i["sensitive"] for i in out["items"]} == {"neige.jpg": True,
+                                                                 "plage.jpg": False}
+    tested = client.post(f"{api}/perso/test", json={"path": str(folder / "neige.jpg")}).json()
+    assert tested["sensitive"] is True

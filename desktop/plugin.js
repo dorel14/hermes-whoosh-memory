@@ -636,7 +636,11 @@ var WM_EN = {
   "Note": "Note",
   "Verdict": "Verdict",
   "Aucune note pour l'instant.": "No notes yet.",
-  "Pendant que l'agent travaille, une recherche tourne en arrière-plan à chaque nouvelle demande, puis toutes les 5 actions ou après un outil en échec. Un souvenir pertinent et nouveau est ajouté au résultat de l'outil suivant, cité avec son id ; l'agent répond par un verdict. « utilisée » et « périmée » ajustent le score de confiance du souvenir. Réglage « Notes en cours de travail » de la page Mémoire de Hermes.": "While the agent works, a search runs in the background at each new request, then every 5 actions or after a failed tool. A relevant new memory is added to the next tool result, quoted with its id; the agent answers with a verdict. \"used\" and \"outdated\" adjust the memory's trust score. Setting \"Notes while working\" on Hermes' Memory page."
+  "Pendant que l'agent travaille, une recherche tourne en arrière-plan à chaque nouvelle demande, puis toutes les 5 actions ou après un outil en échec. Un souvenir pertinent et nouveau est ajouté au résultat de l'outil suivant, cité avec son id ; l'agent répond par un verdict. « utilisée » et « périmée » ajustent le score de confiance du souvenir. Réglage « Notes en cours de travail » de la page Mémoire de Hermes.": "While the agent works, a search runs in the background at each new request, then every 5 actions or after a failed tool. A relevant new memory is added to the next tool result, quoted with its id; the agent answers with a verdict. \"used\" and \"outdated\" adjust the memory's trust score. Setting \"Notes while working\" on Hermes' Memory page.",
+  "Image sensible masquée (réglage « Images sensibles dans le dashboard »)": "Sensitive image hidden (setting \"Sensitive images in the dashboard\")",
+  "Image masquée": "Image hidden",
+  "Image sensible : cliquer pour l'afficher": "Sensitive image: click to show",
+  "Afficher": "Show"
 };
 
 // Interface whoosh-memory partagée entre l'onglet de l'ancien dashboard (dashboard/dist/index.js)
@@ -831,7 +835,11 @@ function createWhooshMemoryUI(env) {
 
   function Thumb(props) {
     var _s = useState(null), url = _s[0], setUrl = _s[1];
+    var _r = useState(false), revealed = _r[0], setRevealed = _r[1];
+    var hidden = props.sensitive && props.display === "hide";
+    var blurred = props.sensitive && props.display !== "show" && !hidden && !revealed;
     useEffect(function () {
+      if (hidden) return undefined;  // image masquée : jamais téléchargée
       var live = true, release = null;
       env.thumb(props.path).then(function (r) {
         if (!r) return;
@@ -840,9 +848,19 @@ function createWhooshMemoryUI(env) {
         setUrl(r.url);
       }).catch(function () {});
       return function () { live = false; if (release) release(); };
-    }, [props.path]);
-    return h("div", { className: "h-24 w-24 overflow-hidden rounded border border-border bg-muted" },
-      url ? h("img", { src: url, className: "h-full w-full object-cover", alt: "" }) : null);
+    }, [props.path, hidden]);
+    var box = "relative h-24 w-24 shrink-0 overflow-hidden rounded border border-border bg-muted";
+    if (hidden) {
+      return h("div", { className: box + " flex items-center justify-center p-1 text-center text-xs text-muted-foreground",
+        title: T("Image sensible masquée (réglage « Images sensibles dans le dashboard »)") }, T("Image masquée"));
+    }
+    return h("div", { className: box },
+      url ? h("img", { src: url, alt: "", className: "h-full w-full object-cover",
+        style: blurred ? { filter: "blur(18px)", transform: "scale(1.15)" } : undefined }) : null,
+      blurred ? h("button", { type: "button", onClick: function () { setRevealed(true); },
+        title: T("Image sensible : cliquer pour l'afficher"),
+        className: "absolute inset-0 flex items-center justify-center text-xs font-medium text-white",
+        style: { background: "rgba(0,0,0,0.25)" } }, T("Afficher")) : null);
   }
 
   function FolderBrowser(props) {
@@ -1938,7 +1956,7 @@ function createWhooshMemoryUI(env) {
     }
     return h("div", { className: "flex flex-col gap-2 rounded-md border p-2 " + (it.problems.length ? "border-destructive" : "border-border") },
       h("div", { className: "flex gap-2" },
-        photos ? h(Thumb, { path: it.path }) : null,
+        photos ? h(Thumb, { path: it.path, sensitive: it.sensitive, display: d.sensitive_display }) : null,
         h("div", { className: "flex min-w-0 flex-1 flex-col gap-1" },
           h("div", { className: "truncate text-sm font-medium", title: it.path }, it.title || it.path),
           !photos && it.chunks ? h("div", { className: "text-xs text-muted-foreground" }, T("{0} extrait(s) indexé(s)", it.chunks)) : null,
@@ -1977,7 +1995,7 @@ function createWhooshMemoryUI(env) {
             onChange: function (e) { setPath(e.target.value); } }),
           h(Btn, { onClick: run, disabled: busy || !path }, busy ? T("Description…") : T("Tester")))),
       res ? h("div", { className: "flex gap-2" },
-        h(Thumb, { path: res.path }),
+        h(Thumb, { path: res.path, sensitive: res.sensitive, display: res.sensitive_display }),
         h("div", { className: "flex min-w-0 flex-1 flex-col gap-1" },
           h("div", { className: "text-xs text-muted-foreground" }, T("{0} · {1} ms · rien n'est indexé", res.model || "?", res.elapsed_ms)),
           h(ValuesList, { fields: d.fields, values: res.values, problems: res.problems }),
