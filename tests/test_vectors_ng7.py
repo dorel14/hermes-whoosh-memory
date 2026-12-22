@@ -1,6 +1,6 @@
 """Index de mémoire avec vecteurs sous whoosh-ng 7 : champ ``VECTOR(normalized=True)``,
-vecteurs normalisés à l'écriture et à la recherche, index rouvrable (correctif de
-compatibilité pour le chargeur restreint de whoosh-ng 7.0.1)."""
+vecteurs normalisés à l'écriture et à la recherche, index rouvrable (whoosh-ng ≥ 7.1 :
+dorel14/whoosh-ng#572 corrigé, plus de correctif local)."""
 
 from __future__ import annotations
 
