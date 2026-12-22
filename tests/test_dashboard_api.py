@@ -387,3 +387,12 @@ def test_collection_preview_test_and_redescribe(client, monkeypatch):
         time.sleep(0.05)
     _wait(client, "vacances")
     assert calls[-1] == neige["path"] and len(calls) == before + 1
+
+
+def test_recall_test_endpoint(client):
+    api = "/api/plugins/whoosh-memory/recall/test"
+    assert client.post(api, json={"query": ""}).status_code == 400
+    out = client.post(api, json={"query": "rendez-vous chez le médecin"}).json()
+    assert out["mode"] == "blocks" and "memory" in out["weights"]
+    assert isinstance(out["unified"]["lines"], list) and "block" in out
+    assert any(t["term"] for t in out["expanded_terms"])  # médecin → docteur, toubib

@@ -598,7 +598,21 @@ var WM_EN = {
   "facture: note, reçu\ncheveux foncés: noirs, bruns": "invoice: bill, receipt\ndark hair: black, brown",
   "Chercher aussi en anglais (légendes en anglais, recherche en français)": "Also search in English (English captions, French queries)",
   "Mots cherchés en plus d'un mot de la requête, avec un poids plus faible. Une ligne par mot : « facture: note, reçu ». Une clé de plusieurs mots (« cheveux foncés ») ne s'applique que si tous ses mots sont dans la requête. Complète les dictionnaires fournis et le fichier synonyms.yaml du profil.": "Words searched in addition to a query word, with a lower weight. One line per word: \"invoice: bill, receipt\". A key of several words (\"dark hair\") applies only when all its words are in the query. Adds to the bundled dictionaries and the profile's synonyms.yaml file.",
-  "Les légendes produites en anglais sont plus stables. Avec cette option, une recherche en français cherche aussi les mots anglais correspondants (dictionnaire fourni d'environ 750 mots : vêtements, couleurs, cadrages, lieux, objets) : « robe rouge » trouve « red dress ».": "Captions produced in English are more stable. With this option, a French search also looks for the matching English words (bundled dictionary of about 750 words: clothing, colours, framing, places, objects): \"robe rouge\" finds \"red dress\"."
+  "Les légendes produites en anglais sont plus stables. Avec cette option, une recherche en français cherche aussi les mots anglais correspondants (dictionnaire fourni d'environ 750 mots : vêtements, couleurs, cadrages, lieux, objets) : « robe rouge » trouve « red dress ».": "Captions produced in English are more stable. With this option, a French search also looks for the matching English words (bundled dictionary of about 750 words: clothing, colours, framing, places, objects): \"robe rouge\" finds \"red dress\".",
+  "Tester le rappel": "Test the recall",
+  "Un message comme ceux envoyés à l'agent": "A message like those sent to the agent",
+  "Mode : {0}": "Mode: {0}",
+  "vu depuis une session locale (admin)": "seen from a local session (admin)",
+  "synonymes : {0}": "synonyms: {0}",
+  "Bloc injecté avant le message": "Block injected before the message",
+  "(rien : aucun résultat, ou message trop court)": "(nothing: no result, or message too short)",
+  "Classement unifié": "Unified ranking",
+  "Source": "Source",
+  "Rang dans la source": "Rank in source",
+  "Poids": "Weight",
+  "Score fusionné": "Fused score",
+  "Score dans la source": "Score in source",
+  "Montre ce que le rappel automatique ajouterait avant un message : le bloc injecté (selon le mode du rappel) et, pour chaque ligne du classement unifié, sa source, son rang dans la source, le poids de la source et le score fusionné (poids / (60 + rang)). Vu depuis une session locale, qui voit tous les souvenirs : dans un groupe, l'agent en voit moins.": "Shows what the automatic recall would add before a message: the injected block (depending on the recall mode) and, for each line of the unified ranking, its source, its rank in the source, the source weight and the fused score (weight / (60 + rank)). Seen from a local session, which sees every memory: in a group, the agent sees less."
 };
 
 // Interface whoosh-memory partagée entre l'onglet de l'ancien dashboard (dashboard/dist/index.js)
@@ -758,7 +772,8 @@ function createWhooshMemoryUI(env) {
     redescribe: "Oublie la description de cette photo et la fait redécrire tout de suite, avec la consigne et le schéma actuels.",
     describe_test: "Envoie une seule image au modèle avec la consigne et le schéma de la collection, et montre ce qu'il répond. Rien n'est indexé : pratique pour ajuster la consigne avant de tout relancer.",
     synonyms: "Mots cherchés en plus d'un mot de la requête, avec un poids plus faible. Une ligne par mot : « facture: note, reçu ». Une clé de plusieurs mots (« cheveux foncés ») ne s'applique que si tous ses mots sont dans la requête. Complète les dictionnaires fournis et le fichier synonyms.yaml du profil.",
-    query_bridge: "Les légendes produites en anglais sont plus stables. Avec cette option, une recherche en français cherche aussi les mots anglais correspondants (dictionnaire fourni d'environ 750 mots : vêtements, couleurs, cadrages, lieux, objets) : « robe rouge » trouve « red dress »."
+    query_bridge: "Les légendes produites en anglais sont plus stables. Avec cette option, une recherche en français cherche aussi les mots anglais correspondants (dictionnaire fourni d'environ 750 mots : vêtements, couleurs, cadrages, lieux, objets) : « robe rouge » trouve « red dress ».",
+    recall_test: "Montre ce que le rappel automatique ajouterait avant un message : le bloc injecté (selon le mode du rappel) et, pour chaque ligne du classement unifié, sa source, son rang dans la source, le poids de la source et le score fusionné (poids / (60 + rang)). Vu depuis une session locale, qui voit tous les souvenirs : dans un groupe, l'agent en voit moins."
   };
 
   // Aide traduite à l'affichage (la langue peut changer pendant que la page est ouverte).
@@ -1458,6 +1473,7 @@ function createWhooshMemoryUI(env) {
               h("div", { className: "text-xs text-muted-foreground" }, T("{0} (documents)", x[0])));
           })) : h("div", { className: "text-sm" }, T("Chargement…")),
         data && data.memory ? h(MemoryDetail, { detail: data.memory, onChange: load }) : null,
+        data ? h(RecallTest, null) : null,
         recent.length ? recent.map(function (j) { return h(ProgressRow, { key: j.job, job: j }); })
           : data ? h("div", { className: "text-xs text-muted-foreground" }, T("Aucune indexation récente.")) : null,
         data && data.codemode ? h(CodemodeLine, { status: data.codemode, onChange: load }) : null));
@@ -1469,6 +1485,51 @@ function createWhooshMemoryUI(env) {
     if (n < 1024 * 1024) return T("{0} Ko", (n / 1024).toFixed(1));
     if (n < 1024 * 1024 * 1024) return T("{0} Mo", (n / 1024 / 1024).toFixed(1));
     return T("{0} Go", (n / 1024 / 1024 / 1024).toFixed(2));
+  }
+
+  // Ce que le rappel automatique injecterait pour une requête (SPEC v0.17, phase C).
+  function RecallTest() {
+    var _q = useState(""), q = _q[0], setQ = _q[1];
+    var _r = useState(null), res = _r[0], setRes = _r[1];
+    var _e = useState(""), err = _e[0], setErr = _e[1];
+    var _b = useState(false), busy = _b[0], setBusy = _b[1];
+    function run() {
+      if (!q.trim()) return;
+      setBusy(true); setErr("");
+      api("/recall/test", "POST", { query: q })
+        .then(setRes).catch(function (e) { setErr(errText(e)); })
+        .then(function () { setBusy(false); });
+    }
+    var lines = res ? res.unified.lines : [];
+    return h("div", { className: "flex flex-col gap-2 rounded-md border border-border p-3" },
+      h("div", { className: "flex items-center text-sm font-medium" }, T("Tester le rappel"), h(Help, { text: HELP.recall_test })),
+      h("div", { className: "flex gap-2" },
+        h("input", { className: inputCls, value: q, placeholder: T("Un message comme ceux envoyés à l'agent"),
+          onChange: function (e) { setQ(e.target.value); },
+          onKeyDown: function (e) { if (e.key === "Enter") run(); } }),
+        h(Btn, { onClick: run, disabled: busy || !q.trim() }, busy ? "…" : T("Tester"))),
+      err ? h("div", { className: "text-xs text-destructive" }, err) : null,
+      res ? h("div", { className: "flex flex-col gap-2" },
+        h("div", { className: "text-xs text-muted-foreground" },
+          T("Mode : {0}", res.mode) + " · " + T("vu depuis une session locale (admin)") +
+          (res.expanded_terms.length ? " · " + T("synonymes : {0}", res.expanded_terms.map(function (t) { return t.term; }).join(", ")) : "")),
+        h("div", { className: "text-xs font-medium" }, T("Bloc injecté avant le message")),
+        h("pre", { className: "max-h-64 overflow-auto whitespace-pre-wrap rounded bg-muted p-2 text-xs" },
+          res.block || T("(rien : aucun résultat, ou message trop court)")),
+        lines.length ? h("div", { className: "text-xs font-medium" }, T("Classement unifié")) : null,
+        lines.length ? h("table", { className: "w-full text-xs" },
+          h("thead", null, h("tr", { className: "text-left text-muted-foreground" },
+            [T("Source"), T("Rang dans la source"), T("Poids"), T("Score fusionné"), T("Score dans la source"), T("Texte")]
+              .map(function (c) { return h("th", { key: c, className: "pr-2 font-normal" }, c); }))),
+          h("tbody", null, lines.map(function (l, i) {
+            return h("tr", { key: i, className: "align-top" },
+              h("td", { className: "pr-2" }, l.source),
+              h("td", { className: "pr-2" }, l.rank_in_source),
+              h("td", { className: "pr-2" }, l.weight),
+              h("td", { className: "pr-2" }, l.score),
+              h("td", { className: "pr-2" }, l.raw_score),
+              h("td", null, l.text));
+          }))) : null) : null);
   }
 
   // Détail de l'index « mémoire » et état de MEMORY.md / USER.md (mémoire intégrée de Hermes).

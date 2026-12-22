@@ -92,3 +92,18 @@ Module : `whoosh_memory/expansion.py`. API de `whoosh_modern.query_expansion` (v
 - `QueryExpander` n'est pas utilisé : il n'ajoute les termes que dans un champ. Le plugin ajoute
   `Term(champ, terme, boost=poids)` dans chaque champ cherché (`MultifieldParser`), autour de la
   requête d'origine : `Or([requête, termes ajoutés])`.
+
+## Rappel unifié (SPEC v0.17, phase C)
+
+`MultiIndexSearcher` et `SearchHub` (`whoosh_modern.searching`) **ne sont pas utilisés** pour le
+rappel unifié (piste 2 de la spec, section 3.3) :
+
+- `MultiIndexSearcher.search` envoie la même requête à chaque cible (`_search_one`), sans filtre
+  propre à chaque index. Une cible enveloppée pourrait ajouter le filtre de visibilité, mais pas le
+  reste du traitement de chaque source : conversation en cours exclue, messages d'autres agents,
+  poids des archives, fraîcheur de la veille, synonymes de chaque collection, collections privées.
+- Le plugin cherche donc chaque source avec son code existant, puis fusionne avec **la formule de
+  `MultiIndexSearcher._fuse`** en mode `rrf` : `poids / (rrf_k + rang + 1)`, `rrf_k = 60`, égalités
+  départagées par nom de source puis rang. La fusion ne voit que des résultats déjà filtrés.
+- L'explication (`explain`) est celle de la fusion (source, rang dans la source, poids, score
+  fusionné, score dans la source), pas le détail BM25 de `Searcher.explain`.

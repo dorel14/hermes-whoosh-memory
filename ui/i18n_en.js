@@ -347,5 +347,19 @@ var WM_EN = {
   "facture: note, reçu\ncheveux foncés: noirs, bruns": "invoice: bill, receipt\ndark hair: black, brown",
   "Chercher aussi en anglais (légendes en anglais, recherche en français)": "Also search in English (English captions, French queries)",
   "Mots cherchés en plus d'un mot de la requête, avec un poids plus faible. Une ligne par mot : « facture: note, reçu ». Une clé de plusieurs mots (« cheveux foncés ») ne s'applique que si tous ses mots sont dans la requête. Complète les dictionnaires fournis et le fichier synonyms.yaml du profil.": "Words searched in addition to a query word, with a lower weight. One line per word: \"invoice: bill, receipt\". A key of several words (\"dark hair\") applies only when all its words are in the query. Adds to the bundled dictionaries and the profile's synonyms.yaml file.",
-  "Les légendes produites en anglais sont plus stables. Avec cette option, une recherche en français cherche aussi les mots anglais correspondants (dictionnaire fourni d'environ 750 mots : vêtements, couleurs, cadrages, lieux, objets) : « robe rouge » trouve « red dress ».": "Captions produced in English are more stable. With this option, a French search also looks for the matching English words (bundled dictionary of about 750 words: clothing, colours, framing, places, objects): \"robe rouge\" finds \"red dress\"."
+  "Les légendes produites en anglais sont plus stables. Avec cette option, une recherche en français cherche aussi les mots anglais correspondants (dictionnaire fourni d'environ 750 mots : vêtements, couleurs, cadrages, lieux, objets) : « robe rouge » trouve « red dress ».": "Captions produced in English are more stable. With this option, a French search also looks for the matching English words (bundled dictionary of about 750 words: clothing, colours, framing, places, objects): \"robe rouge\" finds \"red dress\".",
+  "Tester le rappel": "Test the recall",
+  "Un message comme ceux envoyés à l'agent": "A message like those sent to the agent",
+  "Mode : {0}": "Mode: {0}",
+  "vu depuis une session locale (admin)": "seen from a local session (admin)",
+  "synonymes : {0}": "synonyms: {0}",
+  "Bloc injecté avant le message": "Block injected before the message",
+  "(rien : aucun résultat, ou message trop court)": "(nothing: no result, or message too short)",
+  "Classement unifié": "Unified ranking",
+  "Source": "Source",
+  "Rang dans la source": "Rank in source",
+  "Poids": "Weight",
+  "Score fusionné": "Fused score",
+  "Score dans la source": "Score in source",
+  "Montre ce que le rappel automatique ajouterait avant un message : le bloc injecté (selon le mode du rappel) et, pour chaque ligne du classement unifié, sa source, son rang dans la source, le poids de la source et le score fusionné (poids / (60 + rang)). Vu depuis une session locale, qui voit tous les souvenirs : dans un groupe, l'agent en voit moins.": "Shows what the automatic recall would add before a message: the injected block (depending on the recall mode) and, for each line of the unified ranking, its source, its rank in the source, the source weight and the fused score (weight / (60 + rank)). Seen from a local session, which sees every memory: in a group, the agent sees less."
 };

@@ -18,3 +18,17 @@ Conditions : index mémoire de 3 000 documents (60 mots chacun), requêtes de 3 
 - Première recherche après un démarrage ou un changement de dictionnaire : ≈ 20 ms de plus, le temps
   de passer le dictionnaire par l'analyseur du champ (gardé en cache ensuite).
 - Le PRF (`synonyms+prf`) n'est jamais appliqué au prefetch.
+
+## Phase C — rappel unifié (`recall_mode: unified`)
+
+Conditions : 1 500 notes en mémoire, une collection `recall` de 200 fiches, une collection de
+veille de 200 fiches avec rappel automatique, requêtes de 3 à 7 mots, 45 prefetch par mode,
+conteneur 2 vCPU, whoosh-ng 7.2.0.
+
+| Mode | Médiane | p95 |
+|---|---|---|
+| `blocks` | 71,5 ms | 105,9 ms |
+| `unified` | 90,7 ms | 127,4 ms |
+
+- Surcoût ≈ 20 ms : le mode unifié prépare plus de candidats par source (deux fois
+  `prefetch_top_k` souvenirs) pour que la fusion ait le choix.

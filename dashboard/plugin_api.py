@@ -820,3 +820,30 @@ def redescribe_photo(name: str, body: dict = Body(...)) -> dict[str, Any]:
         raise _error(exc) from exc
     out = index_collection(name, {})
     return {**out, "forgotten": known}
+
+
+# -- Tester le rappel (SPEC v0.17, phase C) --
+
+
+@router.post("/recall/test")
+def recall_test(body: dict = Body(...)) -> dict[str, Any]:
+    """Ce que le rappel automatique injecterait pour une requête, vu d'une session locale
+    (admin : tous les souvenirs), et le classement unifié détaillé de chaque ligne."""
+    query = str(body.get("query") or "").strip()
+    if not query:
+        raise _http(400, "query est obligatoire")
+    provider = _provider()
+    provider.initialize("dashboard-recall-test", hermes_home=str(_home()), platform="desktop",
+                        agent_context="subagent")  # lecture seule : aucune écriture
+    try:
+        block = provider.prefetch(query, session_id="dashboard-recall-test")
+        unified = provider.recall(query, session_id="dashboard-recall-test")
+        return {
+            "mode": provider._recall_mode(),
+            "block": block,
+            "unified": unified,
+            "weights": provider._recall_weights(),
+            "expanded_terms": provider._last_memory_expansion,
+        }
+    finally:
+        provider.shutdown()

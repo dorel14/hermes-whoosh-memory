@@ -247,6 +247,25 @@ Réglage `query_expansion` (page Mémoire de Hermes) : `synonyms` (défaut), `sy
   dans les outils** ; ces résultats passent par les mêmes filtres de visibilité que la requête.
 - Le rappel automatique utilise les synonymes, jamais le PRF.
 
+### Rappel unifié
+
+Réglage `recall_mode` (page Mémoire de Hermes) : `blocks` (défaut, comportement d'avant) ou
+`unified`.
+
+- `blocks` : un bloc par source (souvenirs, veille, collections `recall`), chacun avec son budget.
+- `unified` : chaque source est cherchée avec ses propres filtres (visibilité, collections privées,
+  conversation en cours exclue), puis les résultats sont **fusionnés et classés ensemble** (RRF
+  pondéré, comme `MultiIndexSearcher` de whoosh-ng) dans **un seul bloc** au budget
+  `prefetch_max_chars`. Chaque ligne dit sa source : `[memory]`, `[research: <collection>]`,
+  `[<collection>]`.
+- `recall_weights` : `memory: 2, veille: 1, collections: 1` par défaut ; on peut aussi donner le nom
+  d'une collection (`faq: 3`), et `0` retire une source.
+- Outil `whoosh_recall(query, sources?, limit?, explain?)` : la même recherche à la demande
+  (visible en mode `unified`) ; `explain=true` ajoute rang, poids et scores.
+- Onglet Whoosh Memory, écran d'état : panneau **Tester le rappel**. Il montre le bloc qui serait
+  injecté et le classement unifié ligne par ligne, vu d'une session locale.
+- Surcoût mesuré : ≈ 20 ms par tour (`docs/PERF.md`).
+
 ### Contrôler le contenu d'une collection (aperçu)
 
 Bouton **Aperçu** de chaque collection (Webapp, Desktop) : ce que l'index contient vraiment, pour tous
