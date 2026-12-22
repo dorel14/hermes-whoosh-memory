@@ -174,7 +174,9 @@ class _Compiled(BaseExpander):  # type: ignore[misc,valid-type]
             key_tokens = _tokens(analyzer, key)
             if not key_tokens:
                 continue
-            added = [(tok, syn) for syn in syns for tok in _tokens(analyzer, syn)]
+            # Un synonyme de plusieurs mots reste une expression (« copie de secours ») : ses mots
+            # seuls (« de ») ajouteraient du bruit.
+            added = [(" ".join(toks), syn) for syn in syns if (toks := _tokens(analyzer, syn))]
             if len(key_tokens) == 1:
                 self.single.setdefault(key_tokens[0], []).extend(added)
             else:
@@ -304,5 +306,11 @@ class Expansion:
              "original": t.original}
             for t in added
         ]
-        extra = [Term(f, t.term, boost=t.weight) for t in added for f in fields]
+        from whoosh.query import Phrase
+
+        extra = [
+            Phrase(f, t.term.split(), boost=t.weight) if " " in t.term
+            else Term(f, t.term, boost=t.weight)
+            for t in added for f in fields
+        ]
         return Or([query, *extra])
