@@ -347,9 +347,10 @@ class VeilleIndex:
         limit: int = 5,
         now: Optional[float] = None,
         where: Optional[dict[str, Any]] = None,
+        expansion: Any = None,
     ) -> list[dict[str, Any]]:
         """Recherche pondérée par la fraîcheur ; sans ``query``, les fiches les plus récentes.
-        ``where`` : filtres sur les champs ajoutés au schéma."""
+        ``where`` : filtres sur les champs ajoutés au schéma ; ``expansion`` : synonymes."""
         from whoosh.qparser import MultifieldParser, OrGroup
         from whoosh.query import And, Every, NumericRange, Or, Term
 
@@ -378,6 +379,10 @@ class VeilleIndex:
                     self.SEARCH_FIELDS + extra, self._ix.schema, group=OrGroup.factory(0.9)
                 )
                 q = parser.parse(query)
+                if expansion is not None:
+                    q = expansion.expand_query(
+                        q, self._ix.schema, ["summary", *self.SEARCH_FIELDS, *extra],
+                        searcher=searcher)
                 q = And([q, *clauses]) if clauses else q
                 results = searcher.search(q, limit=max(limit * 5, 25))
                 scored = []

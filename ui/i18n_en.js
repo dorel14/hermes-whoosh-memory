@@ -341,5 +341,11 @@ var WM_EN = {
   "{0} élément(s) indexé(s)": "{0} indexed item(s)",
   "{0}–{1} sur {2}": "{0}–{1} of {2}",
   "Écarts relevés à la description : {0}": "Issues found when describing: {0}",
-  "{0} : {1}": "{0}: {1}"
+  "{0} : {1}": "{0}: {1}",
+  "Synonymes (facultatif)": "Synonyms (optional)",
+  "une ligne par mot : mot: synonyme1, synonyme2": "one line per word: word: synonym1, synonym2",
+  "facture: note, reçu\ncheveux foncés: noirs, bruns": "invoice: bill, receipt\ndark hair: black, brown",
+  "Chercher aussi en anglais (légendes en anglais, recherche en français)": "Also search in English (English captions, French queries)",
+  "Mots cherchés en plus d'un mot de la requête, avec un poids plus faible. Une ligne par mot : « facture: note, reçu ». Une clé de plusieurs mots (« cheveux foncés ») ne s'applique que si tous ses mots sont dans la requête. Complète les dictionnaires fournis et le fichier synonyms.yaml du profil.": "Words searched in addition to a query word, with a lower weight. One line per word: \"invoice: bill, receipt\". A key of several words (\"dark hair\") applies only when all its words are in the query. Adds to the bundled dictionaries and the profile's synonyms.yaml file.",
+  "Les légendes produites en anglais sont plus stables. Avec cette option, une recherche en français cherche aussi les mots anglais correspondants (dictionnaire fourni d'environ 750 mots : vêtements, couleurs, cadrages, lieux, objets) : « robe rouge » trouve « red dress ».": "Captions produced in English are more stable. With this option, a French search also looks for the matching English words (bundled dictionary of about 750 words: clothing, colours, framing, places, objects): \"robe rouge\" finds \"red dress\"."
 };

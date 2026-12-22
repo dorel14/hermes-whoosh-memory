@@ -645,6 +645,8 @@ def create_collection(body: dict = Body(...)) -> dict[str, Any]:
             prompt_mode=str(body.get("prompt_mode") or "complete"),
             kind=kind,
             settings=body.get("settings") if kind == "veille" else None,
+            synonyms=body.get("synonyms"),
+            query_bridge=str(body.get("query_bridge") or ""),
         )
     except collections_mod.CollectionError as exc:
         raise _error(exc) from exc
@@ -668,6 +670,8 @@ def update_collection(name: str, body: dict = Body(...)) -> dict[str, Any]:
             prompt=body.get("prompt"),
             prompt_mode=body.get("prompt_mode"),
             settings=body.get("settings"),
+            synonyms=body.get("synonyms"),
+            query_bridge=body.get("query_bridge"),
         )
     except collections_mod.CollectionError as exc:
         raise _error(exc) from exc

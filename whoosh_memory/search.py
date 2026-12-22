@@ -22,7 +22,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, Optional, Sequence
+from typing import Any, Iterable, Optional, Sequence
 
 
 def _tokenize(text: str) -> list[str]:
@@ -466,9 +466,10 @@ class _Index:
 
     # -- BM25 ----------------------------------------------------------------
 
-    def search_bm25(self, query: str, top_k: int, filters: Optional[dict] = None) -> list[dict]:
+    def search_bm25(self, query: str, top_k: int, filters: Optional[dict] = None,
+                    expansion: Any = None) -> list[dict]:
         """Recherche BM25F via QueryParser sur ``content``, filtrée par ``filters``
-        (voir :func:`whoosh_search`)."""
+        (voir :func:`whoosh_search`) ; ``expansion`` ajoute des synonymes (phase B)."""
         if self._whoosh is not None:
             with self._whoosh.searcher(weighting=BM25F) as searcher:
                 parser = QueryParser("content", self._whoosh.schema, group=OrGroup.factory(0.9))
@@ -479,6 +480,9 @@ class _Index:
                 fq = _whoosh_filter(filters, self._whoosh.schema.names())
                 if fq is False:
                     return []
+                if expansion is not None:
+                    q = expansion.expand_query(q, self._whoosh.schema, ["content"],
+                                               searcher=searcher, filter_query=fq)
                 results = searcher.search(q, limit=top_k, filter=fq)
                 out: list[dict] = []
                 for hit in results:
@@ -558,6 +562,7 @@ class _Index:
         alpha: float = 0.5,
         method: str = "weighted",
         rrf_k: int = 60,
+        expansion: Any = None,
     ) -> list[dict]:
         """Fusion BM25 + vecteur via ``HybridSearcher`` en mode colonne native."""
         if self._whoosh is None or not _VECTOR_AVAILABLE or HybridSearcher is None:
@@ -568,6 +573,9 @@ class _Index:
                 parsed = parser.parse(query)
             except Exception:
                 return []
+            if expansion is not None:
+                parsed = expansion.expand_query(parsed, self._whoosh.schema, ["content"],
+                                                searcher=searcher)
             hybrid = HybridSearcher(
                 searcher, id_field="doc_id", vector_column="embedding"
             )
@@ -651,6 +659,7 @@ def whoosh_search(
     method: str = "weighted",
     rrf_k: int = 60,
     filters: Optional[dict] = None,
+    expansion: Any = None,
 ) -> list[SearchHit]:
     """Recherche dans un index whoosh (BM25, vecteur ou hybride).
 
@@ -672,6 +681,8 @@ def whoosh_search(
             ``{"eq": {champ: valeur}, "any": [(champ, valeur), ...], "since": ts,
             "until": ts}`` — ``eq`` : toutes les égalités ; ``any`` : au moins une ;
             ``since`` / ``until`` : bornes (secondes UTC) sur ``created_at``.
+        expansion: :class:`whoosh_memory.expansion.Expansion` (synonymes) ; après l'appel,
+            ``expansion.added`` liste les termes ajoutés. ``None`` : requête telle quelle.
 
     Returns:
         Liste de SearchHit triée par score décroissant.
@@ -700,11 +711,12 @@ def whoosh_search(
         source = "vector"
     elif mode_eff == "hybrid" and query_vector is not None:
         rows = index.search_hybrid(
-            query, query_vector, top_k, alpha=alpha, method=method, rrf_k=rrf_k
+            query, query_vector, top_k, alpha=alpha, method=method, rrf_k=rrf_k,
+            expansion=expansion,
         )
         source = "hybrid"
     else:
-        rows = index.search_bm25(query, top_k, filters=filters)
+        rows = index.search_bm25(query, top_k, filters=filters, expansion=expansion)
         source = "bm25"
 
     hits: list[SearchHit] = []

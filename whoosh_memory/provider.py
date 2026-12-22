@@ -525,6 +525,7 @@ class WhooshMemoryProvider(MemoryProvider):
                 hits = whoosh_search(
                     str(self._index_dir), query, top_k=top_k * 3,
                     filters=self._visibility(),
+                    expansion=self._memory_expansion(self._expansion_mode(), allow_prf=False),
                 )
         except Exception as exc:  # le rappel ne doit jamais bloquer un tour
             logger.debug("whoosh-memory: prefetch échoué: %s", exc)
@@ -602,8 +603,11 @@ class WhooshMemoryProvider(MemoryProvider):
             if not names:
                 return "", 0
             with self._collections_lock:
+                mode = "off" if self._expansion_mode() == "off" else "synonyms"  # jamais de PRF
                 hits = self._collections.search(
-                    query, names=names, limit=int(self._config.get("collections_prefetch_top_k", 2))
+                    query, names=names,
+                    limit=int(self._config.get("collections_prefetch_top_k", 2)),
+                    expansion_mode=mode,
                 )
         except Exception as exc:
             logger.debug("whoosh-memory: prefetch collections échoué: %s", exc)
@@ -884,6 +888,12 @@ class WhooshMemoryProvider(MemoryProvider):
                     "type": "object",
                     "properties": {
                         "query": {"type": "string", "description": "Text to search for."},
+                        "expand": {
+                            "type": "string",
+                            "enum": ["auto", "off"],
+                            "description": "auto (default): also searches synonyms from the "
+                            "dictionaries, listed in expanded_terms; off: exact words only.",
+                        },
                         "limit": {
                             "type": "integer",
                             "description": "Number of results (1 to 20, default 5).",
@@ -1104,6 +1114,17 @@ class WhooshMemoryProvider(MemoryProvider):
                             "description": "Research (veille): half_life_days, max_age_days, "
                             "prefetch, prefetch_top_k, prefetch_days, prefetch_max_chars.",
                         },
+                        "synonyms": {
+                            "type": "object",
+                            "description": "{word: [synonyms]} searched with a lower weight "
+                            "(one-way; a key of several words applies when all are in the query).",
+                        },
+                        "query_bridge": {
+                            "type": "string",
+                            "enum": ["", "fr-en"],
+                            "description": "fr-en: French queries also search the English "
+                            "equivalents (photo captions written in English).",
+                        },
                         "prompt_mode": {
                             "type": "string",
                             "enum": ["complete", "replace"],
@@ -1176,6 +1197,12 @@ class WhooshMemoryProvider(MemoryProvider):
                             "type": "array",
                             "items": {"type": "string"},
                             "description": "Photos: fields to return (all by default).",
+                        },
+                        "expand": {
+                            "type": "string",
+                            "enum": ["auto", "off"],
+                            "description": "auto (default): also searches synonyms from the "
+                            "dictionaries, listed in expanded_terms; off: exact words only.",
                         },
                         "limit": {"type": "integer", "minimum": 1, "maximum": 20},
                     },
@@ -1268,9 +1295,14 @@ class WhooshMemoryProvider(MemoryProvider):
                 return {"error": "query est obligatoire"}
             limit = min(max(int(args.get("limit", 5)), 1), 20)
             filters = self._search_filters(args)
+            exp = self._memory_expansion(self._expansion_mode(args), allow_prf=True)
             with self._index_lock:
-                hits = whoosh_search(index_dir, query, top_k=limit, filters=filters)
-            return {"results": [_hit_dict(h) for h in hits]}
+                hits = whoosh_search(index_dir, query, top_k=limit, filters=filters,
+                                     expansion=exp)
+            out: dict[str, Any] = {"results": [_hit_dict(h) for h in hits]}
+            if exp is not None and exp.added:
+                out["expanded_terms"] = exp.added
+            return out
 
         if tool_name == "whoosh_open":
             if not (args.get("id") or args.get("path")):
@@ -1472,6 +1504,31 @@ class WhooshMemoryProvider(MemoryProvider):
 
     # -- collections -------------------------------------------------------------
 
+    # -- expansion de requête (synonymes) --------------------------------------------
+
+    def _expansion_mode(self, args: Optional[dict[str, Any]] = None) -> str:
+        """Réglage ``query_expansion``, coupé par ``expand="off"`` dans l'appel d'un outil."""
+        from .expansion import MODES
+
+        if args and str(args.get("expand") or "auto").strip().lower() == "off":
+            return "off"
+        mode = str(self._config.get("query_expansion", "synonyms")).strip().lower()
+        return mode if mode in MODES else "synonyms"
+
+    def _memory_expansion(self, mode: str, *, allow_prf: bool) -> Any:
+        """Synonymes de l'index mémoire : fournis et du profil (``synonyms.yaml``)."""
+        from . import expansion
+
+        if mode == "off" or not expansion.available():
+            return None
+        try:
+            exp = expansion.Expansion(expansion.load_dictionary(self._hermes_home), mode=mode,
+                                      allow_prf=allow_prf)
+        except Exception as exc:
+            logger.debug("whoosh-memory: synonymes indisponibles : %s", exc)
+            return None
+        return exp if exp.enabled else None
+
     def _collections_tool(self, tool_name: str, args: dict[str, Any]) -> Any:
         assert self._collections is not None
         colls = self._collections
@@ -1492,6 +1549,7 @@ class WhooshMemoryProvider(MemoryProvider):
                 return {"error": "where doit être un objet {champ: valeur}"}
             if not str(args.get("query") or "").strip() and not where:
                 return {"error": "query ou where est obligatoire"}
+            expanded: list[dict[str, Any]] = []
             with self._collections_lock:
                 results = colls.search(
                     str(args.get("query") or ""),
@@ -1501,8 +1559,13 @@ class WhooshMemoryProvider(MemoryProvider):
                     where=where,
                     explicit=bool(wanted),
                     return_fields=args.get("fields") or None,
+                    expansion_mode=self._expansion_mode(args),
+                    expanded=expanded,
                 )
-            return {"results": results}
+            out = {"results": results}
+            if expanded:
+                out["expanded_terms"] = expanded
+            return out
 
         if tool_name == "whoosh_collection_add":
             if not self._can_manage_collections():
@@ -1570,6 +1633,8 @@ class WhooshMemoryProvider(MemoryProvider):
                     kind=str(args.get("kind") or ""),
                     settings=args.get("settings"),
                     schema=args.get("schema"),
+                    synonyms=args.get("synonyms"),
+                    query_bridge=str(args.get("query_bridge") or ""),
                 )
             if created["sources"]:
                 created["scan"] = self._scan_collection(
@@ -1592,6 +1657,8 @@ class WhooshMemoryProvider(MemoryProvider):
                     prompt_mode=args.get("prompt_mode"),
                     settings=args.get("settings"),
                     schema=args.get("schema"),
+                    synonyms=args.get("synonyms"),
+                    query_bridge=args.get("query_bridge"),
                 )
         if action == "index":
             colls.get(name)  # erreur claire si inconnue
@@ -1842,6 +1909,17 @@ class WhooshMemoryProvider(MemoryProvider):
                 "siens.",
                 "type": "boolean",
                 "default": False,
+            },
+            {
+                "key": "query_expansion",
+                "label": "Synonymes dans les recherches",
+                "description": "synonyms (conseillé) : une recherche trouve aussi les synonymes "
+                "des dictionnaires fournis, de synonyms.yaml du profil et de la collection, avec "
+                "un poids plus faible ; synonyms+prf : en plus, des mots des meilleurs résultats "
+                "(outils seulement, jamais au rappel automatique) ; off : mots exacts.",
+                "type": "string",
+                "choices": ["off", "synonyms", "synonyms+prf"],
+                "default": "synonyms",
             },
             {
                 "key": "prefetch_current_session",

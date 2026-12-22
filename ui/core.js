@@ -153,7 +153,9 @@ function createWhooshMemoryUI(env) {
     preview: "Montre ce que l'index contient vraiment : les valeurs relevées pour chaque élément, leur répartition par champ, les champs vides, les valeurs hors des choix ou « indéterminé », et les photos dont la description a échoué. Clique sur une valeur pour filtrer.",
     preview_detail: "Photos : la réponse brute du modèle de vision, telle qu'il l'a renvoyée. Autres collections : le texte réellement indexé.",
     redescribe: "Oublie la description de cette photo et la fait redécrire tout de suite, avec la consigne et le schéma actuels.",
-    describe_test: "Envoie une seule image au modèle avec la consigne et le schéma de la collection, et montre ce qu'il répond. Rien n'est indexé : pratique pour ajuster la consigne avant de tout relancer."
+    describe_test: "Envoie une seule image au modèle avec la consigne et le schéma de la collection, et montre ce qu'il répond. Rien n'est indexé : pratique pour ajuster la consigne avant de tout relancer.",
+    synonyms: "Mots cherchés en plus d'un mot de la requête, avec un poids plus faible. Une ligne par mot : « facture: note, reçu ». Une clé de plusieurs mots (« cheveux foncés ») ne s'applique que si tous ses mots sont dans la requête. Complète les dictionnaires fournis et le fichier synonyms.yaml du profil.",
+    query_bridge: "Les légendes produites en anglais sont plus stables. Avec cette option, une recherche en français cherche aussi les mots anglais correspondants (dictionnaire fourni d'environ 750 mots : vêtements, couleurs, cadrages, lieux, objets) : « robe rouge » trouve « red dress »."
   };
 
   // Aide traduite à l'affichage (la langue peut changer pendant que la page est ouverte).
@@ -324,7 +326,7 @@ function createWhooshMemoryUI(env) {
       mode: "create", name: "", description: "", kind: "photos", paths: [], extensions: "",
       rows: defaultRows(types, "photos"), rowsOrig: "", lockedNames: [], json: null, touched: false,
       template: "builtin:default-photos",
-      prompt: "", prompt_mode: "complete",
+      prompt: "", prompt_mode: "complete", synonyms: "", query_bridge: "",
       private: false, limit: "", sourcesOrig: [], settings: Object.assign({}, VEILLE_DEFAULTS)
     };
   }
@@ -607,6 +609,8 @@ function createWhooshMemoryUI(env) {
           body = { description: f.description, private: f.private };
           if (f.kind === "veille") body.settings = f.settings;
         }
+        body.synonyms = f.synonyms;
+        body.query_bridge = f.query_bridge;
         if (schemaChanged) body.schema = schema;
         req = api("/collections/" + encodeURIComponent(f.name), "PATCH", body);
       } else {
@@ -615,6 +619,7 @@ function createWhooshMemoryUI(env) {
           paths: noSource ? [] : f.paths,
           extensions: noSource ? null : exts, schema: schema.fields.length ? schema : null,
           prompt: f.prompt, prompt_mode: f.prompt_mode, private: f.private,
+          synonyms: f.synonyms, query_bridge: f.query_bridge,
           settings: f.kind === "veille" ? f.settings : null
         }).then(function () {
           if (noSource) return null;
@@ -734,6 +739,14 @@ function createWhooshMemoryUI(env) {
             !edit ? h(Field, { label: T("Images à décrire au premier passage"), hint: T("vide : réglage photos_batch_size"), help: HELP.limit },
               h("input", { className: inputCls, type: "number", min: 0, value: f.limit, onChange: upd("limit") })) : null))
           : null,
+        h(Field, { label: T("Synonymes (facultatif)"), help: HELP.synonyms,
+          hint: T("une ligne par mot : mot: synonyme1, synonyme2") },
+          h("textarea", { className: inputCls, rows: 3, value: f.synonyms, onChange: upd("synonyms"),
+            placeholder: T("facture: note, reçu\ncheveux foncés: noirs, bruns") })),
+        f.kind === "photos" ? h("label", { className: "flex items-center gap-2 text-sm" },
+          h("input", { type: "checkbox", checked: f.query_bridge === "fr-en",
+            onChange: function (e) { set(Object.assign({}, f, { query_bridge: e.target.checked ? "fr-en" : "" })); } }),
+          T("Chercher aussi en anglais (légendes en anglais, recherche en français)"), h(Help, { text: HELP.query_bridge })) : null,
         h("div", { className: "flex justify-end gap-2" },
           edit ? h(Btn, { help: T("Abandonner les modifications."), onClick: props.onCancel }, T("Annuler")) : null,
           h(Btn, { help: edit ? HELP.save : HELP.create, disabled: busy, onClick: submit },
@@ -1380,6 +1393,8 @@ function createWhooshMemoryUI(env) {
         rowsOrig: JSON.stringify(fromRows(rows)),
         lockedNames: (c.fields || []).map(function (x) { return x.name; }),
         prompt: c.prompt || "", prompt_mode: c.prompt_mode || "complete",
+        synonyms: Object.keys(c.synonyms || {}).map(function (k) { return k + ": " + c.synonyms[k].join(", "); }).join("\n"),
+        query_bridge: c.query_bridge || "",
         private: !!c.private, limit: "",
         settings: Object.assign({}, VEILLE_DEFAULTS, c.settings || {})
       });

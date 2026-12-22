@@ -70,3 +70,25 @@ inchangé en 7.0.1. `BatchIndexWriter` sera reconsidéré pour le rattrapage des
 `whoosh.support.pyparsing`, `whoosh.support.bitvector`, `whoosh.automata.reg`, anciens modules
 `filedb` : aucun n'est importé par le plugin (vérifié par `grep`). `whoosh.support.charset`
 (`accent_map`) existe toujours en 7.0.1.
+
+## Expansion de requête (SPEC v0.17, phase B)
+
+Module : `whoosh_memory/expansion.py`. API de `whoosh_modern.query_expansion` (vérifiée en 7.2.0) :
+
+- `BaseExpander.expand(terms, *, searcher=None, fieldname=None) -> list[ExpandedTerm]` : ne renvoie
+  que les termes ajoutés, poids dans `(0, 1]`.
+- `ExpandedTerm(term, weight, source, original)`.
+- `PseudoRelevanceFeedbackExpander(top_docs=10, max_terms=5, weight=0.5)` : lance
+  `searcher.search(Or(terms), limit=top_docs)` **sans filtre**. Le plugin lui passe un searcher
+  enveloppé qui ajoute le filtre de visibilité de la requête : un document caché ne fournit jamais
+  de terme.
+- `MultiSourceExpander(expanders)` : fusion synonymes + PRF (poids le plus haut gardé).
+
+Écarts avec la spec :
+
+- `DictionaryExpander` n'est pas utilisé : il cherche chaque terme tel quel, sans passer par
+  l'analyseur du champ (racines, accents) et sans clé de plusieurs mots. Le plugin a son propre
+  `BaseExpander` (`_Compiled`), qui compile le dictionnaire avec l'analyseur du champ cherché.
+- `QueryExpander` n'est pas utilisé : il n'ajoute les termes que dans un champ. Le plugin ajoute
+  `Term(champ, terme, boost=poids)` dans chaque champ cherché (`MultifieldParser`), autour de la
+  requête d'origine : `Or([requête, termes ajoutés])`.
