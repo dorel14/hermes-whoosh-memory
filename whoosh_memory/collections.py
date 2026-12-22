@@ -645,6 +645,8 @@ class Collections:
                 full=full,
                 variant=f"{entry.get('prompt_mode', '')}\n{entry.get('prompt', '')}",
                 progress=progress,
+                enforce_required=not (entry.get("prompt_mode") == "replace"
+                                      and str(entry.get("prompt") or "").strip()),
             )
             self._record_scan(name, stats)
             return stats
@@ -1095,6 +1097,9 @@ class Collections:
             failures = {p: v for p, v in photo_index.failures_of(self.base_dir / name).items()
                         if os.path.exists(p)}  # photo supprimée depuis : plus à signaler
             out["failure_count"] = len(failures)
+            out["quality"] = photo_index.quality(
+                self.base_dir / name, photo_index.fields_from_entry(entry),
+                f"{entry.get('prompt_mode', '')}\n{entry.get('prompt', '')}")
             out["failures"] = [
                 {"path": p, **(v if isinstance(v, dict) else {"error": str(v)})}
                 for p, v in sorted(failures.items())[:50]

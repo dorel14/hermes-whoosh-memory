@@ -242,6 +242,14 @@ les types.
 - Routes : `GET /collections/{name}/preview`, `GET /collections/{name}/item`,
   `POST /collections/{name}/test`, `POST /collections/{name}/redescribe`.
 
+- **Contrat du schéma** (photos) : chaque réponse du modèle est validée avant l'indexation, avec
+  les `FieldSpec` de whoosh-ng. Une valeur hors liste devient « indéterminé » (fiche **corrigée**) ;
+  une réponse inexploitable ou sans champ obligatoire n'est pas indexée, est réessayée 3 fois puis
+  **écartée**. L'aperçu montre le **rapport de qualité** (valides, corrigées, écartées, à
+  réessayer), les valeurs inconnues fréquentes (un clic les ajoute aux choix) et les photos
+  décrites avec un ancien schéma. Les fiches remplies par l'agent restent strictes : une valeur
+  hors liste est refusée avec la liste attendue. Réglages conseillés du backend : `docs/VISION.md`.
+
 ### Schéma de champs pour chaque type, et collections de fiches
 
 Chaque type de collection garde ses **champs de base** (chemin et texte pour un document, URL, résumé

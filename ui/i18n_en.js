@@ -341,5 +341,16 @@ var WM_EN = {
   "{0} élément(s) indexé(s)": "{0} indexed item(s)",
   "{0}–{1} sur {2}": "{0}–{1} of {2}",
   "Écarts relevés à la description : {0}": "Issues found when describing: {0}",
-  "{0} : {1}": "{0}: {1}"
+  "{0} : {1}": "{0}: {1}",
+  "Ajouter « {0} » aux choix de « {1} » ? Changer le schéma fait redécrire toutes les photos de la collection au prochain passage.": "Add \"{0}\" to the choices of \"{1}\"? Changing the schema has every photo of the collection described again on the next run.",
+  "« {0} » ajouté aux choix de « {1} ».": "\"{0}\" added to the choices of \"{1}\".",
+  "Qualité des descriptions": "Description quality",
+  "{0} valide(s)": "{0} valid",
+  "{0} corrigée(s) (valeur hors liste → indéterminé)": "{0} corrected (value not in the list → undetermined)",
+  "{0} écartée(s) après {1} essais": "{0} set aside after {1} tries",
+  "{0} à réessayer": "{0} to retry",
+  "{0} photo(s) décrite(s) avec un ancien schéma ou une ancienne consigne : redécrites au prochain passage.": "{0} photo(s) described with an older schema or instructions: described again on the next run.",
+  "Valeurs inconnues les plus fréquentes :": "Most frequent unknown values:",
+  "Ajouter aux choix": "Add to the choices",
+  "Chaque réponse du modèle passe par le contrat du schéma. Une valeur hors de la liste d'un choix devient « indéterminé » (fiche corrigée) quand la liste a cette valeur. Une réponse inexploitable ou sans champ obligatoire n'est pas indexée : la photo est réessayée, puis écartée après plusieurs essais (« Redécrire » la relance). Clique sur une valeur inconnue fréquente pour l'ajouter aux choix ; pour la recherche seulement, ajoute-la plutôt comme synonyme.": "Every model answer goes through the schema contract. A value outside a choice list becomes \"undetermined\" (corrected record) when the list has that value. An unusable answer, or one without a required field, is not indexed: the photo is retried, then set aside after several tries (\"Describe again\" restarts it). Click a frequent unknown value to add it to the choices; for search only, add it as a synonym instead."
 };

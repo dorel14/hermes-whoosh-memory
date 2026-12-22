@@ -24,11 +24,12 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
-from .photo_schema import PhotoField, filled_fields, schema_hash, validate_values
+from .photo_schema import PhotoField, filled_fields, schema_hash, validate_photo
 
 logger = logging.getLogger(__name__)
 
@@ -276,6 +277,56 @@ def _write_json(path: Path, data: dict[str, Any]) -> None:
 Describer = Callable[[str, list[PhotoField]], tuple[Any, str]]
 
 
+def description_hash(fields: list[PhotoField], variant: str = "") -> str:
+    """Empreinte des descriptions : schéma, plus consigne (``variant``) si elle est donnée."""
+    shash = schema_hash(fields)
+    if variant.strip():
+        shash += ":" + hashlib.sha256(variant.encode("utf-8")).hexdigest()[:8]
+    return shash
+
+
+def quality(folder: Path, fields: list[PhotoField], variant: str = "") -> dict[str, Any]:
+    """Rapport de qualité d'une collection de photos (SPEC v0.17, phase E) : fiches valides,
+    corrigées (valeur hors liste remplacée par « indéterminé »), écartées et à réessayer ; valeurs
+    inconnues les plus fréquentes par champ ; photos décrites avec un ancien schéma ou une ancienne
+    consigne (dérive : à redécrire au prochain passage)."""
+    shash = description_hash(fields, variant)
+    manifest = _read_json(folder / "manifest.json")
+    cache = _read_json(folder / "descriptions.json")
+    failures = {p: v for p, v in _read_json(folder / FAILURES_FILE).items()
+                if isinstance(v, dict) and os.path.exists(p)}
+    valid = corrected = 0
+    unknown: dict[str, dict[str, int]] = {}
+    drift: list[str] = []
+    for path, entry in manifest.items():
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("schema") != shash:
+            drift.append(path)
+            continue
+        desc = cache.get(str(entry.get("sha") or ""))
+        corrections = (desc or {}).get("corrections") or [] if isinstance(desc, dict) else []
+        if corrections:
+            corrected += 1
+            for c in corrections:
+                counts = unknown.setdefault(str(c.get("field")), {})
+                value = str(c.get("value"))
+                counts[value] = counts.get(value, 0) + 1
+        else:
+            valid += 1
+    top = {f: dict(sorted(v.items(), key=lambda kv: kv[1], reverse=True)[:10])
+           for f, v in unknown.items()}
+    rejected = sorted(p for p, v in failures.items()
+                      if v.get("kind") == "rejected" and v.get("schema") == shash)
+    return {
+        "valid": valid, "corrected": corrected, "rejected": len(rejected),
+        "retrying": sum(1 for v in failures.values() if v.get("kind") != "rejected"
+                        or v.get("schema") != shash),
+        "unknown_values": top, "drift": len(drift), "drift_sample": sorted(drift)[:10],
+        "max_tries": MAX_TRIES,
+    }
+
+
 def scan_photos(
     ix: Any,
     folder: Path,
@@ -287,16 +338,21 @@ def scan_photos(
     full: bool = False,
     variant: str = "",
     progress: Any = None,
+    enforce_required: bool = True,
 ) -> dict[str, Any]:
     """Indexe les photos ; ``describe(path, fields) -> (réponse brute, modèle)``.
 
     ``describe`` à ``None`` (aucun backend vision) : seules les descriptions en cache sont
     indexées, le reste est compté ``pending``. ``variant`` (consigne de la collection) entre dans
     l'empreinte des descriptions : la changer relance les descriptions.
+
+    Contrat du schéma (SPEC v0.17, phase E) : une valeur hors liste devient « indéterminé »
+    (``corrected``) ; une réponse inexploitable, ou sans un champ obligatoire
+    (``enforce_required``, faux pour une consigne « seule » en texte libre), n'est pas indexée et
+    repasse en file au passage suivant, :data:`MAX_TRIES` fois au plus (``rejected`` ensuite,
+    jusqu'à un changement de schéma ou de consigne, ou « Redécrire »).
     """
-    shash = schema_hash(fields)
-    if variant.strip():
-        shash += ":" + hashlib.sha256(variant.encode("utf-8")).hexdigest()[:8]
+    shash = description_hash(fields, variant)
     manifest_path = folder / "manifest.json"
     cache_path = folder / "descriptions.json"
     failures_path = folder / FAILURES_FILE
@@ -306,15 +362,18 @@ def scan_photos(
     failures = {} if full else {
         p: v for p, v in _read_json(failures_path).items() if p in current}
     removed = [p for p in manifest if p not in current]
+    rejected = {p for p, v in failures.items() if isinstance(v, dict)
+                and v.get("kind") == "rejected" and v.get("schema") == shash}
     todo = [
         p for p, stamp in current.items()
-        if not isinstance(manifest.get(p), dict)
-        or manifest[p].get("stamp") != stamp
-        or manifest[p].get("schema") != shash
+        if p not in rejected and (
+            not isinstance(manifest.get(p), dict)
+            or manifest[p].get("stamp") != stamp
+            or manifest[p].get("schema") != shash)
     ]
     stats = {
         "files": len(current), "indexed": 0, "described": 0, "cached": 0, "errors": 0,
-        "removed": 0, "pending": 0, "warnings": [],
+        "removed": 0, "pending": 0, "corrected": 0, "rejected": 0, "warnings": [],
     }
     start = time.time()
     if not (todo or removed or full):
@@ -381,13 +440,33 @@ def scan_photos(
                     if len(stats["warnings"]) < 5:
                         stats["warnings"].append(f"{Path(path).name} : {exc}")
                     continue
-                values, problems = validate_values(raw, fields)
+                result = validate_photo(raw, fields)
+                values, problems = result.values, result.errors
+                if result.invalid or (enforce_required and result.missing):
+                    previous_fail = failures.get(path) if isinstance(failures.get(path), dict) \
+                        else {}
+                    tries = int(previous_fail.get("tries") or 0) + 1 \
+                        if previous_fail.get("schema") == shash else 1
+                    reason = ("réponse inexploitable" if result.invalid else
+                              "obligatoire(s) vide(s) : " + ", ".join(result.missing))
+                    failures[path] = {
+                        "error": reason, "at": int(time.time()), "tries": tries,
+                        "kind": "rejected" if tries >= MAX_TRIES else "retry",
+                        "schema": shash, "raw": _raw_text(raw)[:1000], "model": model,
+                    }
+                    stats["rejected" if tries >= MAX_TRIES else "errors"] += 1
+                    if len(stats["warnings"]) < 5:
+                        stats["warnings"].append(f"{Path(path).name} : {reason} (essai {tries}"
+                                                 f"/{MAX_TRIES})")
+                    continue
                 if problems and len(stats["warnings"]) < 5:
                     stats["warnings"].append(f"{Path(path).name} : {'; '.join(problems)}")
                 cache[sha] = {"schema": shash, "values": values, "model": model,
                               "at": int(time.time()), "raw": _raw_text(raw),
-                              "problems": problems[:10]}
+                              "problems": problems[:10], "corrections": result.corrections}
                 stats["described"] += 1
+                if result.corrections:
+                    stats["corrected"] += 1
             if writer is None:
                 writer = open_writer()
             writer.update_document(
@@ -419,6 +498,8 @@ def scan_photos(
 
 #: Photos dont la description a échoué au dernier passage : ``{chemin: {"error", "at"}}``.
 FAILURES_FILE = "failures.json"
+#: Essais d'une photo dont la réponse ne respecte pas le contrat, avant de l'écarter.
+MAX_TRIES = 3
 _RAW_MAX = 4000
 
 
@@ -449,6 +530,11 @@ def forget_photo(folder: Path, path: str) -> bool:
     connue."""
     manifest_path, cache_path = folder / "manifest.json", folder / "descriptions.json"
     manifest, cache = _read_json(manifest_path), _read_json(cache_path)
+    failures = _read_json(folder / FAILURES_FILE)
+    if failures.pop(path, None) is not None:  # écartée ou en échec : nouvel essai
+        _write_json(folder / FAILURES_FILE, failures)
+        if path not in manifest:
+            return True
     entry = manifest.pop(path, None)
     if not isinstance(entry, dict):
         return False

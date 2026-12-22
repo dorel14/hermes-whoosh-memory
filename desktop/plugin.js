@@ -592,7 +592,18 @@ var WM_EN = {
   "{0} élément(s) indexé(s)": "{0} indexed item(s)",
   "{0}–{1} sur {2}": "{0}–{1} of {2}",
   "Écarts relevés à la description : {0}": "Issues found when describing: {0}",
-  "{0} : {1}": "{0}: {1}"
+  "{0} : {1}": "{0}: {1}",
+  "Ajouter « {0} » aux choix de « {1} » ? Changer le schéma fait redécrire toutes les photos de la collection au prochain passage.": "Add \"{0}\" to the choices of \"{1}\"? Changing the schema has every photo of the collection described again on the next run.",
+  "« {0} » ajouté aux choix de « {1} ».": "\"{0}\" added to the choices of \"{1}\".",
+  "Qualité des descriptions": "Description quality",
+  "{0} valide(s)": "{0} valid",
+  "{0} corrigée(s) (valeur hors liste → indéterminé)": "{0} corrected (value not in the list → undetermined)",
+  "{0} écartée(s) après {1} essais": "{0} set aside after {1} tries",
+  "{0} à réessayer": "{0} to retry",
+  "{0} photo(s) décrite(s) avec un ancien schéma ou une ancienne consigne : redécrites au prochain passage.": "{0} photo(s) described with an older schema or instructions: described again on the next run.",
+  "Valeurs inconnues les plus fréquentes :": "Most frequent unknown values:",
+  "Ajouter aux choix": "Add to the choices",
+  "Chaque réponse du modèle passe par le contrat du schéma. Une valeur hors de la liste d'un choix devient « indéterminé » (fiche corrigée) quand la liste a cette valeur. Une réponse inexploitable ou sans champ obligatoire n'est pas indexée : la photo est réessayée, puis écartée après plusieurs essais (« Redécrire » la relance). Clique sur une valeur inconnue fréquente pour l'ajouter aux choix ; pour la recherche seulement, ajoute-la plutôt comme synonyme.": "Every model answer goes through the schema contract. A value outside a choice list becomes \"undetermined\" (corrected record) when the list has that value. An unusable answer, or one without a required field, is not indexed: the photo is retried, then set aside after several tries (\"Describe again\" restarts it). Click a frequent unknown value to add it to the choices; for search only, add it as a synonym instead."
 };
 
 // Interface whoosh-memory partagée entre l'onglet de l'ancien dashboard (dashboard/dist/index.js)
@@ -750,7 +761,8 @@ function createWhooshMemoryUI(env) {
     preview: "Montre ce que l'index contient vraiment : les valeurs relevées pour chaque élément, leur répartition par champ, les champs vides, les valeurs hors des choix ou « indéterminé », et les photos dont la description a échoué. Clique sur une valeur pour filtrer.",
     preview_detail: "Photos : la réponse brute du modèle de vision, telle qu'il l'a renvoyée. Autres collections : le texte réellement indexé.",
     redescribe: "Oublie la description de cette photo et la fait redécrire tout de suite, avec la consigne et le schéma actuels.",
-    describe_test: "Envoie une seule image au modèle avec la consigne et le schéma de la collection, et montre ce qu'il répond. Rien n'est indexé : pratique pour ajuster la consigne avant de tout relancer."
+    describe_test: "Envoie une seule image au modèle avec la consigne et le schéma de la collection, et montre ce qu'il répond. Rien n'est indexé : pratique pour ajuster la consigne avant de tout relancer.",
+    quality: "Chaque réponse du modèle passe par le contrat du schéma. Une valeur hors de la liste d'un choix devient « indéterminé » (fiche corrigée) quand la liste a cette valeur. Une réponse inexploitable ou sans champ obligatoire n'est pas indexée : la photo est réessayée, puis écartée après plusieurs essais (« Redécrire » la relance). Clique sur une valeur inconnue fréquente pour l'ajouter aux choix ; pour la recherche seulement, ajoute-la plutôt comme synonyme."
   };
 
   // Aide traduite à l'affichage (la langue peut changer pendant que la page est ouverte).
@@ -1848,6 +1860,41 @@ function createWhooshMemoryUI(env) {
           h("pre", { className: "max-h-48 overflow-auto whitespace-pre-wrap rounded bg-muted p-2 text-xs" }, res.raw))) : null);
   }
 
+  // Rapport de qualité d'une collection de photos (contrat du schéma, SPEC v0.17 phase E).
+  function QualityReport(props) {
+    var q = props.quality, c = props.collection;
+    if (!q) return null;
+    function addChoice(field, value) {
+      if (!env.confirm(T("Ajouter « {0} » aux choix de « {1} » ? Changer le schéma fait redécrire toutes les photos de la collection au prochain passage.", value, field))) return;
+      var fields = (c.fields || []).map(function (f) {
+        if (f.name !== field) return f;
+        return Object.assign({}, f, { values: (f.values || []).concat([value]) });
+      });
+      api("/collections/" + encodeURIComponent(c.name), "PATCH", { schema: { fields: fields } })
+        .then(function () { props.onMessage(T("« {0} » ajouté aux choix de « {1} ».", value, field)); props.onChange(); })
+        .catch(function (e) { props.onError(errText(e)); });
+    }
+    var unknown = Object.keys(q.unknown_values || {});
+    return h("div", { className: "flex flex-col gap-1 rounded-md border border-border p-2 text-xs" },
+      h("div", { className: "flex items-center gap-1" }, h("strong", null, T("Qualité des descriptions")), h(Help, { text: HELP.quality })),
+      h("div", null,
+        T("{0} valide(s)", q.valid) + " · " + T("{0} corrigée(s) (valeur hors liste → indéterminé)", q.corrected) + " · " +
+        T("{0} écartée(s) après {1} essais", q.rejected, q.max_tries) + " · " + T("{0} à réessayer", q.retrying)),
+      q.drift ? h("div", { className: "text-destructive" },
+        T("{0} photo(s) décrite(s) avec un ancien schéma ou une ancienne consigne : redécrites au prochain passage.", q.drift)) : null,
+      unknown.length ? h("div", { className: "flex flex-col gap-1" },
+        h("div", { className: "text-muted-foreground" }, T("Valeurs inconnues les plus fréquentes :")),
+        unknown.map(function (field) {
+          var values = q.unknown_values[field];
+          return h("div", { key: field, className: "flex flex-wrap items-center gap-1" },
+            h("span", { className: "font-medium" }, field + " :"),
+            Object.keys(values).map(function (v) {
+              return h(Chip, { key: v, title: T("Ajouter aux choix"), onClick: function () { addChoice(field, v); } },
+                v + " · " + values[v] + " +");
+            }));
+        })) : null);
+  }
+
   var PAGE = 24;
 
   function CollectionPreview(props) {
@@ -1889,6 +1936,8 @@ function createWhooshMemoryUI(env) {
           T("{0} élément(s) indexé(s)", data.total) + " · " + T("{0} hors schéma", data.with_problems) +
           (data.failure_count !== undefined ? " · " + T("{0} échec(s) de description", data.failure_count) : "") +
           (issueText ? " — " + issueText : ""))),
+      data.quality ? h(QualityReport, { quality: data.quality, collection: c, onMessage: props.onMessage,
+        onError: props.onError, onChange: load }) : null,
       h(FieldStats, { data: data, filter: filter, onFilter: onFilter }),
       data.failures && data.failures.length ? h("div", { className: "flex flex-col gap-1" },
         h("button", { type: "button", className: "self-start text-xs text-destructive underline", onClick: function () { setShowFail(!showFail); } },
