@@ -116,3 +116,10 @@ def test_prf_respects_filters(tmp_path):
 def test_question_mark_is_not_a_wildcard(tmp_path):
     idx = _memory(tmp_path, {"a": "le serveur proxmox de la maison", "b": "autre chose"})
     assert [h.doc_id for h in whoosh_search(idx, "c'est quoi proxmox?", top_k=5)] == ["a"]
+def test_multiword_synonym_is_a_phrase(tmp_path):
+    idx = _memory(tmp_path, {"a": "une copie de secours du NAS", "b": "recette de crêpes",
+                             "c": "rien à voir"})
+    exp = expansion.Expansion({"sauvegarde": ["copie de secours"]})
+    hits = whoosh_search(idx, "sauvegarde", top_k=5, expansion=exp)
+    assert [h.doc_id for h in hits] == ["a"]  # pas « recette de crêpes » par le mot « de »
+    assert [t["term"] for t in exp.added] == ["copie de secours"]
