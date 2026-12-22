@@ -163,7 +163,7 @@ whoosh_collections(action="create", name="acme",
 | Qui | Peut |
 |---|---|
 | Admin : session locale (`admin_platforms`, par défaut `cli,tui,desktop`) ou utilisateur listé dans `admin_user_ids` (ex. ton ID Telegram) | Tout, y compris supprimer une collection (`drop`, avec `confirm` égal au nom) |
-| Agent autorisé : contexte listé dans `collections_manager_contexts` (par défaut `cron,subagent`), donc un agent à qui l'on a donné le toolset `memory` | Créer, modifier, indexer, ajouter du contenu |
+| Agent autorisé : contexte listé dans `collections_manager_contexts` (par défaut `cron` ; ajouter `subagent` pour les agents délégués) | Créer, modifier, indexer, ajouter du contenu |
 | Tout autre utilisateur | Chercher dans les collections non privées |
 
 Dans une session partagée (un groupe Telegram), l'auteur est relu à **chaque tour** (`on_turn_start`) :
@@ -563,7 +563,7 @@ de la page Whoosh Memory ; les réglages de veille sont propres à chaque collec
 | `recall_scope` | `auto` | Règles de visibilité des souvenirs (`auto` ou `all`) |
 | `admin_user_ids` | — | Utilisateurs admin, séparés par des virgules |
 | `admin_platforms` | `cli,tui,desktop` | Plateformes considérées comme admin |
-| `collections_manager_contexts` | `cron,subagent` | Contextes d'agent autorisés à gérer les collections (onglet) |
+| `collections_manager_contexts` | `cron` | Contextes d'agent autorisés à gérer les collections (onglet) |
 | `collections_allowed_roots` | — | Racines indexables en plus de `HERMES_HOME` (onglet) |
 
 L'index est stocké dans `$HERMES_HOME/whoosh-memory/index/`, un index par profil Hermes.
