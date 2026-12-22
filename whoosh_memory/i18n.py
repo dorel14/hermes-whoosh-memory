@@ -219,6 +219,26 @@ EN: dict[str, str] = {
     "aussi, dans un index à part.": "As in Hermes: when the conversation's working folder is in a "
     "git repository listed in skills.trusted_project_dirs, its skills (.hermes/skills, "
     ".agents/skills) are searched too, in a separate index.",
+    "Mode du rappel automatique": "Automatic recall mode",
+    "Poids des sources du rappel unifié": "Source weights of the unified recall",
+    "blocks : un bloc par source (souvenirs, veille, collections), chacun avec son budget ; "
+    "unified : une seule recherche sur toutes les sources, fusionnée et classée ensemble, dans un "
+    "seul bloc au budget prefetch_max_chars (ajoute l'outil whoosh_recall).": "blocks: one block "
+    "per source (memories, research, collections), each with its own budget; unified: one search "
+    "over all sources, merged and ranked together, in a single block with the prefetch_max_chars "
+    "budget (adds the whoosh_recall tool).",
+    "source: poids, séparés par des virgules. Sources : memory, veille (toutes les collections de "
+    "veille), collections (les autres) ou le nom d'une collection. 0 retire la source.": "source: "
+    "weight, separated by commas. Sources: memory, veille (all research collections), "
+    "collections (the others) or a collection name. 0 removes the source.",
+    "Synonymes dans les recherches": "Synonyms in searches",
+    "synonyms (conseillé) : une recherche trouve aussi les synonymes des dictionnaires fournis, "
+    "de synonyms.yaml du profil et de la collection, avec un poids plus faible ; synonyms+prf : "
+    "en plus, des mots des meilleurs résultats (outils seulement, jamais au rappel automatique) ; "
+    "off : mots exacts.": "synonyms (recommended): a search also finds synonyms from the bundled "
+    "dictionaries, the profile's synonyms.yaml and the collection, with a lower weight; "
+    "synonyms+prf: also words from the best results (tools only, never in automatic recall); "
+    "off: exact words.",
     "Rappeler aussi la conversation en cours": "Also recall the current conversation",
     "Rappeler les messages des autres agents": "Recall messages from other agents",
     "Désactivé (conseillé) : dans un groupe, les messages écrits par d'autres bots restent "
@@ -311,6 +331,7 @@ EN: dict[str, str] = {
     "l'index des skills est désactivé (réglage skills_index)": "the skills index is disabled "
     "(skills_index setting)",
     "dossier introuvable": "folder not found",
+    "query est obligatoire": "query is required",
     "image introuvable": "image not found",
     "lecture impossible : {0}": "cannot read: {0}",
     "chemin hors des racines autorisées (réglage collections_allowed_roots)": "path outside the "

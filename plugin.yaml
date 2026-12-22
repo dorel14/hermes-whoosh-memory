@@ -10,6 +10,7 @@ tags: [memory, whoosh, search, photos, vision, skills]
 # « whoosh-memory-code » éteint par défaut, ceux appelés par le plugin codemode.
 provides_tools:
   - whoosh_search
+  - whoosh_recall
   - whoosh_open
   - whoosh_add
   - whoosh_forget

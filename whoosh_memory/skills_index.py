@@ -24,6 +24,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
+from .search import natural_query
+
 logger = logging.getLogger(__name__)
 
 __all__ = ["SkillsIndex", "parse_skill", "SkillDoc"]
@@ -570,7 +572,7 @@ class SkillsIndex:
         if not query:
             return []
         parser = MultifieldParser(self.SEARCH_FIELDS, self._ix.schema, group=OrGroup.factory(0.9))
-        q = parser.parse(query)
+        q = parser.parse(natural_query(query))
         if category:
             q = And([q, Term("category", category)])
         hidden = self.hidden_skills(platform)

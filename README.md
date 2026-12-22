@@ -225,6 +225,47 @@ acceptée. `filename` et `path` sont remplis par le plugin.
 - Le schéma de l'index est déduit avec `SchemaDiscovery` de whoosh-ng quand il est disponible (options de
   champ natives à partir de whoosh-ng 5.5), sinon construit directement.
 
+### Synonymes dans les recherches (expansion de requête)
+
+Réglage `query_expansion` (page Mémoire de Hermes) : `synonyms` (défaut), `synonyms+prf`, `off`.
+
+- Une recherche trouve aussi les **synonymes** des mots de la requête, avec un poids de 0,5 : un mot
+  d'origine passe toujours avant un synonyme. Les outils renvoient `expanded_terms` (mots ajoutés) ;
+  paramètre `expand="off"` pour chercher les mots exacts.
+- Dictionnaires, du plus général au plus précis :
+  1. fournis : `whoosh_memory/data/synonyms/fr.yaml` et `en.yaml` (quasi-synonymes courants) ;
+  2. du profil : `<profil>/whoosh-memory/synonyms.yaml` (remplace une entrée fournie) ;
+  3. de la collection : champ « Synonymes » du formulaire, ou `synonyms` dans `whoosh_collections`
+     (s'ajoute à l'entrée).
+- Format : `mot: [syn1, syn2]` (YAML) ou, dans le formulaire, `mot: syn1, syn2` par ligne. Sens unique.
+  Une clé de plusieurs mots (`cheveux foncés: [noirs, bruns]`) ne s'applique que si tous ses mots
+  sont dans la requête.
+- **Pont français → anglais** pour les photos : case « Chercher aussi en anglais »
+  (`query_bridge: fr-en`), dictionnaire `fr-en.yaml` d'environ 750 mots (vêtements, couleurs,
+  cadrages, lieux, objets) : « robe rouge » trouve une légende « red dress ».
+- `synonyms+prf` ajoute aussi des mots des meilleurs résultats (retour de pertinence), **seulement
+  dans les outils** ; ces résultats passent par les mêmes filtres de visibilité que la requête.
+- Le rappel automatique utilise les synonymes, jamais le PRF.
+
+### Rappel unifié
+
+Réglage `recall_mode` (page Mémoire de Hermes) : `blocks` (défaut, comportement d'avant) ou
+`unified`.
+
+- `blocks` : un bloc par source (souvenirs, veille, collections `recall`), chacun avec son budget.
+- `unified` : chaque source est cherchée avec ses propres filtres (visibilité, collections privées,
+  conversation en cours exclue), puis les résultats sont **fusionnés et classés ensemble** (RRF
+  pondéré, comme `MultiIndexSearcher` de whoosh-ng) dans **un seul bloc** au budget
+  `prefetch_max_chars`. Chaque ligne dit sa source : `[memory]`, `[research: <collection>]`,
+  `[<collection>]`.
+- `recall_weights` : `memory: 2, veille: 1, collections: 1` par défaut ; on peut aussi donner le nom
+  d'une collection (`faq: 3`), et `0` retire une source.
+- Outil `whoosh_recall(query, sources?, limit?, explain?)` : la même recherche à la demande
+  (visible en mode `unified`) ; `explain=true` ajoute rang, poids et scores.
+- Onglet Whoosh Memory, écran d'état : panneau **Tester le rappel**. Il montre le bloc qui serait
+  injecté et le classement unifié ligne par ligne, vu d'une session locale.
+- Surcoût mesuré : ≈ 20 ms par tour (`docs/PERF.md`).
+
 ### Contrôler le contenu d'une collection (aperçu)
 
 Bouton **Aperçu** de chaque collection (Webapp, Desktop) : ce que l'index contient vraiment, pour tous

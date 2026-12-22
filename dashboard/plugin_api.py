@@ -645,6 +645,8 @@ def create_collection(body: dict = Body(...)) -> dict[str, Any]:
             prompt_mode=str(body.get("prompt_mode") or "complete"),
             kind=kind,
             settings=body.get("settings") if kind == "veille" else None,
+            synonyms=body.get("synonyms"),
+            query_bridge=str(body.get("query_bridge") or ""),
         )
     except collections_mod.CollectionError as exc:
         raise _error(exc) from exc
@@ -668,6 +670,8 @@ def update_collection(name: str, body: dict = Body(...)) -> dict[str, Any]:
             prompt=body.get("prompt"),
             prompt_mode=body.get("prompt_mode"),
             settings=body.get("settings"),
+            synonyms=body.get("synonyms"),
+            query_bridge=body.get("query_bridge"),
         )
     except collections_mod.CollectionError as exc:
         raise _error(exc) from exc
@@ -816,3 +820,30 @@ def redescribe_photo(name: str, body: dict = Body(...)) -> dict[str, Any]:
         raise _error(exc) from exc
     out = index_collection(name, {})
     return {**out, "forgotten": known}
+
+
+# -- Tester le rappel (SPEC v0.17, phase C) --
+
+
+@router.post("/recall/test")
+def recall_test(body: dict = Body(...)) -> dict[str, Any]:
+    """Ce que le rappel automatique injecterait pour une requête, vu d'une session locale
+    (admin : tous les souvenirs), et le classement unifié détaillé de chaque ligne."""
+    query = str(body.get("query") or "").strip()
+    if not query:
+        raise _http(400, "query est obligatoire")
+    provider = _provider()
+    provider.initialize("dashboard-recall-test", hermes_home=str(_home()), platform="desktop",
+                        agent_context="subagent")  # lecture seule : aucune écriture
+    try:
+        block = provider.prefetch(query, session_id="dashboard-recall-test")
+        unified = provider.recall(query, session_id="dashboard-recall-test")
+        return {
+            "mode": provider._recall_mode(),
+            "block": block,
+            "unified": unified,
+            "weights": provider._recall_weights(),
+            "expanded_terms": provider._last_memory_expansion,
+        }
+    finally:
+        provider.shutdown()

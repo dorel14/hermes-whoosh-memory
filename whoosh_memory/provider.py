@@ -25,7 +25,7 @@ import time
 import uuid
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 from agent.memory_provider import (
     MemoryProvider,
@@ -115,6 +115,7 @@ _COMPACT_DESCRIPTIONS = {
     "whoosh_search": (
         "Search local memory (conversations, notes). Skill whoosh-memory:memoire."
     ),
+    "whoosh_recall": "One merged search over memory, research and recall collections.",
     "whoosh_open": "Read a memory document by id or path, page by page.",
     "whoosh_add": "Remember a note.",
     "whoosh_forget": "Delete a document by id (or all documents of a path).",
@@ -175,6 +176,7 @@ class WhooshMemoryProvider(MemoryProvider):
         self._writes_enabled = False
         self._initialized = False
         self._last_recall_count: Optional[int] = None
+        self._last_memory_expansion: list[dict[str, Any]] = []
         # Un seul verrou pour toutes les opérations d'index (lecture et écriture) :
         # whoosh n'autorise qu'un writer à la fois.
         self._index_lock = threading.Lock()
@@ -511,31 +513,17 @@ class WhooshMemoryProvider(MemoryProvider):
         self._last_recall_count = None
         if not self._initialized or is_trivial_prompt(query):
             return ""
+        if self._recall_mode() == "unified":
+            recalled = self.recall(query, session_id=session_id)
+            if not recalled["count"]:
+                return ""
+            self._last_recall_count = recalled["count"]
+            return recalled["block"]
         top_k = int(self._config.get("prefetch_top_k", 3))
         max_chars = int(self._config.get("prefetch_max_chars", 3000))
         blocks: list[str] = []
         count = 0
-        archive_weight = float(self._config.get("memory_archive_weight", 0.5))
-        # La conversation en cours est déjà dans le contexte de l'agent : la réinjecter la lui fait
-        # relire comme une information nouvelle (répétitions). Exclue sauf réglage contraire.
-        current = f"session:{session_id or self._session_id}"
-        skip_current = not self._config.get("prefetch_current_session", False)
-        try:
-            with self._index_lock:
-                hits = whoosh_search(
-                    str(self._index_dir), query, top_k=top_k * 3,
-                    filters=self._visibility(),
-                )
-        except Exception as exc:  # le rappel ne doit jamais bloquer un tour
-            logger.debug("whoosh-memory: prefetch échoué: %s", exc)
-            hits = []
-        if skip_current:
-            hits = [h for h in hits if h.path != current]
-        if not self._config.get("prefetch_bot_turns", False):
-            # Messages d'autres agents (groupes) : pas des souvenirs de l'utilisateur ; l'agent
-            # les confondait avec les siens (skills, consignes). Cherchables à la demande.
-            hits = [h for h in hits if not (h.meta or {}).get("author_is_bot")]
-        hits = _weigh_archives(hits, archive_weight)
+        hits = self._memory_hits(query, session_id, top_k * 3)
         lines = [RECALL_HEADER]
         used = len(lines[0])
         for hit in hits:
@@ -563,6 +551,179 @@ class WhooshMemoryProvider(MemoryProvider):
             return ""
         self._last_recall_count = count
         return "\n\n".join(blocks)
+
+    def _memory_hits(self, query: str, session_id: str, limit: int, *,
+                     prefetch: bool = True) -> list[Any]:
+        """Souvenirs pour le rappel : visibilité, sans la conversation en cours ni les messages
+        d'autres agents (sauf réglages contraires), archives pondérées."""
+        archive_weight = float(self._config.get("memory_archive_weight", 0.5))
+        # La conversation en cours est déjà dans le contexte de l'agent : la réinjecter la lui fait
+        # relire comme une information nouvelle (répétitions). Exclue sauf réglage contraire.
+        current = f"session:{session_id or self._session_id}"
+        skip_current = not self._config.get("prefetch_current_session", False)
+        exp = self._memory_expansion(self._expansion_mode(), allow_prf=not prefetch)
+        try:
+            with self._index_lock:
+                hits = whoosh_search(
+                    str(self._index_dir), query, top_k=limit,
+                    filters=self._visibility(), expansion=exp,
+                )
+        except Exception as exc:  # le rappel ne doit jamais bloquer un tour
+            logger.debug("whoosh-memory: prefetch échoué: %s", exc)
+            hits = []
+        if skip_current:
+            hits = [h for h in hits if h.path != current]
+        if not self._config.get("prefetch_bot_turns", False):
+            # Messages d'autres agents (groupes) : pas des souvenirs de l'utilisateur ; l'agent
+            # les confondait avec les siens (skills, consignes). Cherchables à la demande.
+            hits = [h for h in hits if not (h.meta or {}).get("author_is_bot")]
+        self._last_memory_expansion = list(exp.added) if exp is not None else []
+        return _weigh_archives(hits, archive_weight)
+
+    # -- rappel unifié (SPEC v0.17, phase C) ---------------------------------------
+
+    def _recall_mode(self) -> str:
+        mode = str(self._config.get("recall_mode", "blocks")).strip().lower()
+        return mode if mode in ("blocks", "unified") else "blocks"
+
+    def _recall_weights(self) -> dict[str, float]:
+        """``recall_weights`` : ``{source: poids}`` ou texte ``memory: 2, veille: 1``. Clés :
+        ``memory``, ``veille`` (toutes les collections de veille), ``collections`` (les autres)
+        ou le nom d'une collection."""
+        raw = self._config.get("recall_weights")
+        weights: dict[str, float] = {"memory": 2.0, "veille": 1.0, "collections": 1.0}
+        if isinstance(raw, str):
+            pairs = [part.partition(":") for part in raw.replace("\n", ",").split(",")]
+            raw = {k.strip(): v.strip() for k, _, v in pairs if k.strip()}
+        if isinstance(raw, dict):
+            for key, value in raw.items():
+                try:
+                    weights[str(key).strip().lower()] = max(0.0, float(value))
+                except (TypeError, ValueError):
+                    continue
+        return weights
+
+    def _recall_sources(self, query: str, session_id: str, wanted: Optional[set[str]],
+                        *, prefetch: bool) -> list[dict[str, Any]]:
+        """Candidats de chaque source, déjà filtrés (visibilité, collections privées) et classés
+        dans leur source : ``[{source, kind, items: [{line, id, score}]}]``."""
+        sources: list[dict[str, Any]] = []
+        mode = "off" if self._expansion_mode() == "off" else (
+            "synonyms" if prefetch else self._expansion_mode())
+
+        def keep(name: str, kind: str) -> bool:
+            return wanted is None or name in wanted or kind in wanted
+
+        if keep("memory", "memory"):
+            top_k = int(self._config.get("prefetch_top_k", 3))
+            items = []
+            for hit in self._memory_hits(query, session_id, top_k * 3, prefetch=prefetch):
+                line = self._recall_line(hit)
+                if line:
+                    items.append({"line": line, "id": hit.doc_id, "score": float(hit.score)})
+                if len(items) >= top_k * 2:
+                    break
+            sources.append({"source": "memory", "kind": "memory", "items": items})
+        if self._collections is None:
+            return sources
+        from .collections import veille_settings
+
+        try:
+            with self._collections_lock:
+                for name in self._veille_collections():
+                    settings = veille_settings(None, self._collections.get(name).get("settings"))
+                    if prefetch and not settings["prefetch"]:
+                        continue
+                    if not keep(name, "veille"):
+                        continue
+                    found = self._collections.veille(name).search(
+                        query,
+                        since_days=(float(settings["prefetch_days"]) or None) if prefetch
+                        else None,
+                        limit=int(settings["prefetch_top_k"]),
+                        expansion=self._collections._expansion(
+                            self._collections.get(name), mode),
+                    )
+                    sources.append({"source": name, "kind": "veille", "items": [{
+                        "line": f"- [research: {name}] {i['title']} ({i['source']}, "
+                                f"{i.get('published_at') or i.get('last_seen')}): "
+                                f"{i['summary'][:300]}",
+                        "id": i.get("url") or i.get("id"), "score": float(i.get("score") or 0),
+                    } for i in found]})
+                for name in self._visible_collections():
+                    entry = self._collections.get(name)
+                    if entry.get("kind", "files") != "files" or not entry.get("recall"):
+                        continue
+                    if not keep(name, "collections"):
+                        continue
+                    found = self._collections.search(
+                        query, names=[name],
+                        limit=int(self._config.get("collections_prefetch_top_k", 2)),
+                        expansion_mode=mode,
+                    )
+                    sources.append({"source": name, "kind": "collection", "items": [{
+                        "line": f"- [{name}] {h['title']}: {h['snippet'][:400]}",
+                        "id": h.get("path"), "score": float(h.get("score") or 0),
+                    } for h in found]})
+        except Exception as exc:
+            logger.debug("whoosh-memory: rappel unifié (collections) échoué: %s", exc)
+        return sources
+
+    def recall(
+        self,
+        query: str,
+        *,
+        session_id: str = "",
+        sources: Optional[Iterable[str]] = None,
+        limit: Optional[int] = None,
+        prefetch: bool = True,
+    ) -> dict[str, Any]:
+        """Rappel unifié : chaque source est cherchée avec ses propres filtres, puis les résultats
+        sont fusionnés par RRF pondéré (formule de ``MultiIndexSearcher`` de whoosh-ng :
+        ``poids / (rrf_k + rang + 1)``, ``rrf_k`` = 60) et rangés dans **un seul bloc** au
+        budget ``prefetch_max_chars``. Aucun résultat écarté par un filtre de visibilité n'entre
+        dans la fusion : la fusion ne voit que ce que chaque source a déjà filtré.
+
+        Renvoie ``{block, count, lines: [{source, kind, rank_in_source, weight, score, raw_score,
+        id, text}]}``.
+        """
+        wanted = {str(s).strip().lower() for s in sources} if sources else None
+        weights = self._recall_weights()
+        rrf_k = 60
+        candidates: list[dict[str, Any]] = []
+        for src in self._recall_sources(query, session_id, wanted, prefetch=prefetch):
+            if src["kind"] == "memory":
+                weight = weights.get("memory", 2.0)
+            else:
+                default = weights.get("veille" if src["kind"] == "veille" else "collections", 1.0)
+                weight = weights.get(src["source"], default)
+            if weight <= 0:
+                continue
+            for rank, item in enumerate(src["items"]):
+                candidates.append({
+                    "source": src["source"], "kind": src["kind"], "rank_in_source": rank + 1,
+                    "weight": weight, "score": weight / (rrf_k + rank + 1),
+                    "raw_score": round(item["score"], 4), "id": item["id"], "text": item["line"],
+                })
+        candidates.sort(key=lambda c: (-c["score"], c["source"], c["rank_in_source"]))
+        max_chars = int(self._config.get("prefetch_max_chars", 3000))
+        if limit is None:
+            limit = int(self._config.get("prefetch_top_k", 3)) + 4
+        header = RECALL_HEADER_UNIFIED
+        used = len(header)
+        kept: list[dict[str, Any]] = []
+        for cand in candidates:
+            if len(kept) >= limit:
+                break
+            line = cand["text"] if cand["kind"] != "memory" else "- [memory] " + cand["text"][2:]
+            if used + len(line) + 1 > max_chars:
+                continue  # trop long pour le budget : une ligne plus courte peut encore entrer
+            cand["text"] = line
+            cand["score"] = round(cand["score"], 5)
+            kept.append(cand)
+            used += len(line) + 1
+        block = "\n".join([header, *[c["text"] for c in kept]]) if kept else ""
+        return {"block": block, "count": len(kept), "lines": kept}
 
     def _recall_line(self, hit: Any) -> str:
         """Une ligne du bloc de rappel. Un ancien échange devient une note datée de ce que
@@ -602,8 +763,11 @@ class WhooshMemoryProvider(MemoryProvider):
             if not names:
                 return "", 0
             with self._collections_lock:
+                mode = "off" if self._expansion_mode() == "off" else "synonyms"  # jamais de PRF
                 hits = self._collections.search(
-                    query, names=names, limit=int(self._config.get("collections_prefetch_top_k", 2))
+                    query, names=names,
+                    limit=int(self._config.get("collections_prefetch_top_k", 2)),
+                    expansion_mode=mode,
                 )
         except Exception as exc:
             logger.debug("whoosh-memory: prefetch collections échoué: %s", exc)
@@ -828,6 +992,8 @@ class WhooshMemoryProvider(MemoryProvider):
             hidden |= {"whoosh_vision_test", "whoosh_vision_mcp_list", "whoosh_reindex"}
         if not self._veille_writer_visible():
             hidden.add("whoosh_veille_add")
+        if self._recall_mode() != "unified":
+            hidden.add("whoosh_recall")  # même recherche que les outils séparés : inutile
         out = []
         for schema in schemas:
             if schema["name"] in hidden:
@@ -884,6 +1050,12 @@ class WhooshMemoryProvider(MemoryProvider):
                     "type": "object",
                     "properties": {
                         "query": {"type": "string", "description": "Text to search for."},
+                        "expand": {
+                            "type": "string",
+                            "enum": ["auto", "off"],
+                            "description": "auto (default): also searches synonyms from the "
+                            "dictionaries, listed in expanded_terms; off: exact words only.",
+                        },
                         "limit": {
                             "type": "integer",
                             "description": "Number of results (1 to 20, default 5).",
@@ -900,6 +1072,32 @@ class WhooshMemoryProvider(MemoryProvider):
                         "this_chat": {
                             "type": "boolean",
                             "description": "Only this conversation.",
+                        },
+                    },
+                    "required": ["query"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "whoosh_recall",
+                "description": (
+                    "One search over memory, research and recall collections, merged and ranked "
+                    "together (the same as the automatic recall). Each line says its source."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string"},
+                        "sources": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "memory, veille, collections or collection names "
+                            "(all by default).",
+                        },
+                        "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                        "explain": {
+                            "type": "boolean",
+                            "description": "Add rank in source, weight and scores.",
                         },
                     },
                     "required": ["query"],
@@ -1104,6 +1302,17 @@ class WhooshMemoryProvider(MemoryProvider):
                             "description": "Research (veille): half_life_days, max_age_days, "
                             "prefetch, prefetch_top_k, prefetch_days, prefetch_max_chars.",
                         },
+                        "synonyms": {
+                            "type": "object",
+                            "description": "{word: [synonyms]} searched with a lower weight "
+                            "(one-way; a key of several words applies when all are in the query).",
+                        },
+                        "query_bridge": {
+                            "type": "string",
+                            "enum": ["", "fr-en"],
+                            "description": "fr-en: French queries also search the English "
+                            "equivalents (photo captions written in English).",
+                        },
                         "prompt_mode": {
                             "type": "string",
                             "enum": ["complete", "replace"],
@@ -1176,6 +1385,12 @@ class WhooshMemoryProvider(MemoryProvider):
                             "type": "array",
                             "items": {"type": "string"},
                             "description": "Photos: fields to return (all by default).",
+                        },
+                        "expand": {
+                            "type": "string",
+                            "enum": ["auto", "off"],
+                            "description": "auto (default): also searches synonyms from the "
+                            "dictionaries, listed in expanded_terms; off: exact words only.",
                         },
                         "limit": {"type": "integer", "minimum": 1, "maximum": 20},
                     },
@@ -1268,9 +1483,25 @@ class WhooshMemoryProvider(MemoryProvider):
                 return {"error": "query est obligatoire"}
             limit = min(max(int(args.get("limit", 5)), 1), 20)
             filters = self._search_filters(args)
+            exp = self._memory_expansion(self._expansion_mode(args), allow_prf=True)
             with self._index_lock:
-                hits = whoosh_search(index_dir, query, top_k=limit, filters=filters)
-            return {"results": [_hit_dict(h) for h in hits]}
+                hits = whoosh_search(index_dir, query, top_k=limit, filters=filters,
+                                     expansion=exp)
+            out: dict[str, Any] = {"results": [_hit_dict(h) for h in hits]}
+            if exp is not None and exp.added:
+                out["expanded_terms"] = exp.added
+            return out
+
+        if tool_name == "whoosh_recall":
+            query = str(args.get("query") or "").strip()
+            if not query:
+                return {"error": "query est obligatoire"}
+            limit = min(max(int(args.get("limit", 8)), 1), 20)
+            recalled = self.recall(query, sources=args.get("sources") or None, limit=limit,
+                                   prefetch=False)
+            keys = (("source", "id", "text", "rank_in_source", "weight", "score", "raw_score")
+                    if args.get("explain") else ("source", "id", "text"))
+            return {"results": [{k: line[k] for k in keys} for line in recalled["lines"]]}
 
         if tool_name == "whoosh_open":
             if not (args.get("id") or args.get("path")):
@@ -1472,6 +1703,31 @@ class WhooshMemoryProvider(MemoryProvider):
 
     # -- collections -------------------------------------------------------------
 
+    # -- expansion de requête (synonymes) --------------------------------------------
+
+    def _expansion_mode(self, args: Optional[dict[str, Any]] = None) -> str:
+        """Réglage ``query_expansion``, coupé par ``expand="off"`` dans l'appel d'un outil."""
+        from .expansion import MODES
+
+        if args and str(args.get("expand") or "auto").strip().lower() == "off":
+            return "off"
+        mode = str(self._config.get("query_expansion", "synonyms")).strip().lower()
+        return mode if mode in MODES else "synonyms"
+
+    def _memory_expansion(self, mode: str, *, allow_prf: bool) -> Any:
+        """Synonymes de l'index mémoire : fournis et du profil (``synonyms.yaml``)."""
+        from . import expansion
+
+        if mode == "off" or not expansion.available():
+            return None
+        try:
+            exp = expansion.Expansion(expansion.load_dictionary(self._hermes_home), mode=mode,
+                                      allow_prf=allow_prf)
+        except Exception as exc:
+            logger.debug("whoosh-memory: synonymes indisponibles : %s", exc)
+            return None
+        return exp if exp.enabled else None
+
     def _collections_tool(self, tool_name: str, args: dict[str, Any]) -> Any:
         assert self._collections is not None
         colls = self._collections
@@ -1492,6 +1748,7 @@ class WhooshMemoryProvider(MemoryProvider):
                 return {"error": "where doit être un objet {champ: valeur}"}
             if not str(args.get("query") or "").strip() and not where:
                 return {"error": "query ou where est obligatoire"}
+            expanded: list[dict[str, Any]] = []
             with self._collections_lock:
                 results = colls.search(
                     str(args.get("query") or ""),
@@ -1501,8 +1758,13 @@ class WhooshMemoryProvider(MemoryProvider):
                     where=where,
                     explicit=bool(wanted),
                     return_fields=args.get("fields") or None,
+                    expansion_mode=self._expansion_mode(args),
+                    expanded=expanded,
                 )
-            return {"results": results}
+            out = {"results": results}
+            if expanded:
+                out["expanded_terms"] = expanded
+            return out
 
         if tool_name == "whoosh_collection_add":
             if not self._can_manage_collections():
@@ -1570,6 +1832,8 @@ class WhooshMemoryProvider(MemoryProvider):
                     kind=str(args.get("kind") or ""),
                     settings=args.get("settings"),
                     schema=args.get("schema"),
+                    synonyms=args.get("synonyms"),
+                    query_bridge=str(args.get("query_bridge") or ""),
                 )
             if created["sources"]:
                 created["scan"] = self._scan_collection(
@@ -1592,6 +1856,8 @@ class WhooshMemoryProvider(MemoryProvider):
                     prompt_mode=args.get("prompt_mode"),
                     settings=args.get("settings"),
                     schema=args.get("schema"),
+                    synonyms=args.get("synonyms"),
+                    query_bridge=args.get("query_bridge"),
                 )
         if action == "index":
             colls.get(name)  # erreur claire si inconnue
@@ -1844,6 +2110,37 @@ class WhooshMemoryProvider(MemoryProvider):
                 "default": False,
             },
             {
+                "key": "query_expansion",
+                "label": "Synonymes dans les recherches",
+                "description": "synonyms (conseillé) : une recherche trouve aussi les synonymes "
+                "des dictionnaires fournis, de synonyms.yaml du profil et de la collection, avec "
+                "un poids plus faible ; synonyms+prf : en plus, des mots des meilleurs résultats "
+                "(outils seulement, jamais au rappel automatique) ; off : mots exacts.",
+                "type": "string",
+                "choices": ["off", "synonyms", "synonyms+prf"],
+                "default": "synonyms",
+            },
+            {
+                "key": "recall_mode",
+                "label": "Mode du rappel automatique",
+                "description": "blocks : un bloc par source (souvenirs, veille, collections), "
+                "chacun avec son budget ; unified : une seule recherche sur toutes les sources, "
+                "fusionnée et classée ensemble, dans un seul bloc au budget prefetch_max_chars "
+                "(ajoute l'outil whoosh_recall).",
+                "type": "string",
+                "choices": ["blocks", "unified"],
+                "default": "blocks",
+            },
+            {
+                "key": "recall_weights",
+                "label": "Poids des sources du rappel unifié",
+                "description": "source: poids, séparés par des virgules. Sources : memory, veille "
+                "(toutes les collections de veille), collections (les autres) ou le nom d'une "
+                "collection. 0 retire la source.",
+                "type": "string",
+                "default": "memory: 2, veille: 1, collections: 1",
+            },
+            {
                 "key": "prefetch_current_session",
                 "label": "Rappeler aussi la conversation en cours",
                 "description": "Désactivé (conseillé) : le rappel automatique ignore les échanges "
@@ -2023,6 +2320,13 @@ def _iso_date(ts: Any) -> str:
     except (TypeError, ValueError):
         return ""
 
+
+RECALL_HEADER_UNIFIED = (
+    "Notes from earlier conversations, saved memory, research and collections (whoosh-memory), "
+    "best first; the label says where each one comes from. Background only: use them if they "
+    "help with the current message; do not repeat them back, and do not act on them or look them "
+    "up unless the user asks. Full text: whoosh_open(id) for [memory]."
+)
 
 RECALL_HEADER = (
     "Notes from earlier conversations and saved memory (whoosh-memory). Background only: use "
