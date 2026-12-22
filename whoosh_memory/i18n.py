@@ -219,6 +219,17 @@ EN: dict[str, str] = {
     "aussi, dans un index à part.": "As in Hermes: when the conversation's working folder is in a "
     "git repository listed in skills.trusted_project_dirs, its skills (.hermes/skills, "
     ".agents/skills) are searched too, in a separate index.",
+    "Comprendre les dates dans les recherches": "Understand dates in searches",
+    "« hier », « la semaine dernière », « il y a 3 jours » : la recherche regarde d'abord cette "
+    "période, puis partout si rien n'y est trouvé.": "\"yesterday\", \"last week\", \"3 days "
+    "ago\": the search looks in that period first, then everywhere if nothing is found.",
+    "Masquer les secrets des documents indexés": "Mask secrets in indexed documents",
+    "Clés d'API, jetons, mots de passe et clés privées trouvés dans les fichiers d'une collection "
+    "sont remplacés par [secret masqué] avant l'indexation. Hermes masque déjà ceux des "
+    "conversations.": "API keys, tokens, passwords and private keys found in a collection's "
+    "files are replaced with [secret masqué] before indexing. Hermes already masks those of "
+    "conversations.",
+    "id est obligatoire": "id is required",
     "Mode du rappel automatique": "Automatic recall mode",
     "Poids des sources du rappel unifié": "Source weights of the unified recall",
     "blocks : un bloc par source (souvenirs, veille, collections), chacun avec son budget ; "

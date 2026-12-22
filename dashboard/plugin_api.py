@@ -198,6 +198,7 @@ def _collections():
         allowed_roots=_roots(config),
         max_file_mb=float(config.get("collections_max_file_mb", 20)),
         max_files=int(config.get("collections_max_files", 20000)),
+        redact_secrets=bool(config.get("redact_secrets", True)),
     ), config
 
 

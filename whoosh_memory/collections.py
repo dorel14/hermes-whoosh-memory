@@ -60,6 +60,7 @@ from .photo_schema import (
     validate_record,
 )
 from .search import natural_query
+from .secrets_mask import mask_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -280,8 +281,11 @@ class Collections:
         max_file_mb: float = 20.0,
         max_files: int = 20000,
         chunk_size: int = 1500,
+        redact_secrets: bool = True,
     ) -> None:
         self.base_dir = Path(base_dir)
+        #: Masque clés d'API, jetons et mots de passe des documents avant l'indexation.
+        self.redact_secrets = bool(redact_secrets)
         self.base_dir.mkdir(parents=True, exist_ok=True)
         self.allowed_roots = [Path(os.path.realpath(r)) for r in allowed_roots if str(r).strip()]
         self.max_bytes = int(max(0.1, float(max_file_mb)) * 1024 * 1024)
@@ -731,7 +735,12 @@ class Collections:
                     if doc.error:
                         stats["errors"] += 1
                         continue
-                    chunks = chunk_text(doc.text, size=self.chunk_size)
+                    text = doc.text
+                    if self.redact_secrets:
+                        text, masked = mask_secrets(text)
+                        if masked:
+                            stats["secrets_masked"] = stats.get("secrets_masked", 0) + masked
+                    chunks = chunk_text(text, size=self.chunk_size)
                     if not chunks:
                         stats["empty"] += 1
                         manifest[path] = current[path]
@@ -825,6 +834,8 @@ class Collections:
         writer = ix.writer(timeout=_LOCK_TIMEOUT, delay=0.1)
         try:
             writer.delete_by_term("path", key)
+            if self.redact_secrets:
+                text = mask_secrets(text)[0]
             chunks = chunk_text(text, size=self.chunk_size) or [text]
             for n, chunk in enumerate(chunks):
                 writer.add_document(

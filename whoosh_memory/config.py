@@ -40,6 +40,8 @@ DEFAULTS: Dict[str, Any] = {
     "prefetch_bot_turns": False,  # messages d'autres agents (groupes) : pas de rappel automatique
     "recall_indicator": True,  # ligne « 🧠 whoosh-memory — recalled N memories » dans le chat
     "templates_shared": False,
+    "recall_dates": True,
+    "redact_secrets": True,
     "recall_mode": "blocks",  # blocks | unified (SPEC v0.17 C)
     "recall_weights": "memory: 2, veille: 1, collections: 1",
     "query_expansion": "synonyms",  # off | synonyms | synonyms+prf (SPEC v0.17 B)  # modèles de schéma communs à tous les profils (sur option)

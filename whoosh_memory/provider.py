@@ -37,6 +37,7 @@ from agent.memory_provider import (
 from . import builtin_memory, code_tools, vision
 from .collections import CollectionError, Collections
 from .config import load_config
+from .feedback import FeedbackStore
 from .photo_jobs import make_describer
 from .progress import Progress
 from .search import _meta_matches, whoosh_search
@@ -116,6 +117,7 @@ _COMPACT_DESCRIPTIONS = {
         "Search local memory (conversations, notes). Skill whoosh-memory:memoire."
     ),
     "whoosh_recall": "One merged search over memory, research and recall collections.",
+    "whoosh_feedback": "Rate a recalled memory: helpful, unhelpful or outdated.",
     "whoosh_open": "Read a memory document by id or path, page by page.",
     "whoosh_add": "Remember a note.",
     "whoosh_forget": "Delete a document by id (or all documents of a path).",
@@ -177,6 +179,7 @@ class WhooshMemoryProvider(MemoryProvider):
         self._initialized = False
         self._last_recall_count: Optional[int] = None
         self._last_memory_expansion: list[dict[str, Any]] = []
+        self._feedback = FeedbackStore(Path("/nonexistent/feedback.json"))  # avant initialize
         # Un seul verrou pour toutes les opérations d'index (lecture et écriture) :
         # whoosh n'autorise qu'un writer à la fois.
         self._index_lock = threading.Lock()
@@ -220,6 +223,7 @@ class WhooshMemoryProvider(MemoryProvider):
             raise ValueError("whoosh-memory: initialize() requiert hermes_home")
         self._hermes_home = Path(hermes_home)
         self._data_dir = self._hermes_home / PROVIDER_NAME
+        self._feedback = FeedbackStore(self._data_dir / "feedback.json")
         self._index_dir = self._data_dir / "index"
         self._index_dir.mkdir(parents=True, exist_ok=True)
         self._config = load_config(self._data_dir / "config.json")
@@ -274,6 +278,7 @@ class WhooshMemoryProvider(MemoryProvider):
                 allowed_roots=roots,
                 max_file_mb=float(self._config.get("collections_max_file_mb", 20)),
                 max_files=int(self._config.get("collections_max_files", 20000)),
+                redact_secrets=bool(self._config.get("redact_secrets", True)),
             )
         except Exception as exc:
             logger.warning("whoosh-memory: collections indisponibles: %s", exc)
@@ -562,12 +567,22 @@ class WhooshMemoryProvider(MemoryProvider):
         current = f"session:{session_id or self._session_id}"
         skip_current = not self._config.get("prefetch_current_session", False)
         exp = self._memory_expansion(self._expansion_mode(), allow_prf=not prefetch)
+        filters = self._visibility()
+        period = self._query_period(query) if prefetch else None
         try:
             with self._index_lock:
-                hits = whoosh_search(
-                    str(self._index_dir), query, top_k=limit,
-                    filters=self._visibility(), expansion=exp,
-                )
+                hits = []
+                if period is not None:  # « la semaine dernière » : d'abord dans la période
+                    hits = whoosh_search(
+                        str(self._index_dir), query, top_k=limit,
+                        filters={**(filters or {}), "since": period[0], "until": period[1]},
+                        expansion=exp,
+                    )
+                if not hits:
+                    hits = whoosh_search(
+                        str(self._index_dir), query, top_k=limit,
+                        filters=filters, expansion=exp,
+                    )
         except Exception as exc:  # le rappel ne doit jamais bloquer un tour
             logger.debug("whoosh-memory: prefetch échoué: %s", exc)
             hits = []
@@ -578,7 +593,15 @@ class WhooshMemoryProvider(MemoryProvider):
             # les confondait avec les siens (skills, consignes). Cherchables à la demande.
             hits = [h for h in hits if not (h.meta or {}).get("author_is_bot")]
         self._last_memory_expansion = list(exp.added) if exp is not None else []
-        return _weigh_archives(hits, archive_weight)
+        return self._feedback.apply(_weigh_archives(hits, archive_weight))
+
+    def _query_period(self, query: str) -> Optional[tuple[int, int]]:
+        """Période nommée dans la requête (« hier », « la semaine dernière »), si activé."""
+        if not self._config.get("recall_dates", True):
+            return None
+        from .relative_dates import period_from_query
+
+        return period_from_query(query)
 
     # -- rappel unifié (SPEC v0.17, phase C) ---------------------------------------
 
@@ -1079,6 +1102,24 @@ class WhooshMemoryProvider(MemoryProvider):
                 },
             },
             {
+                "name": "whoosh_feedback",
+                "description": (
+                    "Say whether a recalled memory (by its id) helped: helpful, unhelpful or "
+                    "outdated. Ranking learns from it; outdated memories sink."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string", "description": "Memory id from a result."},
+                        "verdict": {"type": "string",
+                                    "enum": ["helpful", "unhelpful", "outdated"]},
+                        "note": {"type": "string", "description": "Why (optional)."},
+                    },
+                    "required": ["id", "verdict"],
+                    "additionalProperties": False,
+                },
+            },
+            {
                 "name": "whoosh_recall",
                 "description": (
                     "One search over memory, research and recall collections, merged and ranked "
@@ -1484,13 +1525,37 @@ class WhooshMemoryProvider(MemoryProvider):
             limit = min(max(int(args.get("limit", 5)), 1), 20)
             filters = self._search_filters(args)
             exp = self._memory_expansion(self._expansion_mode(args), allow_prf=True)
+            period = None if (args.get("since") or args.get("until")) \
+                else self._query_period(query)
             with self._index_lock:
-                hits = whoosh_search(index_dir, query, top_k=limit, filters=filters,
-                                     expansion=exp)
+                hits = []
+                if period is not None:
+                    hits = whoosh_search(
+                        index_dir, query, top_k=limit, expansion=exp,
+                        filters={**(filters or {}), "since": period[0], "until": period[1]})
+                    if not hits:
+                        period = None
+                if not hits:
+                    hits = whoosh_search(index_dir, query, top_k=limit, filters=filters,
+                                         expansion=exp)
+            hits = self._feedback.apply(hits)
             out: dict[str, Any] = {"results": [_hit_dict(h) for h in hits]}
+            if period is not None:
+                out["period"] = {"since": _iso_date(period[0]), "until": _iso_date(period[1])}
             if exp is not None and exp.added:
                 out["expanded_terms"] = exp.added
             return out
+
+        if tool_name == "whoosh_feedback":
+            doc_id = str(args.get("id") or "").strip()
+            verdict = str(args.get("verdict") or "").strip().lower()
+            if not doc_id:
+                return {"error": "id est obligatoire"}
+            try:
+                entry = self._feedback.record(doc_id, verdict, str(args.get("note") or ""))
+            except ValueError as exc:
+                return {"error": str(exc)}
+            return {"ok": True, "id": doc_id, "weight": entry["weight"]}
 
         if tool_name == "whoosh_recall":
             query = str(args.get("query") or "").strip()
@@ -2119,6 +2184,23 @@ class WhooshMemoryProvider(MemoryProvider):
                 "type": "string",
                 "choices": ["off", "synonyms", "synonyms+prf"],
                 "default": "synonyms",
+            },
+            {
+                "key": "recall_dates",
+                "label": "Comprendre les dates dans les recherches",
+                "description": "« hier », « la semaine dernière », « il y a 3 jours » : la "
+                "recherche regarde d'abord cette période, puis partout si rien n'y est trouvé.",
+                "type": "boolean",
+                "default": True,
+            },
+            {
+                "key": "redact_secrets",
+                "label": "Masquer les secrets des documents indexés",
+                "description": "Clés d'API, jetons, mots de passe et clés privées trouvés dans "
+                "les fichiers d'une collection sont remplacés par [secret masqué] avant "
+                "l'indexation. Hermes masque déjà ceux des conversations.",
+                "type": "boolean",
+                "default": True,
             },
             {
                 "key": "recall_mode",

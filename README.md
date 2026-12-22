@@ -247,6 +247,21 @@ Réglage `query_expansion` (page Mémoire de Hermes) : `synonyms` (défaut), `sy
   dans les outils** ; ces résultats passent par les mêmes filtres de visibilité que la requête.
 - Le rappel automatique utilise les synonymes, jamais le PRF.
 
+### Dates, secrets et confiance
+
+- **Dates dans les recherches** (`recall_dates`, activé) : « hier », « la semaine dernière », « ce
+  mois-ci », « il y a 3 jours » (et en anglais). Le rappel automatique et `whoosh_search` (sans
+  `since` / `until`) cherchent d'abord dans cette période, puis partout si rien n'y est trouvé ;
+  `whoosh_search` renvoie alors `period`.
+- **Secrets masqués** (`redact_secrets`, activé) : clés d'API (OpenAI, Anthropic, AWS, GitHub,
+  GitLab, Google, Slack, Telegram), JWT, en-têtes `Bearer`, identifiants dans une URL, clés privées
+  et `password=` / `API_KEY:` des **documents des collections** sont remplacés par
+  `[secret masqué]` avant l'indexation (`secrets_masked` dans le bilan). Hermes masque déjà les
+  conversations, les arguments d'outils et MEMORY.md avant de les transmettre au plugin.
+- **Confiance** : `whoosh_feedback(id, verdict)` avec `helpful` (+0,05), `unhelpful` (−0,10) ou
+  `outdated` (−0,25). Le poids d'un souvenir, borné entre 0,3 et 1,5, multiplie son score dans
+  le rappel et dans `whoosh_search`. Fichier `whoosh-memory/feedback.json` du profil.
+
 ### Rappel unifié
 
 Réglage `recall_mode` (page Mémoire de Hermes) : `blocks` (défaut, comportement d'avant) ou

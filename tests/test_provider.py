@@ -262,6 +262,7 @@ def test_tool_names_match_schemas(provider):
     assert names == {
         "whoosh_search",
         "whoosh_open",
+        "whoosh_feedback",
         "whoosh_add",
         "whoosh_forget",
         "whoosh_stats",
