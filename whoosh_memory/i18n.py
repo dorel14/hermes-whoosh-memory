@@ -146,8 +146,9 @@ EN: dict[str, str] = {
     # -- réglages des collections ------------------------------------------------------------
     "Contextes d'agent autorisés à gérer les collections": "Agent contexts allowed to manage "
     "collections",
-    "Contextes d'agent qui gèrent les collections (hors suppression).": "Agent contexts that "
-    "manage collections (except deletion).",
+    "Contextes d'agent qui gèrent les collections (hors suppression). Ajouter subagent pour que "
+    "les agents délégués le puissent aussi.": "Agent contexts that manage collections (except "
+    "deletion). Add subagent so delegated agents can too.",
     "Dossiers indexables (en plus de HERMES_HOME)": "Indexable folders (besides HERMES_HOME)",
     "Dossiers indexables en plus de HERMES_HOME, séparés par , ": "Indexable folders besides "
     "HERMES_HOME, separated by , ",
@@ -353,6 +354,8 @@ EN: dict[str, str] = {
     "(skills_index setting)",
     "dossier introuvable": "folder not found",
     "query est obligatoire": "query is required",
+    "image protégée par Hermes": "image protected by Hermes",
+    "chemin protégé par Hermes : {0} ({1})": "path protected by Hermes: {0} ({1})",
     "image introuvable": "image not found",
     "lecture impossible : {0}": "cannot read: {0}",
     "chemin hors des racines autorisées (réglage collections_allowed_roots)": "path outside the "

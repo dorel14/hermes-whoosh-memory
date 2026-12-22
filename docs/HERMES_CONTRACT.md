@@ -408,3 +408,19 @@ Module : `whoosh_memory/notes.py`.
 - Il renvoie le résultat suivi des notes (premier `str` renvoyé par un hook gagne), ou `None`.
 - Les actions des outils `whoosh_*` ne déclenchent pas de contrôle.
 - Les verdicts sont lus dans `assistant_content` de `sync_turn`.
+
+## 22 bis. Fichiers protégés par Hermes : `agent.file_safety`
+
+Revue du catalogue (2026-12-23). Une collection peut couvrir n'importe quel dossier du home de Hermes.
+
+- Chaque fichier candidat d'une collection (fichiers, fiches, photos) passe par
+  `agent.file_safety.get_read_block_error(chemin réel)` : identifiants du home, des profils et de
+  la racine (`auth.json`, `mcp-tokens/`, `webhook_subscriptions.json`, `browser-profile/`,
+  `vault/`, `webapp/`…), `.env`, fichiers système. Un fichier bloqué n'est pas indexé ; s'il
+  l'était, il est retiré au passage suivant.
+- Même contrôle pour le chemin d'une collection (`_check_path`, création et modification) et pour
+  les images servies par le dashboard (vignettes, test de description).
+- Si la vérification lève une erreur, le fichier est considéré comme bloqué. Hors de Hermes
+  (module absent), seuls les motifs `SENSITIVE_PATTERNS` du plugin s'appliquent.
+- `collections_manager_contexts` vaut désormais `cron` par défaut : un agent délégué ne gère les
+  collections que si l'utilisateur ajoute `subagent`.

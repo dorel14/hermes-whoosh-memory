@@ -400,7 +400,7 @@ class WhooshMemoryProvider(MemoryProvider):
 
     def _can_manage_collections(self) -> bool:
         """Admin, ou agent autorisé (contexte listé, ex. cron) : il a reçu ces outils exprès."""
-        contexts = _csv(self._config.get("collections_manager_contexts", "cron,subagent"))
+        contexts = _csv(self._config.get("collections_manager_contexts", "cron"))
         return self._is_admin() or self._agent_context in contexts
 
     def _visible_collections(self) -> list[str]:
@@ -1109,7 +1109,7 @@ class WhooshMemoryProvider(MemoryProvider):
         return self._platform in admin_platforms or self._agent_context == "subagent"
 
     def _veille_writer_visible(self) -> bool:
-        contexts = _csv(self._config.get("collections_manager_contexts", "cron,subagent"))
+        contexts = _csv(self._config.get("collections_manager_contexts", "cron"))
         admin_platforms = _csv(self._config.get("admin_platforms", "cli,tui,desktop"))
         return self._agent_context in contexts or self._platform in admin_platforms
 
@@ -2367,8 +2367,9 @@ class WhooshMemoryProvider(MemoryProvider):
             {
                 "key": "collections_manager_contexts",
                 "label": "Contextes d'agent autorisés à gérer les collections",
-                "description": "Contextes d'agent qui gèrent les collections (hors suppression).",
-                "default": "cron,subagent",
+                "description": "Contextes d'agent qui gèrent les collections (hors suppression). "
+                "Ajouter subagent pour que les agents délégués le puissent aussi.",
+                "default": "cron",
             },
             {
                 "key": "templates_shared",
