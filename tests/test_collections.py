@@ -127,3 +127,21 @@ def test_search_across_collections(colls, tree):
     colls.add("synth", title="Pénalités", content="Rappel : pénalités négociées à la baisse.")
     found = {h["collection"] for h in colls.search("pénalités", names=["acme", "synth"], limit=10)}
     assert found == {"acme", "synth"}
+
+
+def test_unreadable_registry_is_an_error_not_empty(tmp_path):
+    """Après une copie entre machines, un registre abîmé ne doit pas passer pour vide
+    (la création suivante l'écraserait)."""
+    import pytest
+
+    from whoosh_memory.collections import CollectionError, Collections
+
+    base = tmp_path / "collections"
+    colls = Collections(base, allowed_roots=[tmp_path])
+    assert colls.names() == []  # pas encore de registre
+    (base / "registry.json").write_text("{abîmé", encoding="utf-8")
+    with pytest.raises(CollectionError, match="abîmé"):
+        colls.names()
+    with pytest.raises(CollectionError):
+        colls.create("docs", description="d", kind="files")
+    assert (base / "registry.json").read_text(encoding="utf-8") == "{abîmé"
