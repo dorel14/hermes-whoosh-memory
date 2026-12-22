@@ -5,6 +5,24 @@ messages de commit. Les versions antérieures à 0.11.0 sont décrites dans les 
 
 <!-- version list -->
 
+## v0.19.0 (2026-12-22)
+
+### Bug Fixes
+
+- **collections**: Never treat an unreadable registry as empty
+  ([`0d693de`](https://github.com/dorel14/hermes-whoosh-memory/commit/0d693defc567122ee5d02fee7c60d6f625dfd465))
+
+### Build System
+
+- **deps**: Require whoosh-ng 7.1 and drop the VECTOR reopen workaround
+  ([`20d5db6`](https://github.com/dorel14/hermes-whoosh-memory/commit/20d5db649a2cccdcc40586ed0d0a853ea3451f10))
+
+### Features
+
+- **collections**: Preview what each collection's index really holds
+  ([`7039a5c`](https://github.com/dorel14/hermes-whoosh-memory/commit/7039a5cf29fa26da706eccac88f15ed62b8c58c3))
+
+
 ## v0.18.3 (2026-12-20)
 
 ### Bug Fixes

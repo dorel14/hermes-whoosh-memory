@@ -1,7 +1,7 @@
 ---
 name: memoire
 description: "Find what was said or decided in past conversations, and remember durable information, with the local whoosh-memory store."
-version: 0.18.3
+version: 0.19.0
 author: David Orel (dorel14)
 license: MIT
 metadata:
