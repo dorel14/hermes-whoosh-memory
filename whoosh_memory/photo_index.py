@@ -299,9 +299,12 @@ def scan_photos(
         shash += ":" + hashlib.sha256(variant.encode("utf-8")).hexdigest()[:8]
     manifest_path = folder / "manifest.json"
     cache_path = folder / "descriptions.json"
+    failures_path = folder / FAILURES_FILE
     manifest = {} if full else _read_json(manifest_path)
     cache = _read_json(cache_path)
     current = dict(files)
+    failures = {} if full else {
+        p: v for p, v in _read_json(failures_path).items() if p in current}
     removed = [p for p in manifest if p not in current]
     todo = [
         p for p, stamp in current.items()
@@ -333,6 +336,7 @@ def scan_photos(
             writer = None
         _write_json(manifest_path, manifest)
         _write_json(cache_path, cache)
+        _write_json(failures_path, failures)
 
     try:
         writer = open_writer()
@@ -343,6 +347,7 @@ def scan_photos(
         for path in removed:
             writer.delete_by_term("path", path)
             manifest.pop(path, None)
+            failures.pop(path, None)
             stats["removed"] += 1
         pending_since_commit = 0
         for path in todo:
@@ -355,8 +360,9 @@ def scan_photos(
                     sha = str(previous["sha"])
                 else:
                     sha = _sha256(path)
-            except OSError:
+            except OSError as exc:
                 stats["errors"] += 1
+                failures[path] = {"error": f"lecture impossible : {exc}", "at": int(time.time())}
                 continue
             cached = cache.get(sha)
             if isinstance(cached, dict) and cached.get("schema") == shash:
@@ -371,6 +377,7 @@ def scan_photos(
                     raw, model = describe(path, fields)
                 except Exception as exc:  # erreur réseau / modèle : on réessaiera au prochain scan
                     stats["errors"] += 1
+                    failures[path] = {"error": str(exc)[:500], "at": int(time.time())}
                     if len(stats["warnings"]) < 5:
                         stats["warnings"].append(f"{Path(path).name} : {exc}")
                     continue
@@ -378,7 +385,8 @@ def scan_photos(
                 if problems and len(stats["warnings"]) < 5:
                     stats["warnings"].append(f"{Path(path).name} : {'; '.join(problems)}")
                 cache[sha] = {"schema": shash, "values": values, "model": model,
-                              "at": int(time.time())}
+                              "at": int(time.time()), "raw": _raw_text(raw),
+                              "problems": problems[:10]}
                 stats["described"] += 1
             if writer is None:
                 writer = open_writer()
@@ -386,6 +394,7 @@ def scan_photos(
                 **photo_document(path, sha, stamp[0] // 1_000_000_000, values, fields, model)
             )
             manifest[path] = {"stamp": stamp, "sha": sha, "schema": shash}
+            failures.pop(path, None)
             stats["indexed"] += 1
             pending_since_commit += 1
             if pending_since_commit >= _COMMIT_EVERY:
@@ -396,6 +405,7 @@ def scan_photos(
         if writer is not None:
             writer.cancel()
         _write_json(cache_path, cache)  # les descriptions payées ne sont pas perdues
+        _write_json(failures_path, failures)
         if progress is not None:
             progress.fail("interrompu par une erreur")
         raise
@@ -405,6 +415,49 @@ def scan_photos(
     if progress is not None:
         progress.finish({k: v for k, v in stats.items() if k != "warnings"})
     return stats
+
+
+#: Photos dont la description a échoué au dernier passage : ``{chemin: {"error", "at"}}``.
+FAILURES_FILE = "failures.json"
+_RAW_MAX = 4000
+
+
+def _raw_text(raw: Any) -> str:
+    """Réponse brute du modèle, gardée (tronquée) pour l'aperçu de la collection."""
+    if isinstance(raw, str):
+        text = raw
+    else:
+        try:
+            text = json.dumps(raw, ensure_ascii=False)
+        except (TypeError, ValueError):
+            text = str(raw)
+    return text[:_RAW_MAX]
+
+
+def description_of(folder: Path, sha: str) -> dict[str, Any]:
+    """Description en cache d'une photo (valeurs, modèle, réponse brute, problèmes relevés)."""
+    entry = _read_json(folder / "descriptions.json").get(sha)
+    return entry if isinstance(entry, dict) else {}
+
+
+def failures_of(folder: Path) -> dict[str, Any]:
+    return _read_json(folder / FAILURES_FILE)
+
+
+def forget_photo(folder: Path, path: str) -> bool:
+    """Oublie la description d'une photo : le prochain passage la redécrit. Vrai si elle était
+    connue."""
+    manifest_path, cache_path = folder / "manifest.json", folder / "descriptions.json"
+    manifest, cache = _read_json(manifest_path), _read_json(cache_path)
+    entry = manifest.pop(path, None)
+    if not isinstance(entry, dict):
+        return False
+    sha = entry.get("sha")
+    if sha:
+        cache.pop(str(sha), None)
+    _write_json(manifest_path, manifest)
+    _write_json(cache_path, cache)
+    return True
 
 
 def default_extensions() -> list[str]:

@@ -296,6 +296,10 @@ def test_provider_cron_creates_and_searches(plugin, tmp_path, monkeypatch):
     assert "query ou where" in _call(cron, "whoosh_collection_search")["error"]
     assert "where filters: contexte" in cron.system_prompt_block()
     assert cron.prefetch("plage") == "" or "Extraits de collections" not in cron.prefetch("plage")
+    report = _call(cron, "whoosh_collections", action="check", name="lina")
+    assert report["total"] == 3 and "niveau" in report["distribution"]
+    assert "items" not in report and isinstance(report["sample_problems"], list)
+    assert "inconnue" in _call(cron, "whoosh_collections", action="check", name="nope")["error"]
     cron.shutdown()
 
 

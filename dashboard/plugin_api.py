@@ -727,3 +727,88 @@ def index_collection(name: str, body: dict = Body(default={})) -> dict[str, Any]
         _jobs[key] = job
         job.start()
     return {"queued": True, "notes": [_t(n) for n in notes]}
+
+
+# -- Aperçu : contrôle du contenu indexé d'une collection --
+
+
+def _collection_or_404(name: str):
+    colls, config = _collections()
+    collections_mod = sys.modules[f"{_PKG}.collections"]
+    try:
+        entry = colls.get(name)
+    except collections_mod.CollectionError as exc:
+        raise _http(404, str(exc)) from exc
+    return colls, config, entry, collections_mod
+
+
+@router.get("/collections/{name}/preview")
+def preview_collection(
+    name: str,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(24, ge=1, le=200),
+    problems: bool = Query(False),
+    field: str = Query(""),
+    value: Optional[str] = Query(None),
+    query: str = Query(""),
+) -> dict[str, Any]:
+    """Éléments réellement indexés, écarts avec le schéma, répartition des valeurs, échecs."""
+    colls, _config, _entry, collections_mod = _collection_or_404(name)
+    try:
+        return colls.preview(name, offset=offset, limit=limit, problems_only=problems,
+                             field=field, value=value, query=query)
+    except collections_mod.CollectionError as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/collections/{name}/item")
+def preview_item(name: str, path: str = Query(...)) -> dict[str, Any]:
+    """Détail d'un élément : texte indexé complet, ou réponse brute du modèle (photos)."""
+    colls, _config, _entry, collections_mod = _collection_or_404(name)
+    try:
+        return colls.preview_item(name, path)
+    except collections_mod.CollectionError as exc:
+        raise _http(404, str(exc)) from exc
+
+
+@router.post("/collections/{name}/test")
+def test_description(name: str, body: dict = Body(...)) -> dict[str, Any]:
+    """Décrit une image avec la consigne et le schéma de la collection, sans rien indexer."""
+    colls, config, entry, _mod = _collection_or_404(name)
+    if entry.get("kind") != "photos":
+        raise _http(400, "test réservé aux collections de photos")
+    file = _thumb_file(str(body.get("path") or ""))
+    _c, _cfg, photo_jobs, photo_index = _engine()
+    describe, notes = photo_jobs.make_describer(config, _home(), entry)
+    if describe is None:
+        raise _http(400, notes[0] if notes else "aucun backend vision configuré")
+    schema_mod = importlib.import_module(f"{_PKG}.photo_schema")
+    fields = photo_index.fields_from_entry(entry)
+    start = time.perf_counter()
+    try:
+        raw, model = describe(str(file), fields)
+    except Exception as exc:
+        raise _http(502, f"le modèle de vision a échoué : {exc}") from exc
+    values, problems = schema_mod.validate_values(raw, fields)
+    return {
+        "path": str(file), "model": model,
+        "elapsed_ms": round((time.perf_counter() - start) * 1000),
+        "raw": photo_index._raw_text(raw), "values": values,
+        "model_problems": problems, "problems": schema_mod.record_problems(fields, values),
+        "notes": [_t(n) for n in notes],
+    }
+
+
+@router.post("/collections/{name}/redescribe")
+def redescribe_photo(name: str, body: dict = Body(...)) -> dict[str, Any]:
+    """Oublie la description d'une photo et lance un passage qui la redécrit."""
+    colls, _config, entry, collections_mod = _collection_or_404(name)
+    if entry.get("kind") != "photos":
+        raise _http(400, "réservé aux collections de photos")
+    path = str(_thumb_file(str(body.get("path") or "")))
+    try:
+        known = colls.forget_photo(name, path)
+    except collections_mod.CollectionError as exc:
+        raise _error(exc) from exc
+    out = index_collection(name, {})
+    return {**out, "forgotten": known}

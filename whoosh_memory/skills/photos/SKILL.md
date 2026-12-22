@@ -61,6 +61,10 @@ it is then indexed and filterable. The model writes the values in the language s
   cron, it runs during the call.
 - Follow the progress with `whoosh_collections(action="list")` (`last_scan`: `described`, `cached`,
   `pending`, `errors`) or on the Whoosh Memory page (Webapp, Hermes Desktop).
+- Check the quality with `whoosh_collections(action="check", name="holidays")`: many "undetermined"
+  or empty values mean the instructions or the model do not fit the schema. The page's "Preview"
+  shows each photo with its values, the model's raw answer, and can test the instructions on one
+  image without indexing.
 - Run it again while `pending` > 0. For a large folder, suggest a cron job that calls
   `whoosh_collections(action="index", name="holidays", limit=100)` every hour.
 - Descriptions are cached by content hash: a renamed or moved photo is not described again. Adding a

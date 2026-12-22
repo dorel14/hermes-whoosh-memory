@@ -55,6 +55,7 @@ from .photo_schema import (
     fold,
     normalize_date,
     normalize_schema,
+    record_problems,
     schema_hash,
     validate_record,
 )
@@ -934,6 +935,194 @@ class Collections:
                     "score": round(score, 3),
                 }))
         return out
+
+    # -- aperçu : contrôle du contenu indexé --
+
+    def _preview_items(self, name: str, entry: dict[str, Any],
+                       fields: list[PhotoField]) -> list[dict[str, Any]]:
+        """Une entrée par élément indexé (fichier, photo, fiche, source), du plus récent."""
+        items: list[dict[str, Any]] = []
+        if _is_veille(entry):
+            index = self.veille(name)
+            with index._ix.searcher() as searcher:
+                for stored in searcher.all_stored_fields():
+                    item = index._to_item(stored)
+                    items.append({
+                        "id": item["id"], "path": item.get("url") or "", "title": item["title"],
+                        "snippet": item["summary"][:400], "tags": item["topics"],
+                        "values": item.get("fields") or {},
+                        "date": item["last_seen"], "_sort": float(stored.get("last_seen") or 0),
+                    })
+        elif _is_photos(entry):
+            with self._index(name).searcher() as searcher:
+                for stored in searcher.all_stored_fields():
+                    if stored.get("kind") != "photo":
+                        continue
+                    items.append({
+                        "id": stored.get("doc_id"), "path": stored.get("path") or "",
+                        "title": stored.get("filename") or "", "snippet": "",
+                        "values": photo_index.stored_values(fields, stored),
+                        "model": stored.get("described_by") or "", "sha": stored.get("sha256"),
+                        "_sort": float(stored.get("mtime") or 0),
+                    })
+        else:
+            by_path: dict[str, dict[str, Any]] = {}
+            with self._index(name).searcher() as searcher:
+                for stored in searcher.all_stored_fields():
+                    path = stored.get("path") or stored.get("doc_id") or ""
+                    chunk = int(stored.get("chunk") or 0)
+                    item = by_path.get(path)
+                    if item is None:
+                        item = by_path[path] = {
+                            "id": stored.get("doc_id"), "path": path, "chunks": 0,
+                            "kind": stored.get("kind"), "_chunk": None,
+                            "_sort": float(stored.get("mtime") or 0),
+                        }
+                    item["chunks"] += 1
+                    if item["_chunk"] is None or chunk < item["_chunk"]:
+                        item.update(
+                            _chunk=chunk, id=stored.get("doc_id"),
+                            title=stored.get("title") or Path(path).name,
+                            snippet=(stored.get("content") or "")[:400],
+                            tags=[t for t in (stored.get("tags") or "").split(",") if t],
+                            values=photo_index.stored_values(fields, stored) if fields else {},
+                        )
+            items = list(by_path.values())
+            for item in items:
+                item.pop("_chunk", None)
+        for item in items:
+            item["problems"] = record_problems(fields, item["values"]) if fields else []
+        items.sort(key=lambda i: i.pop("_sort", 0.0), reverse=True)
+        return items
+
+    def preview(
+        self,
+        name: str,
+        *,
+        offset: int = 0,
+        limit: int = 24,
+        problems_only: bool = False,
+        field: str = "",
+        value: Optional[str] = None,
+        query: str = "",
+    ) -> dict[str, Any]:
+        """Contenu réel de l'index d'une collection, pour vérifier qu'il suit le schéma.
+
+        Renvoie une page d'éléments (valeurs extraites et écarts avec le schéma), la répartition
+        des valeurs des champs « choix » et « mots-clés », le nombre de valeurs vides par champ et,
+        pour les photos, les descriptions qui ont échoué. Filtres : ``problems_only``,
+        ``field`` + ``value`` (``""`` : champ vide), ``query`` (texte dans le titre ou l'extrait).
+        """
+        entry = self.get(name)
+        fields = filled_fields(_fields(entry))
+        by_name = {f.name: f for f in fields}
+        if field and field not in by_name:
+            raise CollectionError(f"{name} : champ inconnu {field}")
+        items = self._preview_items(name, entry, fields)
+
+        distribution: dict[str, dict[str, int]] = {}
+        empty: dict[str, int] = {f.name: 0 for f in fields}
+        issues: dict[str, int] = {}
+        for item in items:
+            for f in fields:
+                v = item["values"].get(f.name)
+                if v in (None, "", []):
+                    empty[f.name] += 1
+                elif f.type == "choice":
+                    counts = distribution.setdefault(f.name, {})
+                    counts[str(v)] = counts.get(str(v), 0) + 1
+                elif f.type == "keywords":
+                    counts = distribution.setdefault(f.name, {})
+                    for t in v:
+                        counts[t] = counts.get(t, 0) + 1
+            for p in item["problems"]:
+                issues[p["issue"]] = issues.get(p["issue"], 0) + 1
+        for key, counts in distribution.items():
+            top = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)
+            distribution[key] = dict(top[:20 if by_name[key].type == "keywords" else 50])
+
+        def keep(item: dict[str, Any]) -> bool:
+            if problems_only and not item["problems"]:
+                return False
+            if field:
+                v = item["values"].get(field)
+                if value in (None, ""):
+                    if v not in (None, "", []):
+                        return False
+                elif isinstance(v, list):
+                    if fold(value) not in {fold(t) for t in v}:
+                        return False
+                elif fold(str(v if v is not None else "")) != fold(value):
+                    return False
+            if query:
+                q = fold(query)
+                hay = fold(" ".join([item.get("title") or "", item.get("snippet") or "",
+                                     item.get("path") or ""]))
+                if q not in hay:
+                    return False
+            return True
+
+        matched = [i for i in items if keep(i)]
+        offset, limit = max(0, int(offset)), max(1, min(int(limit), 200))
+        out: dict[str, Any] = {
+            "name": name, "kind": entry.get("kind") or "files",
+            "fields": [f.to_dict() for f in fields],
+            "total": len(items), "matched": len(matched), "offset": offset, "limit": limit,
+            "items": matched[offset:offset + limit],
+            "with_problems": sum(1 for i in items if i["problems"]),
+            "issues": issues, "empty": empty, "distribution": distribution,
+        }
+        if _is_photos(entry):
+            failures = {p: v for p, v in photo_index.failures_of(self.base_dir / name).items()
+                        if os.path.exists(p)}  # photo supprimée depuis : plus à signaler
+            out["failure_count"] = len(failures)
+            out["failures"] = [
+                {"path": p, **(v if isinstance(v, dict) else {"error": str(v)})}
+                for p, v in sorted(failures.items())[:50]
+            ]
+        return out
+
+    def preview_item(self, name: str, path: str) -> dict[str, Any]:
+        """Détail d'un élément de l'aperçu : texte indexé complet (fichiers, fiches, veille) ou
+        réponse brute du modèle de vision et problèmes relevés à la description (photos)."""
+        entry = self.get(name)
+        fields = filled_fields(_fields(entry))
+        if _is_veille(entry):
+            index = self.veille(name)
+            with index._ix.searcher() as searcher:
+                stored = searcher.document(url=path) or searcher.document(doc_id=path)
+            if not stored:
+                raise CollectionError(f"élément introuvable : {path}")
+            item = index._to_item(stored)
+            return {"path": path, "title": item["title"], "text": item["summary"],
+                    "key_points": item["key_points"], "values": item.get("fields") or {},
+                    "problems": record_problems(fields, item.get("fields") or {})}
+        with self._index(name).searcher() as searcher:
+            docs = list(searcher.documents(path=path))
+        if not docs:
+            raise CollectionError(f"élément introuvable : {path}")
+        docs.sort(key=lambda d: int(d.get("chunk") or 0))
+        first = docs[0]
+        values = photo_index.stored_values(fields, first) if fields else {}
+        out: dict[str, Any] = {"path": path, "values": values,
+                               "problems": record_problems(fields, values) if fields else []}
+        if _is_photos(entry):
+            desc = photo_index.description_of(self.base_dir / name, str(first.get("sha256") or ""))
+            out.update(title=first.get("filename") or "", model=first.get("described_by") or "",
+                       raw=desc.get("raw", ""), described_at=desc.get("at"),
+                       model_problems=desc.get("problems") or [])
+            return out
+        text = "\n\n".join(str(d.get("content") or "") for d in docs)
+        out.update(title=first.get("title") or Path(path).name, chunks=len(docs),
+                   text=text[:20000], truncated=len(text) > 20000)
+        return out
+
+    def forget_photo(self, name: str, path: str) -> bool:
+        """Oublie la description d'une photo pour qu'un prochain passage la redécrive."""
+        entry = self.get(name)
+        if not _is_photos(entry):
+            raise CollectionError(f"{name} n'est pas une collection de photos")
+        return photo_index.forget_photo(self.base_dir / name, path)
 
     def summary(self, name: str) -> dict[str, Any]:
         entry = self.get(name)

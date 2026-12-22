@@ -41,7 +41,10 @@ equipment…). Every kind can have a **schema** of extra fields, on top of its b
 3. **Index**: `whoosh_collections(action="index", name="client-acme")`. Indexing is incremental:
    only new or changed files are processed again. `full=true` rebuilds everything.
 4. **Check**: `whoosh_collections(action="list")` shows the number of documents and the last scan
-   (indexed files, errors, empty files).
+   (indexed files, errors, empty files). `whoosh_collections(action="check", name=...)` shows what
+   the index really holds: value counts per field, empty fields, entries off the schema (empty
+   required field, value outside the choices, "undetermined") with a few examples, and failed photo
+   descriptions. Use it when the user asks whether a collection was indexed correctly.
 5. **Search**: `whoosh_collection_search(query="late payment penalties", collections=["client-acme"])`.
    Without `collections`, the search covers every accessible collection.
 

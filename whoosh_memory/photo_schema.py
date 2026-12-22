@@ -413,3 +413,28 @@ def _describe(f: PhotoField) -> str:
 
 def _empty(f: PhotoField) -> Any:
     return [] if f.type == "keywords" else (None if f.type == "number" else "")
+
+
+#: Valeurs d'un champ « choix » qui disent que le modèle n'a pas pu trancher.
+UNDETERMINED = frozenset({"indetermine", "inconnu", "undetermined", "unknown", "n/a"})
+
+
+def record_problems(fields: list[PhotoField], values: dict[str, Any]) -> list[dict[str, str]]:
+    """Écarts d'une fiche indexée avec son schéma : ``[{"field", "issue"}]``.
+
+    ``issue`` : ``required`` (obligatoire et vide), ``empty`` (vide), ``choice`` (valeur hors des
+    choix) ou ``undetermined`` (« indéterminé » et équivalents). Sert à l'aperçu des collections.
+    """
+    out: list[dict[str, str]] = []
+    for f in filled_fields(fields):
+        value = values.get(f.name)
+        if value in (None, "", []):
+            out.append({"field": f.name, "issue": "required" if f.required else "empty"})
+            continue
+        if f.type == "choice":
+            folded = fold(str(value))
+            if folded in UNDETERMINED:
+                out.append({"field": f.name, "issue": "undetermined"})
+            elif f.values and folded not in {fold(v) for v in f.values}:
+                out.append({"field": f.name, "issue": "choice"})
+    return out
