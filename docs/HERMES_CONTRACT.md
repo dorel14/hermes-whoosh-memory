@@ -392,3 +392,19 @@ Revue du catalogue Hermes. Module : `whoosh_memory/hermes_config.py`.
   (`hermes_constants.get_hermes_home`). Une erreur donne une configuration vide, sans relire le
   `config.yaml` du `HERMES_HOME` du lancement.
 - L'environnement du processus n'est lu que hors de Hermes (`ImportError` : tests, outil autonome).
+
+## 23. Notes en cours de travail : hook `transform_tool_result`
+
+Module : `whoosh_memory/notes.py`.
+
+- `register(ctx)` appelle `ctx.register_hook("transform_tool_result", …)`. Le contexte des plugins
+  de mémoire le permet (`plugins/memory/__init__.py`, `register_hook` → `_register_fallback_hook`,
+  remplacé à chaque rechargement du plugin). Une version de Hermes sans cette méthode : les notes
+  sont simplement indisponibles.
+- Le hook est global au processus. Il reçoit `tool_name`, `args`, `result`, `session_id`,
+  `status`, `error_message` (`tools/calls.py`, `_apply_transform_tool_result_hook`). Le plugin
+  retrouve la session par `session_id` (registre `notes._ACTIVE`, rempli à `initialize` et à
+  `on_session_switch`, vidé à `shutdown`). Sans session connue : `None` (résultat inchangé).
+- Il renvoie le résultat suivi des notes (premier `str` renvoyé par un hook gagne), ou `None`.
+- Les actions des outils `whoosh_*` ne déclenchent pas de contrôle.
+- Les verdicts sont lus dans `assistant_content` de `sync_turn`.

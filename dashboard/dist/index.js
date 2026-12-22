@@ -385,7 +385,20 @@
     "Poids": "Weight",
     "Score fusionné": "Fused score",
     "Score dans la source": "Score in source",
-    "Montre ce que le rappel automatique ajouterait avant un message : le bloc injecté (selon le mode du rappel) et, pour chaque ligne du classement unifié, sa source, son rang dans la source, le poids de la source et le score fusionné (poids / (60 + rang)). Vu depuis une session locale, qui voit tous les souvenirs : dans un groupe, l'agent en voit moins.": "Shows what the automatic recall would add before a message: the injected block (depending on the recall mode) and, for each line of the unified ranking, its source, its rank in the source, the source weight and the fused score (weight / (60 + rank)). Seen from a local session, which sees every memory: in a group, the agent sees less."
+    "Montre ce que le rappel automatique ajouterait avant un message : le bloc injecté (selon le mode du rappel) et, pour chaque ligne du classement unifié, sa source, son rang dans la source, le poids de la source et le score fusionné (poids / (60 + rang)). Vu depuis une session locale, qui voit tous les souvenirs : dans un groupe, l'agent en voit moins.": "Shows what the automatic recall would add before a message: the injected block (depending on the recall mode) and, for each line of the unified ranking, its source, its rank in the source, the source weight and the fused score (weight / (60 + rank)). Seen from a local session, which sees every memory: in a group, the agent sees less.",
+    "utilisée": "used",
+    "déjà connue": "already known",
+    "rien à changer": "nothing to change",
+    "périmée": "outdated",
+    "sans réponse": "no answer",
+    "Notes en cours de travail": "Notes while working",
+    "Activées": "On",
+    "Désactivées": "Off",
+    "Session": "Session",
+    "Note": "Note",
+    "Verdict": "Verdict",
+    "Aucune note pour l'instant.": "No notes yet.",
+    "Pendant que l'agent travaille, une recherche tourne en arrière-plan à chaque nouvelle demande, puis toutes les 5 actions ou après un outil en échec. Un souvenir pertinent et nouveau est ajouté au résultat de l'outil suivant, cité avec son id ; l'agent répond par un verdict. « utilisée » et « périmée » ajustent le score de confiance du souvenir. Réglage « Notes en cours de travail » de la page Mémoire de Hermes.": "While the agent works, a search runs in the background at each new request, then every 5 actions or after a failed tool. A relevant new memory is added to the next tool result, quoted with its id; the agent answers with a verdict. \"used\" and \"outdated\" adjust the memory's trust score. Setting \"Notes while working\" on Hermes' Memory page."
   };
 
   // Interface whoosh-memory partagée entre l'onglet de l'ancien dashboard (dashboard/dist/index.js)
@@ -547,7 +560,8 @@
       quality: "Chaque réponse du modèle passe par le contrat du schéma. Une valeur hors de la liste d'un choix devient « indéterminé » (fiche corrigée) quand la liste a cette valeur. Une réponse inexploitable ou sans champ obligatoire n'est pas indexée : la photo est réessayée, puis écartée après plusieurs essais (« Redécrire » la relance). Clique sur une valeur inconnue fréquente pour l'ajouter aux choix ; pour la recherche seulement, ajoute-la plutôt comme synonyme.",
       synonyms: "Mots cherchés en plus d'un mot de la requête, avec un poids plus faible. Une ligne par mot : « facture: note, reçu ». Une clé de plusieurs mots (« cheveux foncés ») ne s'applique que si tous ses mots sont dans la requête. Complète les dictionnaires fournis et le fichier synonyms.yaml du profil.",
       query_bridge: "Les légendes produites en anglais sont plus stables. Avec cette option, une recherche en français cherche aussi les mots anglais correspondants (dictionnaire fourni d'environ 750 mots : vêtements, couleurs, cadrages, lieux, objets) : « robe rouge » trouve « red dress ».",
-      recall_test: "Montre ce que le rappel automatique ajouterait avant un message : le bloc injecté (selon le mode du rappel) et, pour chaque ligne du classement unifié, sa source, son rang dans la source, le poids de la source et le score fusionné (poids / (60 + rang)). Vu depuis une session locale, qui voit tous les souvenirs : dans un groupe, l'agent en voit moins."
+      recall_test: "Montre ce que le rappel automatique ajouterait avant un message : le bloc injecté (selon le mode du rappel) et, pour chaque ligne du classement unifié, sa source, son rang dans la source, le poids de la source et le score fusionné (poids / (60 + rang)). Vu depuis une session locale, qui voit tous les souvenirs : dans un groupe, l'agent en voit moins.",
+      work_notes: "Pendant que l'agent travaille, une recherche tourne en arrière-plan à chaque nouvelle demande, puis toutes les 5 actions ou après un outil en échec. Un souvenir pertinent et nouveau est ajouté au résultat de l'outil suivant, cité avec son id ; l'agent répond par un verdict. « utilisée » et « périmée » ajustent le score de confiance du souvenir. Réglage « Notes en cours de travail » de la page Mémoire de Hermes."
     };
 
     // Aide traduite à l'affichage (la langue peut changer pendant que la page est ouverte).
@@ -1248,6 +1262,7 @@
             })) : h("div", { className: "text-sm" }, T("Chargement…")),
           data && data.memory ? h(MemoryDetail, { detail: data.memory, onChange: load }) : null,
           data ? h(RecallTest, null) : null,
+          data ? h(WorkNotesPanel, null) : null,
           recent.length ? recent.map(function (j) { return h(ProgressRow, { key: j.job, job: j }); })
             : data ? h("div", { className: "text-xs text-muted-foreground" }, T("Aucune indexation récente.")) : null,
           data && data.codemode ? h(CodemodeLine, { status: data.codemode, onChange: load }) : null));
@@ -1259,6 +1274,37 @@
       if (n < 1024 * 1024) return T("{0} Ko", (n / 1024).toFixed(1));
       if (n < 1024 * 1024 * 1024) return T("{0} Mo", (n / 1024 / 1024).toFixed(1));
       return T("{0} Go", (n / 1024 / 1024 / 1024).toFixed(2));
+    }
+
+    // Notes envoyées pendant le travail des agents (façon Hindsight Thoughts).
+    function WorkNotesPanel() {
+      var _d = useState(null), data = _d[0], setData = _d[1];
+      useEffect(function () { api("/notes?limit=50").then(setData).catch(function () {}); }, []);
+      if (!data || (!data.enabled && !data.notes.length)) return null;
+      var v = data.verdicts || {};
+      function label(k) {
+        return T(({ used: "utilisée", known: "déjà connue", clear: "rien à changer", outdated: "périmée",
+          none: "sans réponse" })[k] || k);
+      }
+      return h("div", { className: "flex flex-col gap-2 rounded-md border border-border p-3" },
+        h("div", { className: "flex items-center text-sm font-medium" }, T("Notes en cours de travail"), h(Help, { text: HELP.work_notes })),
+        h("div", { className: "text-xs text-muted-foreground" },
+          (data.enabled ? T("Activées") : T("Désactivées")) + " · " +
+          Object.keys(v).map(function (k) { return label(k) + " : " + v[k]; }).join(" · ")),
+        data.notes.length ? h("table", { className: "w-full text-xs" },
+          h("thead", null, h("tr", { className: "text-left text-muted-foreground" },
+            [T("Date"), T("Session"), T("Source"), T("Note"), T("Verdict")].map(function (c) {
+              return h("th", { key: c, className: "pr-2 font-normal" }, c);
+            }))),
+          h("tbody", null, data.notes.map(function (n) {
+            return h("tr", { key: n.session + ":" + n.n, className: "align-top" },
+              h("td", { className: "pr-2 whitespace-nowrap" }, new Date(n.at * 1000).toLocaleString()),
+              h("td", { className: "pr-2" }, n.session + " #" + n.n),
+              h("td", { className: "pr-2" }, n.source),
+              h("td", { className: "pr-2" }, h("div", null, "« " + n.quote + " »"),
+                h("div", { className: "font-mono text-muted-foreground" }, n.id)),
+              h("td", null, label(n.verdict || "none")));
+          }))) : h("div", { className: "text-xs text-muted-foreground" }, T("Aucune note pour l'instant.")));
     }
 
     // Ce que le rappel automatique injecterait pour une requête (SPEC v0.17, phase C).

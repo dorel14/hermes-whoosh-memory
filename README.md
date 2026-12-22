@@ -247,6 +247,26 @@ Réglage `query_expansion` (page Mémoire de Hermes) : `synonyms` (défaut), `sy
   dans les outils** ; ces résultats passent par les mêmes filtres de visibilité que la requête.
 - Le rappel automatique utilise les synonymes, jamais le PRF.
 
+### Notes en cours de travail (façon Hindsight Thoughts)
+
+Réglage `work_notes` (désactivé par défaut) et `work_notes_per_turn` (2).
+
+- Le rappel automatique ne cherche qu'au message de l'utilisateur. Avec les notes, la mémoire suit
+  aussi **le travail de l'agent** : à chaque nouvelle demande, puis toutes les 5 actions ou après
+  un outil en échec, une recherche tourne **en arrière-plan** (rappel unifié : mêmes filtres de
+  visibilité, collections privées, synonymes ; sans la conversation en cours).
+- Un souvenir n'est envoyé que s'il partage au moins deux mots significatifs avec le travail,
+  s'il est en tête de sa source, s'il n'est pas déjà dans le bloc du rappel ni déjà envoyé, et s'il
+  n'a pas été déclaré périmé. **Aucun appel à un modèle.**
+- La note est ajoutée au **résultat de l'outil suivant** (hook `transform_tool_result` de Hermes),
+  ou au prochain rappel si le tour est fini : `[whoosh note #1] From memory (memory, id …): « … »`,
+  avec la phrase la plus proche citée.
+- L'agent répond `note #1: used | known | clear | outdated`. `used` et `outdated` ajustent le
+  score de confiance du souvenir (`whoosh_feedback`) ; une note périmée n'est plus renvoyée dans
+  la session.
+- Dashboard, écran d'état : panneau **Notes en cours de travail** (notes, sources, verdicts).
+  Journal : `whoosh-memory/notes.jsonl`.
+
 ### Dates, secrets et confiance
 
 - **Dates dans les recherches** (`recall_dates`, activé) : « hier », « la semaine dernière », « ce

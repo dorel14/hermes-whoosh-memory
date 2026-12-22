@@ -396,3 +396,14 @@ def test_recall_test_endpoint(client):
     assert out["mode"] == "blocks" and "memory" in out["weights"]
     assert isinstance(out["unified"]["lines"], list) and "block" in out
     assert any(t["term"] for t in out["expanded_terms"])  # médecin → docteur, toubib
+
+
+def test_work_notes_endpoint(client):
+    log = client.home / "whoosh-memory" / "notes.jsonl"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text(
+        '{"type": "note", "session": "s", "n": 1, "id": "explicit:a", "source": "memory", '
+        '"quote": "q", "at": 1}\n{"type": "verdict", "session": "s", "n": 1, "verdict": "used"}\n',
+        encoding="utf-8")
+    out = client.get("/api/plugins/whoosh-memory/notes").json()
+    assert out["notes"][0]["verdict"] == "used" and out["verdicts"] == {"used": 1}

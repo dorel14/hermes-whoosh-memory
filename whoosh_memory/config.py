@@ -40,6 +40,8 @@ DEFAULTS: Dict[str, Any] = {
     "prefetch_bot_turns": False,  # messages d'autres agents (groupes) : pas de rappel automatique
     "recall_indicator": True,  # ligne « 🧠 whoosh-memory — recalled N memories » dans le chat
     "templates_shared": False,
+    "work_notes": False,  # notes en cours de travail (façon Hindsight Thoughts)
+    "work_notes_per_turn": 2,
     "recall_dates": True,
     "redact_secrets": True,
     "recall_mode": "blocks",  # blocks | unified (SPEC v0.17 C)

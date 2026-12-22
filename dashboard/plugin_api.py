@@ -848,3 +848,19 @@ def recall_test(body: dict = Body(...)) -> dict[str, Any]:
         }
     finally:
         provider.shutdown()
+
+
+# -- Notes en cours de travail --
+
+
+@router.get("/notes")
+def work_notes(limit: int = Query(100, ge=1, le=500)) -> dict[str, Any]:
+    """Dernières notes envoyées pendant le travail des agents, avec le verdict de l'agent."""
+    notes_mod = importlib.import_module(f"{_PKG}.notes")
+    items = notes_mod.read_log(_home() / "whoosh-memory" / "notes.jsonl", limit=limit)
+    counts: dict[str, int] = {}
+    for item in items:
+        key = item.get("verdict") or "none"
+        counts[key] = counts.get(key, 0) + 1
+    return {"enabled": bool(_config().get("work_notes", False)), "notes": items,
+            "verdicts": counts}

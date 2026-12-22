@@ -34,7 +34,7 @@ from agent.memory_provider import (
     spawn_context_thread,
 )
 
-from . import builtin_memory, code_tools, vision
+from . import builtin_memory, code_tools, notes, vision
 from .collections import CollectionError, Collections
 from .config import load_config
 from .feedback import FeedbackStore
@@ -84,6 +84,10 @@ def register(ctx) -> None:
         vision.register_aux_task(ctx)
     except Exception as exc:  # une version de Hermes sans tâches auxiliaires de plugin
         logger.debug("whoosh-memory: tâche auxiliaire vision non enregistrée: %s", exc)
+    try:  # notes en cours de travail : ajoutées au résultat d'un outil (si activées)
+        ctx.register_hook("transform_tool_result", notes.transform_tool_result)
+    except Exception as exc:  # une version de Hermes sans hooks pour les plugins de mémoire
+        logger.debug("whoosh-memory: hook des notes non enregistré: %s", exc)
     codemode_on = False
     try:  # outils sans état pour le plugin codemode, seulement s'il est activé
         code_tools.register(ctx)
@@ -180,6 +184,7 @@ class WhooshMemoryProvider(MemoryProvider):
         self._last_recall_count: Optional[int] = None
         self._last_memory_expansion: list[dict[str, Any]] = []
         self._feedback = FeedbackStore(Path("/nonexistent/feedback.json"))  # avant initialize
+        self._notes: Optional[notes.WorkNotes] = None
         # Un seul verrou pour toutes les opérations d'index (lecture et écriture) :
         # whoosh n'autorise qu'un writer à la fois.
         self._index_lock = threading.Lock()
@@ -285,6 +290,8 @@ class WhooshMemoryProvider(MemoryProvider):
             self._collections = None
         if self._collections is not None and self._writes_enabled:
             self._adopt_legacy_veille()
+        if self._config.get("work_notes", False):
+            self._start_notes()
             colls = self._collections
             for name in colls.veille_names():  # purge des fiches trop anciennes
                 self._submit(lambda n=name: colls.scan(n), lock=self._collections_lock)
@@ -298,6 +305,9 @@ class WhooshMemoryProvider(MemoryProvider):
         )
 
     def shutdown(self) -> None:
+        if self._notes is not None:
+            notes.detach(self._notes.session_id)
+            self._notes = None
         if self._worker is not None:
             self._queue.put(None)  # sentinelle d'arrêt
             self._worker.join(timeout=_FLUSH_TIMEOUT)
@@ -319,11 +329,16 @@ class WhooshMemoryProvider(MemoryProvider):
         if reset:
             self._flush()
         self._session_id = new_session_id or ""
+        if self._notes is not None:
+            notes.detach(self._notes.session_id)
+            self._start_notes()
 
     def on_turn_start(self, turn_number: int, message: str, **kwargs) -> None:
         """Retient l'auteur du tour (sessions partagées : il change d'un tour à l'autre)."""
         self._turn_author_id = str(kwargs.get("author_id") or "")
         self._turn_author_name = str(kwargs.get("author_name") or "")
+        if self._notes is not None and not is_trivial_prompt(message or ""):
+            self._notes.on_request(message or "")
 
     # -- métadonnées et confidentialité -----------------------------------------
 
@@ -485,6 +500,13 @@ class WhooshMemoryProvider(MemoryProvider):
             "Use whoosh_search to find older information, then whoosh_open to read a result "
             "in full."
         )
+        if self._notes is not None:
+            block += (
+                " While you work, a tool result may end with \"[whoosh note #N]\": a past "
+                "memory that may matter now, quoted with its id. When one appears, add one line "
+                "to your reply: \"note #N: used\" (it changed what you did), \"known\", "
+                "\"clear\" (right, nothing to change) or \"outdated\" (wrong or stale)."
+            )
         names = self._visible_collections()
         if names and self._collections is not None:
             lines = []
@@ -515,6 +537,15 @@ class WhooshMemoryProvider(MemoryProvider):
         return block
 
     def prefetch(self, query: str, *, session_id: str = "") -> str:
+        block = self._prefetch_block(query, session_id=session_id)
+        if self._notes is not None:
+            self._notes.note_recalled(block)
+            pending = self._notes.take_ready().strip()  # notes du tour précédent pas encore lues
+            if pending:
+                block = f"{block}\n\n{pending}" if block else pending
+        return block
+
+    def _prefetch_block(self, query: str, *, session_id: str = "") -> str:
         self._last_recall_count = None
         if not self._initialized or is_trivial_prompt(query):
             return ""
@@ -556,6 +587,25 @@ class WhooshMemoryProvider(MemoryProvider):
             return ""
         self._last_recall_count = count
         return "\n\n".join(blocks)
+
+    # -- notes en cours de travail (façon Hindsight Thoughts) ----------------------
+
+    def _start_notes(self) -> None:
+        sid = self._session_id or "default"
+        self._notes = notes.WorkNotes(
+            session_id=sid,
+            search=self._notes_search,
+            feedback=lambda doc_id, verdict: self._feedback.record(doc_id, verdict, "note"),
+            log_path=self._data_dir / "notes.jsonl",
+            max_per_turn=int(self._config.get("work_notes_per_turn", 2)),
+        )
+        notes.attach(sid, self._notes)
+
+    def _notes_search(self, query: str) -> list[dict[str, Any]]:
+        """Candidats d'une note : le rappel unifié (filtres de visibilité, collections privées,
+        synonymes ; sans la conversation en cours)."""
+        recalled = self.recall(query, session_id=self._session_id, limit=8)
+        return recalled["lines"]
 
     def _memory_hits(self, query: str, session_id: str, limit: int, *,
                      prefetch: bool = True) -> list[Any]:
@@ -929,6 +979,8 @@ class WhooshMemoryProvider(MemoryProvider):
         messages: Optional[list[dict[str, Any]]] = None,
         turn_author: Optional[dict[str, Any]] = None,
     ) -> None:
+        if self._notes is not None and assistant_content:
+            self._notes.read_verdicts(assistant_content)
         if not self._config.get("index_sessions", True):
             return
         text = f"Utilisateur : {user_content or ''}\nAssistant : {assistant_content or ''}"
@@ -2184,6 +2236,23 @@ class WhooshMemoryProvider(MemoryProvider):
                 "type": "string",
                 "choices": ["off", "synonyms", "synonyms+prf"],
                 "default": "synonyms",
+            },
+            {
+                "key": "work_notes",
+                "label": "Notes en cours de travail",
+                "description": "Pendant que l'agent travaille (à chaque nouvelle demande, puis "
+                "toutes les 5 actions ou après un outil en échec), une recherche tourne en "
+                "arrière-plan ; un souvenir pertinent et nouveau est ajouté au résultat de l'outil "
+                "suivant, cité avec son id. L'agent dit s'il a servi. Sans appel à un modèle.",
+                "type": "boolean",
+                "default": False,
+            },
+            {
+                "key": "work_notes_per_turn",
+                "label": "Notes au plus par tour",
+                "description": "Nombre maximal de notes ajoutées pendant un même tour.",
+                "type": "integer",
+                "default": 2,
             },
             {
                 "key": "recall_dates",

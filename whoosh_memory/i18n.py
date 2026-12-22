@@ -219,6 +219,16 @@ EN: dict[str, str] = {
     "aussi, dans un index à part.": "As in Hermes: when the conversation's working folder is in a "
     "git repository listed in skills.trusted_project_dirs, its skills (.hermes/skills, "
     ".agents/skills) are searched too, in a separate index.",
+    "Notes en cours de travail": "Notes while working",
+    "Pendant que l'agent travaille (à chaque nouvelle demande, puis toutes les 5 actions ou après "
+    "un outil en échec), une recherche tourne en arrière-plan ; un souvenir pertinent et nouveau "
+    "est ajouté au résultat de l'outil suivant, cité avec son id. L'agent dit s'il a servi. Sans "
+    "appel à un modèle.": "While the agent works (at each new request, then every 5 actions or "
+    "after a failed tool), a search runs in the background; a relevant new memory is added to "
+    "the next tool result, quoted with its id. The agent says whether it helped. No model call.",
+    "Notes au plus par tour": "Maximum notes per turn",
+    "Nombre maximal de notes ajoutées pendant un même tour.": "Maximum number of notes added "
+    "during one turn.",
     "Comprendre les dates dans les recherches": "Understand dates in searches",
     "« hier », « la semaine dernière », « il y a 3 jours » : la recherche regarde d'abord cette "
     "période, puis partout si rien n'y est trouvé.": "\"yesterday\", \"last week\", \"3 days "

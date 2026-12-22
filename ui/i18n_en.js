@@ -372,5 +372,18 @@ var WM_EN = {
   "Poids": "Weight",
   "Score fusionné": "Fused score",
   "Score dans la source": "Score in source",
-  "Montre ce que le rappel automatique ajouterait avant un message : le bloc injecté (selon le mode du rappel) et, pour chaque ligne du classement unifié, sa source, son rang dans la source, le poids de la source et le score fusionné (poids / (60 + rang)). Vu depuis une session locale, qui voit tous les souvenirs : dans un groupe, l'agent en voit moins.": "Shows what the automatic recall would add before a message: the injected block (depending on the recall mode) and, for each line of the unified ranking, its source, its rank in the source, the source weight and the fused score (weight / (60 + rank)). Seen from a local session, which sees every memory: in a group, the agent sees less."
+  "Montre ce que le rappel automatique ajouterait avant un message : le bloc injecté (selon le mode du rappel) et, pour chaque ligne du classement unifié, sa source, son rang dans la source, le poids de la source et le score fusionné (poids / (60 + rang)). Vu depuis une session locale, qui voit tous les souvenirs : dans un groupe, l'agent en voit moins.": "Shows what the automatic recall would add before a message: the injected block (depending on the recall mode) and, for each line of the unified ranking, its source, its rank in the source, the source weight and the fused score (weight / (60 + rank)). Seen from a local session, which sees every memory: in a group, the agent sees less.",
+  "utilisée": "used",
+  "déjà connue": "already known",
+  "rien à changer": "nothing to change",
+  "périmée": "outdated",
+  "sans réponse": "no answer",
+  "Notes en cours de travail": "Notes while working",
+  "Activées": "On",
+  "Désactivées": "Off",
+  "Session": "Session",
+  "Note": "Note",
+  "Verdict": "Verdict",
+  "Aucune note pour l'instant.": "No notes yet.",
+  "Pendant que l'agent travaille, une recherche tourne en arrière-plan à chaque nouvelle demande, puis toutes les 5 actions ou après un outil en échec. Un souvenir pertinent et nouveau est ajouté au résultat de l'outil suivant, cité avec son id ; l'agent répond par un verdict. « utilisée » et « périmée » ajustent le score de confiance du souvenir. Réglage « Notes en cours de travail » de la page Mémoire de Hermes.": "While the agent works, a search runs in the background at each new request, then every 5 actions or after a failed tool. A relevant new memory is added to the next tool result, quoted with its id; the agent answers with a verdict. \"used\" and \"outdated\" adjust the memory's trust score. Setting \"Notes while working\" on Hermes' Memory page."
 };
