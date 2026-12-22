@@ -99,11 +99,14 @@ def test_provider_dates_and_feedback(tmp_path, plugin):
     p = plugin.WhooshMemoryProvider()
     p.initialize("s", hermes_home=str(tmp_path), platform="cli")
     idx = p._index_dir
+    p._flush()
     now = int(_time.time())
     for doc_id, text, age in (("old", "sauvegarde proxmox ancienne", 40),
-                              ("new", "sauvegarde proxmox hier soir", 1)):
-        whoosh_add(idx, id=doc_id, path=f"explicit:{doc_id}", title="note", content=text,
-                   meta={"platform": "cli", "created_at": now - age * 86400})
+                              ("new", "sauvegarde proxmox hier soir", 1),
+                              ("x1", "recette de crêpes", 3), ("x2", "jardin et tomates", 5)):
+        with p._index_lock:  # le thread d'écriture du fournisseur peut écrire en même temps
+            whoosh_add(idx, id=doc_id, path=f"explicit:{doc_id}", title="note", content=text,
+                       meta={"platform": "cli", "created_at": now - age * 86400})
     out = json.loads(p.handle_tool_call("whoosh_search", {"query": "sauvegarde proxmox d'hier"}))
     assert [r["doc_id"] for r in out["results"]] == ["new"] and "period" in out
     out = json.loads(p.handle_tool_call("whoosh_search", {"query": "sauvegarde proxmox"}))
