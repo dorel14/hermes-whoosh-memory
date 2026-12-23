@@ -5,6 +5,14 @@ messages de commit. Les versions antérieures à 0.11.0 sont décrites dans les 
 
 <!-- version list -->
 
+## v0.21.0 (2026-12-23)
+
+### Features
+
+- **dashboard**: Show the plugin and whoosh-ng versions
+  ([`13b739f`](https://github.com/dorel14/hermes-whoosh-memory/commit/13b739fa68050c8a80c87d59ccbacba7ee3ef8b5))
+
+
 ## v0.20.0 (2026-12-23)
 
 ### Bug Fixes
