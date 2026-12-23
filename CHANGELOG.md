@@ -5,6 +5,9 @@ messages de commit. Les versions antérieures à 0.11.0 sont décrites dans les 
 
 <!-- version list -->
 
+## v0.22.0 (2026-12-23)
+
+
 ## v0.21.0 (2026-12-23)
 
 ### Features
