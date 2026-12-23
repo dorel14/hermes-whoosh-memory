@@ -5,6 +5,14 @@ messages de commit. Les versions antérieures à 0.11.0 sont décrites dans les 
 
 <!-- version list -->
 
+## v0.19.1 (2026-12-23)
+
+### Bug Fixes
+
+- **collections**: Never index files Hermes protects
+  ([`304e74a`](https://github.com/dorel14/hermes-whoosh-memory/commit/304e74af6d9a7e422b42c1f531aed8553b2693fb))
+
+
 ## v0.19.0 (2026-12-22)
 
 ### Bug Fixes
