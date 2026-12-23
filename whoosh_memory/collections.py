@@ -59,6 +59,8 @@ from .photo_schema import (
     schema_hash,
     validate_record,
 )
+from .search import natural_query
+from .secrets_mask import mask_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -174,6 +176,46 @@ def veille_settings(raw: Any, base: Optional[dict[str, Any]] = None) -> dict[str
     return out
 
 
+def parse_synonyms(value: Any) -> dict[str, list[str]]:
+    """Synonymes d'une collection : ``{mot: [synonymes]}`` ou texte, une ligne par mot
+    (``mot: syn1, syn2``). Lignes vides et ``#`` ignorées."""
+    from .expansion import _clean
+
+    if isinstance(value, str):
+        data: dict[str, Any] = {}
+        for line in value.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if ":" not in line:
+                raise CollectionError(f"synonymes : « mot: syn1, syn2 » attendu, lu « {line} »")
+            key, _, rest = line.partition(":")
+            data[key] = rest.split(",")
+        value = data
+    if value is not None and not isinstance(value, dict):
+        raise CollectionError("synonymes : dictionnaire {mot: [synonymes]} attendu")
+    return _clean(value or {})
+
+
+def _set_expansion(entry: dict[str, Any], synonyms: Any, bridge: Optional[str], kind: str) -> None:
+    from .expansion import BRIDGES
+
+    if synonyms is not None:
+        parsed = parse_synonyms(synonyms)
+        if parsed:
+            entry["synonyms"] = parsed
+        else:
+            entry.pop("synonyms", None)
+    if bridge is not None:
+        bridge = str(bridge or "").strip().lower()
+        if bridge and bridge not in BRIDGES:
+            raise CollectionError(f"query_bridge inconnu : {bridge!r} ({', '.join(BRIDGES)})")
+        if bridge:
+            entry["query_bridge"] = bridge
+        else:
+            entry.pop("query_bridge", None)
+
+
 def _prompt_mode(mode: Any) -> str:
     mode = str(mode or "complete").strip().lower()
     if mode not in PROMPT_MODES:
@@ -257,8 +299,11 @@ class Collections:
         max_file_mb: float = 20.0,
         max_files: int = 20000,
         chunk_size: int = 1500,
+        redact_secrets: bool = True,
     ) -> None:
         self.base_dir = Path(base_dir)
+        #: Masque clés d'API, jetons et mots de passe des documents avant l'indexation.
+        self.redact_secrets = bool(redact_secrets)
         self.base_dir.mkdir(parents=True, exist_ok=True)
         self.allowed_roots = [Path(os.path.realpath(r)) for r in allowed_roots if str(r).strip()]
         self.max_bytes = int(max(0.1, float(max_file_mb)) * 1024 * 1024)
@@ -354,6 +399,8 @@ class Collections:
         kind: str = "",
         settings: Optional[dict[str, Any]] = None,
         schema: Any = None,
+        synonyms: Any = None,
+        query_bridge: str = "",
     ) -> dict[str, Any]:
         """``kind`` : ``files`` (défaut), ``photos`` (déduit de ``photo_schema``), ``veille``
         (sources web enregistrées par l'agent, ``settings`` : voir :data:`VEILLE_DEFAULTS`) ou
@@ -390,6 +437,7 @@ class Collections:
             "created_at": int(time.time()),
             "last_scan": None,
         }
+        _set_expansion(entry, synonyms, query_bridge, kind)
         if fields:
             entry.update(fields=[f.to_dict() for f in fields], schema_hash=schema_hash(fields))
         if kind == "records":
@@ -433,6 +481,8 @@ class Collections:
         prompt_mode: Optional[str] = None,
         settings: Optional[dict[str, Any]] = None,
         schema: Any = None,
+        synonyms: Any = None,
+        query_bridge: Optional[str] = None,
     ) -> dict[str, Any]:
         registry = self._load()
         entry = registry.get(name)
@@ -474,6 +524,8 @@ class Collections:
             entry["recall"] = bool(recall) and entry.get("kind", "files") in ("files", "records")
         if private is not None:
             entry["private"] = bool(private)
+        if synonyms is not None or query_bridge is not None:
+            _set_expansion(entry, synonyms, query_bridge, entry.get("kind") or "files")
         registry[name] = entry
         self._save(registry)
         return {"name": name, **entry}
@@ -668,6 +720,8 @@ class Collections:
                 full=full,
                 variant=f"{entry.get('prompt_mode', '')}\n{entry.get('prompt', '')}",
                 progress=progress,
+                enforce_required=not (entry.get("prompt_mode") == "replace"
+                                      and str(entry.get("prompt") or "").strip()),
             )
             self._record_scan(name, stats)
             return stats
@@ -704,7 +758,12 @@ class Collections:
                     if doc.error:
                         stats["errors"] += 1
                         continue
-                    chunks = chunk_text(doc.text, size=self.chunk_size)
+                    text = doc.text
+                    if self.redact_secrets:
+                        text, masked = mask_secrets(text)
+                        if masked:
+                            stats["secrets_masked"] = stats.get("secrets_masked", 0) + masked
+                    chunks = chunk_text(text, size=self.chunk_size)
                     if not chunks:
                         stats["empty"] += 1
                         manifest[path] = current[path]
@@ -798,6 +857,8 @@ class Collections:
         writer = ix.writer(timeout=_LOCK_TIMEOUT, delay=0.1)
         try:
             writer.delete_by_term("path", key)
+            if self.redact_secrets:
+                text = mask_secrets(text)[0]
             chunks = chunk_text(text, size=self.chunk_size) or [text]
             for n, chunk in enumerate(chunks):
                 writer.add_document(
@@ -833,12 +894,16 @@ class Collections:
         where: Optional[dict[str, Any]] = None,
         explicit: bool = False,
         return_fields: Optional[Iterable[str]] = None,
+        expansion_mode: str = "off",
+        expanded: Optional[list[dict[str, Any]]] = None,
     ) -> list[dict[str, Any]]:
         """Recherche plein texte ; ``where`` filtre les champs du schéma d'une collection.
 
         Sans ``query``, ``where`` seul suffit (résultats par date décroissante). Les collections
         sans les champs demandés sont ignorées, sauf si elles sont nommées explicitement
-        (``explicit``) : erreur.
+        (``explicit``) : erreur. ``expansion_mode`` (``off`` | ``synonyms`` | ``synonyms+prf``)
+        ajoute les synonymes du profil et de chaque collection (``synonyms``, ``query_bridge``) ;
+        les termes ajoutés sont ajoutés à ``expanded`` (``{collection, term, ...}``).
         """
         query = (query or "").strip()
         where = dict(where or {})
@@ -849,6 +914,7 @@ class Collections:
         for name in names:
             entry = self.get(name)
             fields = _fields(entry)
+            exp = self._expansion(entry, expansion_mode) if query else None
             missing = sorted(set(where) - {f.name for f in fields})
             if missing:
                 if explicit:
@@ -858,15 +924,18 @@ class Collections:
                     )
                 continue
             if _is_photos(entry):
-                scored.extend(self._search_photos(name, fields, query, where, tag_list, limit))
-                continue
-            if _is_veille(entry):
+                scored.extend(self._search_photos(name, fields, query, where, tag_list, limit,
+                                                  expansion=exp))
+            elif _is_veille(entry):
                 for item in self.veille(name).search(query, topics=tag_list, limit=limit,
-                                                     where=where):
+                                                     where=where, expansion=exp):
                     score = float(item.get("score") or 0.0)
                     scored.append((score, {"collection": name, "kind": "veille", **item}))
-                continue
-            scored.extend(self._search_files(name, query, tag_list, limit, fields, where))
+            else:
+                scored.extend(self._search_files(name, query, tag_list, limit, fields, where,
+                                                 expansion=exp))
+            if exp is not None and expanded is not None:
+                expanded.extend({"collection": name, **t} for t in exp.added)
         scored.sort(key=lambda s: s[0], reverse=True)
         results = [item for _score, item in scored[:limit]]
         wanted = set(return_fields or [])
@@ -876,9 +945,23 @@ class Collections:
                     item["fields"] = {k: v for k, v in item["fields"].items() if k in wanted}
         return results
 
+    def _expansion(self, entry: dict[str, Any], mode: str) -> Any:
+        """Synonymes d'une collection : fournis, profil, ``synonyms`` de la collection et
+        ``query_bridge`` (photos). ``None`` si l'expansion est coupée ou indisponible."""
+        from . import expansion
+
+        if mode == "off" or not expansion.available():
+            return None
+        mapping = expansion.load_dictionary(
+            self.base_dir.parent.parent, extra=entry.get("synonyms") or {},
+            bridge=str(entry.get("query_bridge") or ""))
+        exp = expansion.Expansion(mapping, mode=mode)
+        return exp if exp.enabled else None
+
     def _search_files(
         self, name: str, query: str, tag_list: list[str], limit: int,
         fields: Optional[list[PhotoField]] = None, where: Optional[dict[str, Any]] = None,
+        expansion: Any = None,
     ) -> list[tuple[float, dict[str, Any]]]:
         """Documents, notes et fiches ; ``where`` filtre les champs du schéma."""
         from whoosh.qparser import MultifieldParser, OrGroup
@@ -895,15 +978,19 @@ class Collections:
                 if f.type in ("text", "keywords") and prefix + f.name in ix.schema
             ]
             parser = MultifieldParser(searchable, ix.schema, group=OrGroup.factory(0.9))
-            parts.append(parser.parse(query))
-        for key, value in (where or {}).items():
-            parts.append(_field_filter(ix.schema, by_name[key], value))
-        if tag_list:
-            parts.append(Or([Term("tags", t) for t in tag_list]))
-        q = parts[0] if len(parts) == 1 else And(parts) if parts else Every()
+            parts.append(parser.parse(natural_query(query)))
         out: list[tuple[float, dict[str, Any]]] = []
         seen: set[str] = set()
         with ix.searcher() as searcher:
+            if parts and expansion is not None:
+                parts[0] = expansion.expand_query(
+                    parts[0], ix.schema, ["content", *[f for f in searchable if f != "content"]],
+                    searcher=searcher)
+            for key, value in (where or {}).items():
+                parts.append(_field_filter(ix.schema, by_name[key], value))
+            if tag_list:
+                parts.append(Or([Term("tags", t) for t in tag_list]))
+            q = parts[0] if len(parts) == 1 else And(parts) if parts else Every()
             kwargs: dict[str, Any] = {"limit": max(limit * 6, 30)}
             if not query:
                 kwargs.update(sortedby="mtime", reverse=True)
@@ -938,6 +1025,7 @@ class Collections:
         where: dict[str, Any],
         tag_list: list[str],
         limit: int,
+        expansion: Any = None,
     ) -> list[tuple[float, dict[str, Any]]]:
         from whoosh.qparser import MultifieldParser, OrGroup
         from whoosh.query import And, Every, Or, Term
@@ -952,15 +1040,18 @@ class Collections:
                 if f.type in ("text", "keywords") and prefix + f.name in ix.schema
             ]
             parser = MultifieldParser(searchable, ix.schema, group=OrGroup.factory(0.9))
-            parts.append(parser.parse(query))
-        for key, value in where.items():
-            parts.append(_field_filter(ix.schema, by_name[key], value))
-        keyword_fields = [prefix + f.name for f in fields if f.type == "keywords"]
-        if tag_list and keyword_fields:
-            parts.append(Or([Term(k, fold(t)) for k in keyword_fields for t in tag_list]))
-        q = parts[0] if len(parts) == 1 else And(parts) if parts else Every()
+            parts.append(parser.parse(natural_query(query)))
         out: list[tuple[float, dict[str, Any]]] = []
         with ix.searcher() as searcher:
+            if parts and expansion is not None:
+                parts[0] = expansion.expand_query(parts[0], ix.schema, searchable,
+                                                  searcher=searcher)
+            for key, value in where.items():
+                parts.append(_field_filter(ix.schema, by_name[key], value))
+            keyword_fields = [prefix + f.name for f in fields if f.type == "keywords"]
+            if tag_list and keyword_fields:
+                parts.append(Or([Term(k, fold(t)) for k in keyword_fields for t in tag_list]))
+            q = parts[0] if len(parts) == 1 else And(parts) if parts else Every()
             kwargs: dict[str, Any] = {"limit": limit}
             if not query:
                 kwargs.update(sortedby="mtime", reverse=True)
@@ -1118,6 +1209,9 @@ class Collections:
             failures = {p: v for p, v in photo_index.failures_of(self.base_dir / name).items()
                         if os.path.exists(p)}  # photo supprimée depuis : plus à signaler
             out["failure_count"] = len(failures)
+            out["quality"] = photo_index.quality(
+                self.base_dir / name, photo_index.fields_from_entry(entry),
+                f"{entry.get('prompt_mode', '')}\n{entry.get('prompt', '')}")
             out["failures"] = [
                 {"path": p, **(v if isinstance(v, dict) else {"error": str(v)})}
                 for p, v in sorted(failures.items())[:50]

@@ -311,61 +311,171 @@ def _parse(payload: Any) -> dict[str, Any] | None:
     return None
 
 
-def validate_values(payload: Any, fields: list[PhotoField]) -> tuple[dict[str, Any], list[str]]:
-    """Réponse du modèle → valeurs typées et liste des problèmes rencontrés.
+# -- contrat de schéma (SPEC v0.17, phase E) -------------------------------------------
 
-    Une réponse en texte libre (outil sans consigne, ex. légende moondream) est rangée dans le
-    premier champ texte dont le nom contient « description » (à défaut le premier champ texte) ;
-    les autres champs restent vides.
-    """
-    errors: list[str] = []
-    fields = filled_fields(fields)
-    data = _parse(payload)
-    if data is None:
-        return _free_text(str(payload or "").strip(), fields)
-    folded = {fold(k).replace(" ", "_"): v for k, v in data.items()}
-    if not any(f.name in data or f.name in folded for f in fields):
-        # objet sans aucun des champs (ex. {"caption": ...} d'un backend en consigne libre) :
-        # traité comme du texte libre, sans relire le JSON (sinon boucle sans fin).
-        text = next((str(data[k]) for k in ("description", "caption", "text", "answer")
-                     if data.get(k)), "")
-        return _free_text(text or json.dumps(data, ensure_ascii=False), fields)
-    values: dict[str, Any] = {}
-    for f in fields:
-        raw = data.get(f.name, folded.get(f.name))
-        if raw in (None, ""):
-            values[f.name] = _empty(f)
-            continue
-        if f.type == "choice":
-            lookup = {fold(v): v for v in f.values}
-            chosen = lookup.get(fold(raw if not isinstance(raw, list) else (raw or [""])[0]))
+try:
+    from whoosh_modern.schema_contract import FieldSpec, QualityReport
+except Exception:  # whoosh_modern absent : même interface, sans dépendance
+
+    @dataclass(frozen=True)
+    class FieldSpec:  # type: ignore[no-redef]
+        field: Any
+        coerce: Any = None
+        on_error: str = "null"
+        default: Any = None
+        keep_raw: Any = None
+        required: bool = True
+
+        def convert(self, value: Any) -> Any:
+            return value if self.coerce is None else self.coerce(value)
+
+    QualityReport = None  # type: ignore[assignment,misc]
+
+
+def undetermined_value(f: PhotoField) -> str:
+    """Valeur « indéterminé » (ou équivalent) de la liste d'un champ choix, ``""`` s'il n'y en a
+    pas."""
+    return next((v for v in f.values if fold(v) in UNDETERMINED), "")
+
+
+def _coerce(f: PhotoField) -> Any:
+    """Conversion d'une valeur brute pour le type du champ ; ``ValueError`` si elle ne convient
+    pas."""
+    if f.type == "choice":
+        lookup = {fold(v): v for v in f.values}
+
+        def choice(raw: Any) -> str:
+            value = raw if not isinstance(raw, list) else (raw or [""])[0]
+            chosen = lookup.get(fold(value))
             if chosen is None:
-                errors.append(f"{f.name} : valeur hors liste {raw!r}")
-                values[f.name] = ""
-            else:
-                values[f.name] = chosen
-        elif f.type == "keywords":
+                raise ValueError(f"valeur hors liste {raw!r}")
+            return chosen
+        return choice
+    if f.type == "keywords":
+        def keywords(raw: Any) -> list[str]:
             items = raw if isinstance(raw, list) else re.split(r"[,;\n]", str(raw))
             out: list[str] = []
             for item in items:
                 kw = fold(str(item)).strip("#").strip()
                 if kw and kw not in out:
                     out.append(kw)
-            values[f.name] = out[:30]
-        elif f.type == "number":
+            return out[:30]
+        return keywords
+    if f.type == "number":
+        def number(raw: Any) -> float:
             try:
-                values[f.name] = float(str(raw).replace(",", "."))
+                return float(str(raw).replace(",", "."))
             except ValueError:
-                errors.append(f"{f.name} : nombre attendu, reçu {raw!r}")
-                values[f.name] = None
-        elif f.type == "date":
-            values[f.name] = normalize_date(raw)
-            if not values[f.name]:
-                errors.append(f"{f.name} : date attendue (AAAA-MM-JJ), reçu {raw!r}")
-        else:
-            text = ", ".join(map(str, raw)) if isinstance(raw, list) else str(raw)
-            values[f.name] = text.strip()[:MAX_TEXT]
-    return values, errors
+                raise ValueError(f"nombre attendu, reçu {raw!r}") from None
+        return number
+    if f.type == "date":
+        def date(raw: Any) -> str:
+            out = normalize_date(raw)
+            if not out:
+                raise ValueError(f"date attendue (AAAA-MM-JJ), reçu {raw!r}")
+            return out
+        return date
+
+    def text(raw: Any) -> str:
+        return (", ".join(map(str, raw)) if isinstance(raw, list) else str(raw)).strip()[:MAX_TEXT]
+    return text
+
+
+def field_specs(fields: list[PhotoField]) -> dict[str, Any]:
+    """Schéma d'une collection traduit en ``FieldSpec`` de whoosh-ng : conversion par type,
+    ``required``, et pour un choix ``on_error="default"`` vers sa valeur « indéterminé » quand la
+    liste en a une (sinon la valeur reste vide)."""
+    specs: dict[str, Any] = {}
+    for f in filled_fields(fields):
+        fallback = undetermined_value(f) if f.type == "choice" else ""
+        specs[f.name] = FieldSpec(
+            field=f.type, coerce=_coerce(f), required=f.required,
+            on_error="default" if fallback else "null", default=fallback or None,
+        )
+    return specs
+
+
+@dataclass
+class ContractResult:
+    """Valeurs d'une réponse du modèle passées par le contrat du schéma.
+
+    ``corrections`` : valeurs hors liste remplacées par « indéterminé » (``{field, value}``) ;
+    ``missing`` : champs obligatoires vides ; ``invalid`` : réponse inexploitable ;
+    ``errors`` : messages lisibles (avertissements de l'indexation)."""
+
+    values: dict[str, Any]
+    errors: list[str] = field(default_factory=list)
+    corrections: list[dict[str, Any]] = field(default_factory=list)
+    missing: list[str] = field(default_factory=list)
+    invalid: bool = False
+    free_text: bool = False
+
+
+def apply_contract(data: dict[str, Any], fields: list[PhotoField],
+                   report: Any = None) -> ContractResult:
+    """Convertit ``data`` champ par champ avec :func:`field_specs`. Une valeur qui ne convient
+    pas suit ``on_error`` du champ (« indéterminé » ou vide) et est comptée dans ``report``
+    (``QualityReport`` de whoosh-ng) si donné."""
+    fields = filled_fields(fields)
+    specs = field_specs(fields)
+    folded = {fold(k).replace(" ", "_"): v for k, v in data.items()}
+    result = ContractResult(values={})
+    for f in fields:
+        spec = specs[f.name]
+        raw = data.get(f.name, folded.get(f.name))
+        if raw in (None, "", []):
+            result.values[f.name] = _empty(f)
+            if f.required:
+                result.missing.append(f.name)
+            continue
+        try:
+            result.values[f.name] = spec.convert(raw)
+        except (ValueError, TypeError) as exc:
+            if report is not None:
+                report.record(f.name, raw if isinstance(raw, (str, int, float)) else str(raw))
+            if spec.on_error == "default":
+                result.values[f.name] = spec.default
+                result.corrections.append({"field": f.name, "value": str(raw)[:80]})
+                result.errors.append(f"{f.name} : {exc}, remplacée par {spec.default!r}")
+            else:
+                result.values[f.name] = _empty(f)
+                result.errors.append(f"{f.name} : {exc}")
+                if f.required:
+                    result.missing.append(f.name)
+    return result
+
+
+def validate_photo(payload: Any, fields: list[PhotoField]) -> ContractResult:
+    """Réponse du modèle de vision → :class:`ContractResult`.
+
+    Une réponse en texte libre (outil sans consigne, ex. légende moondream) est rangée dans le
+    premier champ texte dont le nom contient « description » (à défaut le premier champ texte) ;
+    les autres champs restent vides (``free_text``)."""
+    fields = filled_fields(fields)
+    data = _parse(payload)
+    if data is None:
+        values, errors = _free_text(str(payload or "").strip(), fields)
+        return ContractResult(values, errors, invalid=not any(values.values()), free_text=True,
+                              missing=[f.name for f in fields
+                                       if f.required and values.get(f.name) in ("", None, [])])
+    folded = {fold(k).replace(" ", "_"): v for k, v in data.items()}
+    if not any(f.name in data or f.name in folded for f in fields):
+        # objet sans aucun des champs (ex. {"caption": ...} d'un backend en consigne libre) :
+        # traité comme du texte libre, sans relire le JSON (sinon boucle sans fin).
+        text = next((str(data[k]) for k in ("description", "caption", "text", "answer")
+                     if data.get(k)), "")
+        values, errors = _free_text(text or json.dumps(data, ensure_ascii=False), fields)
+        return ContractResult(values, errors, invalid=not any(values.values()), free_text=True,
+                              missing=[f.name for f in fields
+                                       if f.required and values.get(f.name) in ("", None, [])])
+    return apply_contract(data, fields)
+
+
+def validate_values(payload: Any, fields: list[PhotoField]) -> tuple[dict[str, Any], list[str]]:
+    """Réponse du modèle → valeurs typées et liste des problèmes rencontrés (voir
+    :func:`validate_photo`)."""
+    result = validate_photo(payload, fields)
+    return result.values, result.errors
 
 
 def _free_text(text: str, fields: list[PhotoField]) -> tuple[dict[str, Any], list[str]]:
@@ -393,8 +503,11 @@ def validate_record(data: Any, fields: list[PhotoField]) -> dict[str, Any]:
     known = {f.name for f in filled}
     unknown = sorted(k for k in data if fold(k).replace(" ", "_") not in known)
     problems = [f"champ(s) inconnu(s) : {', '.join(unknown)}"] if unknown else []
-    values, errors = validate_values(data, filled) if filled else ({}, [])
-    problems += errors
+    # Même contrat que les photos (FieldSpec), mais strict : l'agent peut corriger sa fiche, donc
+    # une valeur hors liste est une erreur, pas un « indéterminé ».
+    result = apply_contract(data, filled) if filled else ContractResult({})
+    problems += [e.split(", remplacée par")[0] for e in result.errors]
+    values = {**result.values, **{c["field"]: "" for c in result.corrections}}
     missing = [f.name for f in filled if f.required and values.get(f.name) in ("", None, [])]
     if missing:
         problems.append("obligatoire(s) : " + ", ".join(missing))
@@ -438,3 +551,26 @@ def record_problems(fields: list[PhotoField], values: dict[str, Any]) -> list[di
             elif f.values and folded not in {fold(v) for v in f.values}:
                 out.append({"field": f.name, "issue": "choice"})
     return out
+
+
+def parse_sensitive_rule(rule: Any) -> dict[str, set[str]]:
+    """Règle des images sensibles : ``"niveau: nsfw, sensuel; contenu: adulte"`` →
+    ``{champ: {valeurs repliées}}``."""
+    out: dict[str, set[str]] = {}
+    for part in str(rule or "").split(";"):
+        name, _, values = part.partition(":")
+        name = name.strip()
+        vals = {fold(v) for v in values.split(",") if v.strip()}
+        if name and vals:
+            out.setdefault(name, set()).update(vals)
+    return out
+
+
+def is_sensitive(values: dict[str, Any], rule: dict[str, set[str]]) -> bool:
+    """Vrai si l'une des valeurs de la fiche correspond à la règle (choix ou mots-clés)."""
+    for name, wanted in rule.items():
+        value = values.get(name)
+        items = value if isinstance(value, list) else [value]
+        if any(fold(str(v)) in wanted for v in items if v not in (None, "")):
+            return True
+    return False

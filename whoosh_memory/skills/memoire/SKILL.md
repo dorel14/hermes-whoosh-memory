@@ -40,8 +40,11 @@ Do not search for a general question that does not depend on the history.
      question. Search in the language the conversation was held in.
    - Filters: `platform="telegram"`, `author="david"` (ID or name), `since="2026-11-01"`,
      `until="2026-11-30"`, `this_chat=true` (this conversation only).
-   - No result: rephrase once with other words (synonyms, the term in another language), widen the
-     period, then say honestly that you cannot find it.
+   - Synonyms are searched for you (dictionaries of the plugin, the profile and the collection):
+     `expanded_terms` lists the words added. Do not rephrase with synonyms yourself, unless
+     `expanded_terms` shows the word you need is missing; `expand="off"` searches exact words only.
+   - No result: rephrase once with other words (missing synonym, the term in another language),
+     widen the period, then say honestly that you cannot find it.
 2. **Read**: a result is an excerpt. For the full context, `whoosh_open(id="...")`, then `offset` for
    the rest of a long document (`max_chars` up to 20000).
 3. **Answer** citing what you found (date, conversation); keep what comes from memory apart from what

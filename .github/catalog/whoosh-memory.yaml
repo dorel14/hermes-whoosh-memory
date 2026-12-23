@@ -16,6 +16,8 @@ platforms: [linux, macos]
 capabilities:
   provides_tools:
   - whoosh_search
+  - whoosh_feedback
+  - whoosh_recall
   - whoosh_open
   - whoosh_add
   - whoosh_forget

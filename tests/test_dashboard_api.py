@@ -387,3 +387,47 @@ def test_collection_preview_test_and_redescribe(client, monkeypatch):
         time.sleep(0.05)
     _wait(client, "vacances")
     assert calls[-1] == neige["path"] and len(calls) == before + 1
+
+
+def test_recall_test_endpoint(client):
+    api = "/api/plugins/whoosh-memory/recall/test"
+    assert client.post(api, json={"query": ""}).status_code == 400
+    out = client.post(api, json={"query": "rendez-vous chez le médecin"}).json()
+    assert out["mode"] == "blocks" and "memory" in out["weights"]
+    assert isinstance(out["unified"]["lines"], list) and "block" in out
+    assert any(t["term"] for t in out["expanded_terms"])  # médecin → docteur, toubib
+
+
+def test_work_notes_endpoint(client):
+    log = client.home / "whoosh-memory" / "notes.jsonl"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text(
+        '{"type": "note", "session": "s", "n": 1, "id": "explicit:a", "source": "memory", '
+        '"quote": "q", "at": 1}\n{"type": "verdict", "session": "s", "n": 1, "verdict": "used"}\n',
+        encoding="utf-8")
+    out = client.get("/api/plugins/whoosh-memory/notes").json()
+    assert out["notes"][0]["verdict"] == "used" and out["verdicts"] == {"used": 1}
+
+
+def test_preview_marks_sensitive_photos(client, monkeypatch):
+    def fake_describer(config, home, entry):
+        def describe(path, fields):
+            return {"niveau": "nsfw" if "neige" in path else "commun"}, "fake"
+        return describe, []
+
+    _c, _cfg, photo_jobs, _i = client.module._engine()
+    monkeypatch.setattr(photo_jobs, "make_describer", fake_describer)
+    api = "/api/plugins/whoosh-memory/collections"
+    folder = client.home / "photos" / "lina"
+    client.post(api, json={"name": "perso", "description": "Photos", "kind": "photos",
+                           "paths": [str(folder)], "schema": {"fields": [
+                               {"name": "niveau", "type": "choice",
+                                "values": ["commun", "nsfw", "indéterminé"]}]}})
+    client.post(f"{api}/perso/index", json={})
+    _wait(client, "perso")
+    out = client.get(f"{api}/perso/preview").json()
+    assert out["sensitive_display"] == "blur"
+    assert {i["title"]: i["sensitive"] for i in out["items"]} == {"neige.jpg": True,
+                                                                 "plage.jpg": False}
+    tested = client.post(f"{api}/perso/test", json={"path": str(folder / "neige.jpg")}).json()
+    assert tested["sensitive"] is True

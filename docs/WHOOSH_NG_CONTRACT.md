@@ -70,3 +70,40 @@ inchangé en 7.0.1. `BatchIndexWriter` sera reconsidéré pour le rattrapage des
 `whoosh.support.pyparsing`, `whoosh.support.bitvector`, `whoosh.automata.reg`, anciens modules
 `filedb` : aucun n'est importé par le plugin (vérifié par `grep`). `whoosh.support.charset`
 (`accent_map`) existe toujours en 7.0.1.
+
+## Expansion de requête (SPEC v0.17, phase B)
+
+Module : `whoosh_memory/expansion.py`. API de `whoosh_modern.query_expansion` (vérifiée en 7.2.0) :
+
+- `BaseExpander.expand(terms, *, searcher=None, fieldname=None) -> list[ExpandedTerm]` : ne renvoie
+  que les termes ajoutés, poids dans `(0, 1]`.
+- `ExpandedTerm(term, weight, source, original)`.
+- `PseudoRelevanceFeedbackExpander(top_docs=10, max_terms=5, weight=0.5)` : lance
+  `searcher.search(Or(terms), limit=top_docs)` **sans filtre**. Le plugin lui passe un searcher
+  enveloppé qui ajoute le filtre de visibilité de la requête : un document caché ne fournit jamais
+  de terme.
+- `MultiSourceExpander(expanders)` : fusion synonymes + PRF (poids le plus haut gardé).
+
+Écarts avec la spec :
+
+- `DictionaryExpander` n'est pas utilisé : il cherche chaque terme tel quel, sans passer par
+  l'analyseur du champ (racines, accents) et sans clé de plusieurs mots. Le plugin a son propre
+  `BaseExpander` (`_Compiled`), qui compile le dictionnaire avec l'analyseur du champ cherché.
+- `QueryExpander` n'est pas utilisé : il n'ajoute les termes que dans un champ. Le plugin ajoute
+  `Term(champ, terme, boost=poids)` dans chaque champ cherché (`MultifieldParser`), autour de la
+  requête d'origine : `Or([requête, termes ajoutés])`.
+
+## Rappel unifié (SPEC v0.17, phase C)
+
+`MultiIndexSearcher` et `SearchHub` (`whoosh_modern.searching`) **ne sont pas utilisés** pour le
+rappel unifié (piste 2 de la spec, section 3.3) :
+
+- `MultiIndexSearcher.search` envoie la même requête à chaque cible (`_search_one`), sans filtre
+  propre à chaque index. Une cible enveloppée pourrait ajouter le filtre de visibilité, mais pas le
+  reste du traitement de chaque source : conversation en cours exclue, messages d'autres agents,
+  poids des archives, fraîcheur de la veille, synonymes de chaque collection, collections privées.
+- Le plugin cherche donc chaque source avec son code existant, puis fusionne avec **la formule de
+  `MultiIndexSearcher._fuse`** en mode `rrf` : `poids / (rrf_k + rang + 1)`, `rrf_k = 60`, égalités
+  départagées par nom de source puis rang. La fusion ne voit que des résultats déjà filtrés.
+- L'explication (`explain`) est celle de la fusion (source, rang dans la source, poids, score
+  fusionné, score dans la source), pas le détail BM25 de `Searcher.explain`.

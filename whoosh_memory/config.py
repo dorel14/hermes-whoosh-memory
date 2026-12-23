@@ -39,7 +39,16 @@ DEFAULTS: Dict[str, Any] = {
     "prefetch_current_session": False,  # ne pas réinjecter la conversation en cours
     "prefetch_bot_turns": False,  # messages d'autres agents (groupes) : pas de rappel automatique
     "recall_indicator": True,  # ligne « 🧠 whoosh-memory — recalled N memories » dans le chat
-    "templates_shared": False,  # modèles de schéma communs à tous les profils (sur option)
+    "templates_shared": False,
+    "photos_sensitive_display": "blur",  # blur | hide | show (dashboard)
+    "photos_sensitive_rule": "niveau: nsfw",
+    "work_notes": False,  # notes en cours de travail (façon Hindsight Thoughts)
+    "work_notes_per_turn": 2,
+    "recall_dates": True,
+    "redact_secrets": True,
+    "recall_mode": "blocks",  # blocks | unified (SPEC v0.17 C)
+    "recall_weights": "memory: 2, veille: 1, collections: 1",
+    "query_expansion": "synonyms",  # off | synonyms | synonyms+prf (SPEC v0.17 B)  # modèles de schéma communs à tous les profils (sur option)
     # --- Hybrid search (Phase 2; BM25-only is the MVP fallback) ---
     "hybrid_enabled": "auto",
     "hybrid_method": "rrf",

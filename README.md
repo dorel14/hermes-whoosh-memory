@@ -225,6 +225,82 @@ acceptée. `filename` et `path` sont remplis par le plugin.
 - Le schéma de l'index est déduit avec `SchemaDiscovery` de whoosh-ng quand il est disponible (options de
   champ natives à partir de whoosh-ng 5.5), sinon construit directement.
 
+### Synonymes dans les recherches (expansion de requête)
+
+Réglage `query_expansion` (page Mémoire de Hermes) : `synonyms` (défaut), `synonyms+prf`, `off`.
+
+- Une recherche trouve aussi les **synonymes** des mots de la requête, avec un poids de 0,5 : un mot
+  d'origine passe toujours avant un synonyme. Les outils renvoient `expanded_terms` (mots ajoutés) ;
+  paramètre `expand="off"` pour chercher les mots exacts.
+- Dictionnaires, du plus général au plus précis :
+  1. fournis : `whoosh_memory/data/synonyms/fr.yaml` et `en.yaml` (quasi-synonymes courants) ;
+  2. du profil : `<profil>/whoosh-memory/synonyms.yaml` (remplace une entrée fournie) ;
+  3. de la collection : champ « Synonymes » du formulaire, ou `synonyms` dans `whoosh_collections`
+     (s'ajoute à l'entrée).
+- Format : `mot: [syn1, syn2]` (YAML) ou, dans le formulaire, `mot: syn1, syn2` par ligne. Sens unique.
+  Une clé de plusieurs mots (`cheveux foncés: [noirs, bruns]`) ne s'applique que si tous ses mots
+  sont dans la requête.
+- **Pont français → anglais** pour les photos : case « Chercher aussi en anglais »
+  (`query_bridge: fr-en`), dictionnaire `fr-en.yaml` d'environ 750 mots (vêtements, couleurs,
+  cadrages, lieux, objets) : « robe rouge » trouve une légende « red dress ».
+- `synonyms+prf` ajoute aussi des mots des meilleurs résultats (retour de pertinence), **seulement
+  dans les outils** ; ces résultats passent par les mêmes filtres de visibilité que la requête.
+- Le rappel automatique utilise les synonymes, jamais le PRF.
+
+### Notes en cours de travail (façon Hindsight Thoughts)
+
+Réglage `work_notes` (désactivé par défaut) et `work_notes_per_turn` (2).
+
+- Le rappel automatique ne cherche qu'au message de l'utilisateur. Avec les notes, la mémoire suit
+  aussi **le travail de l'agent** : à chaque nouvelle demande, puis toutes les 5 actions ou après
+  un outil en échec, une recherche tourne **en arrière-plan** (rappel unifié : mêmes filtres de
+  visibilité, collections privées, synonymes ; sans la conversation en cours).
+- Un souvenir n'est envoyé que s'il partage au moins deux mots significatifs avec le travail,
+  s'il est en tête de sa source, s'il n'est pas déjà dans le bloc du rappel ni déjà envoyé, et s'il
+  n'a pas été déclaré périmé. **Aucun appel à un modèle.**
+- La note est ajoutée au **résultat de l'outil suivant** (hook `transform_tool_result` de Hermes),
+  ou au prochain rappel si le tour est fini : `[whoosh note #1] From memory (memory, id …): « … »`,
+  avec la phrase la plus proche citée.
+- L'agent répond `note #1: used | known | clear | outdated`. `used` et `outdated` ajustent le
+  score de confiance du souvenir (`whoosh_feedback`) ; une note périmée n'est plus renvoyée dans
+  la session.
+- Dashboard, écran d'état : panneau **Notes en cours de travail** (notes, sources, verdicts).
+  Journal : `whoosh-memory/notes.jsonl`.
+
+### Dates, secrets et confiance
+
+- **Dates dans les recherches** (`recall_dates`, activé) : « hier », « la semaine dernière », « ce
+  mois-ci », « il y a 3 jours » (et en anglais). Le rappel automatique et `whoosh_search` (sans
+  `since` / `until`) cherchent d'abord dans cette période, puis partout si rien n'y est trouvé ;
+  `whoosh_search` renvoie alors `period`.
+- **Secrets masqués** (`redact_secrets`, activé) : clés d'API (OpenAI, Anthropic, AWS, GitHub,
+  GitLab, Google, Slack, Telegram), JWT, en-têtes `Bearer`, identifiants dans une URL, clés privées
+  et `password=` / `API_KEY:` des **documents des collections** sont remplacés par
+  `[secret masqué]` avant l'indexation (`secrets_masked` dans le bilan). Hermes masque déjà les
+  conversations, les arguments d'outils et MEMORY.md avant de les transmettre au plugin.
+- **Confiance** : `whoosh_feedback(id, verdict)` avec `helpful` (+0,05), `unhelpful` (−0,10) ou
+  `outdated` (−0,25). Le poids d'un souvenir, borné entre 0,3 et 1,5, multiplie son score dans
+  le rappel et dans `whoosh_search`. Fichier `whoosh-memory/feedback.json` du profil.
+
+### Rappel unifié
+
+Réglage `recall_mode` (page Mémoire de Hermes) : `blocks` (défaut, comportement d'avant) ou
+`unified`.
+
+- `blocks` : un bloc par source (souvenirs, veille, collections `recall`), chacun avec son budget.
+- `unified` : chaque source est cherchée avec ses propres filtres (visibilité, collections privées,
+  conversation en cours exclue), puis les résultats sont **fusionnés et classés ensemble** (RRF
+  pondéré, comme `MultiIndexSearcher` de whoosh-ng) dans **un seul bloc** au budget
+  `prefetch_max_chars`. Chaque ligne dit sa source : `[memory]`, `[research: <collection>]`,
+  `[<collection>]`.
+- `recall_weights` : `memory: 2, veille: 1, collections: 1` par défaut ; on peut aussi donner le nom
+  d'une collection (`faq: 3`), et `0` retire une source.
+- Outil `whoosh_recall(query, sources?, limit?, explain?)` : la même recherche à la demande
+  (visible en mode `unified`) ; `explain=true` ajoute rang, poids et scores.
+- Onglet Whoosh Memory, écran d'état : panneau **Tester le rappel**. Il montre le bloc qui serait
+  injecté et le classement unifié ligne par ligne, vu d'une session locale.
+- Surcoût mesuré : ≈ 20 ms par tour (`docs/PERF.md`).
+
 ### Contrôler le contenu d'une collection (aperçu)
 
 Bouton **Aperçu** de chaque collection (Webapp, Desktop) : ce que l'index contient vraiment, pour tous
@@ -238,9 +314,23 @@ les types.
 - Photos : vignette, modèle qui l'a décrite, **réponse brute du modèle** (conservée à partir de 0.19 ;
   « Redécrire » pour les photos plus anciennes), photos dont la description a échoué avec l'erreur,
   **test de la consigne et du schéma sur une image** sans rien indexer.
+- **Images sensibles** : réglage `photos_sensitive_display` (onglet Whoosh Memory) — `blur` (défaut :
+  floutées, un clic les montre), `hide` (pas affichées, vignette jamais téléchargée) ou `show`.
+  Une image est sensible si ses valeurs correspondent à `photos_sensitive_rule` (défaut
+  `niveau: nsfw` ; ex. `niveau: nsfw, sensuel; mots_cles: adulte`). S'applique à l'aperçu et au
+  test de description ; le navigateur de dossiers montre des images pas encore décrites, donc non
+  classées.
 - Côté agent : `whoosh_collections(action="check", name=...)` donne le même bilan, en abrégé.
 - Routes : `GET /collections/{name}/preview`, `GET /collections/{name}/item`,
   `POST /collections/{name}/test`, `POST /collections/{name}/redescribe`.
+
+- **Contrat du schéma** (photos) : chaque réponse du modèle est validée avant l'indexation, avec
+  les `FieldSpec` de whoosh-ng. Une valeur hors liste devient « indéterminé » (fiche **corrigée**) ;
+  une réponse inexploitable ou sans champ obligatoire n'est pas indexée, est réessayée 3 fois puis
+  **écartée**. L'aperçu montre le **rapport de qualité** (valides, corrigées, écartées, à
+  réessayer), les valeurs inconnues fréquentes (un clic les ajoute aux choix) et les photos
+  décrites avec un ancien schéma. Les fiches remplies par l'agent restent strictes : une valeur
+  hors liste est refusée avec la liste attendue. Réglages conseillés du backend : `docs/VISION.md`.
 
 ### Schéma de champs pour chaque type, et collections de fiches
 

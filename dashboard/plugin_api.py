@@ -198,6 +198,7 @@ def _collections():
         allowed_roots=_roots(config),
         max_file_mb=float(config.get("collections_max_file_mb", 20)),
         max_files=int(config.get("collections_max_files", 20000)),
+        redact_secrets=bool(config.get("redact_secrets", True)),
     ), config
 
 
@@ -647,6 +648,8 @@ def create_collection(body: dict = Body(...)) -> dict[str, Any]:
             prompt_mode=str(body.get("prompt_mode") or "complete"),
             kind=kind,
             settings=body.get("settings") if kind == "veille" else None,
+            synonyms=body.get("synonyms"),
+            query_bridge=str(body.get("query_bridge") or ""),
         )
     except collections_mod.CollectionError as exc:
         raise _error(exc) from exc
@@ -670,6 +673,8 @@ def update_collection(name: str, body: dict = Body(...)) -> dict[str, Any]:
             prompt=body.get("prompt"),
             prompt_mode=body.get("prompt_mode"),
             settings=body.get("settings"),
+            synonyms=body.get("synonyms"),
+            query_bridge=body.get("query_bridge"),
         )
     except collections_mod.CollectionError as exc:
         raise _error(exc) from exc
@@ -748,6 +753,22 @@ def _collection_or_404(name: str):
     return colls, config, entry, collections_mod
 
 
+def _mark_sensitive(out: dict[str, Any], config: dict[str, Any],
+                   entry: dict[str, Any]) -> dict[str, Any]:
+    """Photos : ``sensitive`` sur chaque élément selon ``photos_sensitive_rule``, et le mode
+    d'affichage (``blur`` | ``hide`` | ``show``). En ``hide``, la page ne télécharge pas la
+    vignette d'une image sensible."""
+    mode = str(config.get("photos_sensitive_display", "blur")).strip().lower()
+    out["sensitive_display"] = mode if mode in ("blur", "hide", "show") else "blur"
+    if entry.get("kind") != "photos":
+        return out
+    schema_mod = importlib.import_module(f"{_PKG}.photo_schema")
+    rule = schema_mod.parse_sensitive_rule(config.get("photos_sensitive_rule", "niveau: nsfw"))
+    for item in out.get("items", []):
+        item["sensitive"] = schema_mod.is_sensitive(item.get("values") or {}, rule)
+    return out
+
+
 @router.get("/collections/{name}/preview")
 def preview_collection(
     name: str,
@@ -759,10 +780,11 @@ def preview_collection(
     query: str = Query(""),
 ) -> dict[str, Any]:
     """Éléments réellement indexés, écarts avec le schéma, répartition des valeurs, échecs."""
-    colls, _config, _entry, collections_mod = _collection_or_404(name)
+    colls, config, entry, collections_mod = _collection_or_404(name)
     try:
-        return colls.preview(name, offset=offset, limit=limit, problems_only=problems,
-                             field=field, value=value, query=query)
+        out = colls.preview(name, offset=offset, limit=limit, problems_only=problems,
+                            field=field, value=value, query=query)
+        return _mark_sensitive(out, config, entry)
     except collections_mod.CollectionError as exc:
         raise _error(exc) from exc
 
@@ -796,7 +818,11 @@ def test_description(name: str, body: dict = Body(...)) -> dict[str, Any]:
     except Exception as exc:
         raise _http(502, f"le modèle de vision a échoué : {exc}") from exc
     values, problems = schema_mod.validate_values(raw, fields)
+    rule = schema_mod.parse_sensitive_rule(config.get("photos_sensitive_rule", "niveau: nsfw"))
+    mode = str(config.get("photos_sensitive_display", "blur")).strip().lower()
     return {
+        "sensitive": schema_mod.is_sensitive(values, rule),
+        "sensitive_display": mode if mode in ("blur", "hide", "show") else "blur",
         "path": str(file), "model": model,
         "elapsed_ms": round((time.perf_counter() - start) * 1000),
         "raw": photo_index._raw_text(raw), "values": values,
@@ -818,3 +844,46 @@ def redescribe_photo(name: str, body: dict = Body(...)) -> dict[str, Any]:
         raise _error(exc) from exc
     out = index_collection(name, {})
     return {**out, "forgotten": known}
+
+
+# -- Tester le rappel (SPEC v0.17, phase C) --
+
+
+@router.post("/recall/test")
+def recall_test(body: dict = Body(...)) -> dict[str, Any]:
+    """Ce que le rappel automatique injecterait pour une requête, vu d'une session locale
+    (admin : tous les souvenirs), et le classement unifié détaillé de chaque ligne."""
+    query = str(body.get("query") or "").strip()
+    if not query:
+        raise _http(400, "query est obligatoire")
+    provider = _provider()
+    provider.initialize("dashboard-recall-test", hermes_home=str(_home()), platform="desktop",
+                        agent_context="subagent")  # lecture seule : aucune écriture
+    try:
+        block = provider.prefetch(query, session_id="dashboard-recall-test")
+        unified = provider.recall(query, session_id="dashboard-recall-test")
+        return {
+            "mode": provider._recall_mode(),
+            "block": block,
+            "unified": unified,
+            "weights": provider._recall_weights(),
+            "expanded_terms": provider._last_memory_expansion,
+        }
+    finally:
+        provider.shutdown()
+
+
+# -- Notes en cours de travail --
+
+
+@router.get("/notes")
+def work_notes(limit: int = Query(100, ge=1, le=500)) -> dict[str, Any]:
+    """Dernières notes envoyées pendant le travail des agents, avec le verdict de l'agent."""
+    notes_mod = importlib.import_module(f"{_PKG}.notes")
+    items = notes_mod.read_log(_home() / "whoosh-memory" / "notes.jsonl", limit=limit)
+    counts: dict[str, int] = {}
+    for item in items:
+        key = item.get("verdict") or "none"
+        counts[key] = counts.get(key, 0) + 1
+    return {"enabled": bool(_config().get("work_notes", False)), "notes": items,
+            "verdicts": counts}
