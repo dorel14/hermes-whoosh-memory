@@ -1122,13 +1122,72 @@ function createWhooshMemoryUI(env) {
       onChange: function (e) { props.onChange(e.target.value); } });
   }
 
+  // Outil MCP : liste des outils réellement proposés par le serveur choisi.
+  function McpToolPicker(props) {
+    var f = props.field, v = props.value === undefined || props.value === null ? f.default : props.value;
+    var vals = props.values || {};
+    var _t = useState(null), tools = _t[0], setTools = _t[1];
+    var _e = useState(""), err = _e[0], setErr = _e[1];
+    var _b = useState(false), busy = _b[0], setBusy = _b[1];
+    var _m = useState(false), manual = _m[0], setManual = _m[1];
+    var key = [vals.vision_mcp_server, vals.vision_mcp_url, vals.vision_mcp_transport].join("|");
+    function load() {
+      setBusy(true); setErr("");
+      api("/vision/mcp/tools", "POST", { values: {
+        vision_mcp_server: vals.vision_mcp_server, vision_mcp_url: vals.vision_mcp_url,
+        vision_mcp_transport: vals.vision_mcp_transport, vision_mcp_headers: vals.vision_mcp_headers } })
+        .then(function (r) { setTools(r.tools || []); setErr(r.error || ""); })
+        .catch(function (e) { setTools([]); setErr(errText(e)); })
+        .then(function () { setBusy(false); });
+    }
+    useEffect(function () {
+      var timer = setTimeout(load, 400);  // pas un appel par lettre tapée dans l'URL
+      return function () { clearTimeout(timer); };
+    }, [key]);
+    var list = tools || [];
+    var chosen = list.filter(function (t) { return t.name === v; })[0];
+    var control;
+    if (list.length && !manual) {
+      var names = list.map(function (t) { return t.name; });
+      if (v && names.indexOf(v) < 0) names.unshift(v);  // valeur enregistrée absente du serveur
+      control = h("div", { className: "flex items-center gap-2" },
+        h("select", { className: inputCls, value: v || "", "aria-label": f.label || f.key,
+          onChange: function (e) { props.onChange(e.target.value); } },
+          names.map(function (n) {
+            var t = list.filter(function (x) { return x.name === n; })[0];
+            return h("option", { key: n, value: n, title: t ? t.description : "" },
+              t ? n + (t.description ? " — " + t.description.slice(0, 60) : "") : T("{0} (absent du serveur)", n));
+          })),
+        h(Btn, { onClick: load, disabled: busy, help: T("Relire la liste des outils du serveur.") }, busy ? "…" : "↻"),
+        h(Btn, { onClick: function () { setManual(true); }, help: T("Saisir le nom de l'outil à la main.") }, T("Saisir")));
+    } else {
+      control = h("div", { className: "flex items-center gap-2" },
+        h("input", { className: inputCls, value: v || "", "aria-label": f.label || f.key,
+          onChange: function (e) { props.onChange(e.target.value); } }),
+        h(Btn, { onClick: function () { setManual(false); load(); }, disabled: busy,
+          help: T("Lister les outils du serveur MCP choisi.") }, busy ? T("Lecture…") : T("Lister les outils")));
+    }
+    var hint = err ? T("Outils indisponibles : {0}", err)
+      : busy && !tools ? T("Lecture des outils du serveur…")
+      : chosen ? T("Paramètres : {0}", chosen.params.map(function (p) {
+          return p.name + (p.type ? " (" + p.type + ")" : "") + (p.required ? " *" : "");
+        }).join(", ") || "—") + (chosen.image_arg_guess ? " · " + T("argument image détecté : {0}", chosen.image_arg_guess) : "")
+      : tools && !list.length ? T("Le serveur ne propose aucun outil.") : null;
+    return { control: control, hint: hint };
+  }
+
   function SettingField(props) {
     var f = props.field, v = props.value;
     var hint = null;
     if (f.secret) hint = props.secretSet ? T("défini (laisser vide pour le garder)") : T("non défini");
     if (f.key === "vision_mcp_server") hint = serverHint(f, v === undefined || v === null ? f.default : v);
+    var control = null;
+    if (f.key === "vision_mcp_tool") {
+      var picked = McpToolPicker(props);
+      control = picked.control; hint = picked.hint;
+    }
     var row = { label: f.label || f.key, help: f.description || (f.secret ? HELP.secret : null), hint: hint,
-      wide: !!f.multiline, control: settingControl(f, v, props) };
+      wide: !!f.multiline, control: control || settingControl(f, v, props) };
     if (env.SettingRow) return h(env.SettingRow, row);
     return h(Field, { label: row.label, help: row.help, hint: row.hint }, row.control);
   }
@@ -1183,6 +1242,7 @@ function createWhooshMemoryUI(env) {
           return h(SettingField, {
             key: f.key, field: f,
             value: f.secret ? secrets[f.key] : values[f.key],
+            values: values,
             secretSet: !!data.secrets[f.key],
             onChange: function (v) {
               if (f.secret) { var s2 = Object.assign({}, secrets); s2[f.key] = v; setSecrets(s2); }

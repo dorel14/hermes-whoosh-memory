@@ -390,5 +390,17 @@ var WM_EN = {
   "Image masquée": "Image hidden",
   "Image sensible : cliquer pour l'afficher": "Sensitive image: click to show",
   "Afficher": "Show",
+  "{0} (absent du serveur)": "{0} (not on the server)",
+  "Relire la liste des outils du serveur.": "Reload the server's tool list.",
+  "Saisir le nom de l'outil à la main.": "Type the tool name by hand.",
+  "Saisir": "Type",
+  "Lister les outils du serveur MCP choisi.": "List the tools of the chosen MCP server.",
+  "Lecture…": "Reading…",
+  "Lister les outils": "List tools",
+  "Outils indisponibles : {0}": "Tools unavailable: {0}",
+  "Lecture des outils du serveur…": "Reading the server's tools…",
+  "Paramètres : {0}": "Parameters: {0}",
+  "argument image détecté : {0}": "image argument detected: {0}",
+  "Le serveur ne propose aucun outil.": "The server offers no tools.",
   "· v{0} installée : redémarre Hermes pour l'utiliser": "\u00b7 v{0} installed: restart Hermes to use it"
 };

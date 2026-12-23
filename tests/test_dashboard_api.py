@@ -433,6 +433,34 @@ def test_preview_marks_sensitive_photos(client, monkeypatch):
     assert tested["sensitive"] is True
 
 
+def test_vision_mcp_tools_lists_server_tools(client, monkeypatch):
+    import importlib
+
+    vision = importlib.import_module(f"{client.module._PKG}.vision")
+    seen = {}
+
+    class Fake:
+        def list_tools(self):
+            return [{"name": "caption_image", "description": "Légende", "params": [
+                {"name": "image", "type": "string", "required": True}],
+                "image_arg_guess": "image"}]
+
+    def build(config, home):
+        seen.update(config)
+        if config.get("vision_mcp_server") == "down":
+            raise vision.VisionError("connexion refusée")
+        return Fake()
+
+    monkeypatch.setattr(vision, "build_backend", build)
+    api = "/api/plugins/whoosh-memory/vision/mcp/tools"
+    out = client.post(api, json={"values": {"vision_mcp_server": "vision",
+                                            "vision_backend": "openai"}}).json()
+    assert [t["name"] for t in out["tools"]] == ["caption_image"]
+    assert seen["vision_backend"] == "mcp" and seen["vision_mcp_server"] == "vision"
+    down = client.post(api, json={"values": {"vision_mcp_server": "down"}}).json()
+    assert down["tools"] == [] and "connexion refusée" in down["error"]
+
+
 def test_status_shows_versions(client):
     versions = client.get("/api/plugins/whoosh-memory/status").json()["versions"]
     assert versions["plugin"] and versions["installed"] == versions["plugin"]

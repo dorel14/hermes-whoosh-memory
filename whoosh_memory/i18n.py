@@ -366,6 +366,7 @@ EN: dict[str, str] = {
     "query est obligatoire": "query is required",
     "image protégée par Hermes": "image protected by Hermes",
     "chemin protégé par Hermes : {0} ({1})": "path protected by Hermes: {0} ({1})",
+    "serveur MCP injoignable : {0}": "MCP server unreachable: {0}",
     "image introuvable": "image not found",
     "lecture impossible : {0}": "cannot read: {0}",
     "chemin hors des racines autorisées (réglage collections_allowed_roots)": "path outside the "
