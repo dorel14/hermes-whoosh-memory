@@ -887,3 +887,27 @@ def work_notes(limit: int = Query(100, ge=1, le=500)) -> dict[str, Any]:
         counts[key] = counts.get(key, 0) + 1
     return {"enabled": bool(_config().get("work_notes", False)), "notes": items,
             "verdicts": counts}
+
+
+# -- Outils d'un serveur MCP de vision (liste déroulante des réglages) --
+
+_MCP_KEYS = ("vision_mcp_server", "vision_mcp_url", "vision_mcp_transport", "vision_mcp_headers")
+
+
+@router.post("/vision/mcp/tools")
+def vision_mcp_tools(body: dict = Body(default={})) -> dict[str, Any]:
+    """Outils du serveur MCP choisi dans le formulaire (valeurs pas encore enregistrées
+    comprises) : nom, description, paramètres, argument image deviné. Le jeton reste celui
+    enregistré dans Hermes."""
+    _engine()
+    vision = importlib.import_module(f"{_PKG}.vision")
+    overrides = {k: v for k, v in (body.get("values") or {}).items() if k in _MCP_KEYS}
+    config = {**_config(), **overrides, "vision_backend": "mcp"}
+    try:
+        backend = vision.build_backend(config, _home())
+        tools = backend.list_tools()
+    except vision.VisionError as exc:
+        return {"tools": [], "error": _t(str(exc))}
+    except Exception as exc:  # serveur injoignable, délai dépassé…
+        return {"tools": [], "error": _t(f"serveur MCP injoignable : {exc}")}
+    return {"tools": tools}
