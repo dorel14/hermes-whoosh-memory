@@ -75,6 +75,24 @@ SENSITIVE_PATTERNS = (
     "auth.json", "credentials*", "*.kdbx", "*secret*", ".netrc", ".pgpass",
 )
 _LOCK_TIMEOUT = 10.0
+
+
+def hermes_read_block(path: str) -> Optional[str]:
+    """Raison pour laquelle Hermes interdit de lire ``path`` (fichiers d'identifiants du home et
+    des profils : ``auth.json``, ``mcp-tokens/``, ``webhook_subscriptions.json``…, ``.env``,
+    fichiers système), via ``agent.file_safety.get_read_block_error`` ; ``None`` si la lecture
+    est permise.
+
+    Hors de Hermes (module absent : tests, outil autonome), seuls :data:`SENSITIVE_PATTERNS`
+    s'appliquent. Si la vérification échoue, le fichier est considéré comme bloqué."""
+    try:
+        from agent.file_safety import get_read_block_error
+    except ImportError:
+        return None
+    try:
+        return get_read_block_error(str(path))
+    except Exception as exc:
+        return f"vérification de Hermes impossible ({exc})"
 _TAG_RE = re.compile(r"<[^>]+>")
 
 
@@ -312,6 +330,9 @@ class Collections:
             )
         if not path.exists():
             raise CollectionError(f"chemin introuvable : {path}")
+        blocked = hermes_read_block(str(path))
+        if blocked:
+            raise CollectionError(f"chemin protégé par Hermes : {path} ({blocked})")
         return str(path)
 
     # -- cycle de vie --
@@ -588,6 +609,8 @@ class Collections:
                     continue
                 if st.st_size > self.max_bytes or not real.is_file():
                     continue
+                if hermes_read_block(str(real)):
+                    continue  # identifiants de Hermes : jamais indexés (retirés s'ils l'étaient)
                 count += 1
                 if count > self.max_files:
                     logger.warning("whoosh-memory: scan tronqué à %d fichiers", self.max_files)

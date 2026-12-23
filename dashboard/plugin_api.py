@@ -509,6 +509,8 @@ def _thumb_file(path: str) -> Path:
     file = _resolve(path, _roots(_config()))
     if file.suffix.lower() not in photo_index.PHOTO_EXTENSIONS or not file.is_file():
         raise _http(404, "image introuvable")
+    if sys.modules[f"{_PKG}.collections"].hermes_read_block(str(file)):
+        raise _http(403, "image protégée par Hermes")
     return file
 
 
