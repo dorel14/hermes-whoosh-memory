@@ -30,6 +30,7 @@ import importlib
 import importlib.util
 import logging
 import os
+import re
 import sys
 import threading
 import time
@@ -280,6 +281,28 @@ def status() -> dict[str, Any]:
         "codemode": _localized_codemode(_codemode_status()),
         "memory": _memory_detail(),
         "dependencies": _dependencies(),
+        "versions": _versions(),
+    }
+
+
+def _versions() -> dict[str, Any]:
+    """Version du plugin chargée par ce processus et version des fichiers installés : si elles
+    diffèrent, le plugin a été mis à jour sans redémarrer Hermes."""
+    _engine()
+    loaded = str(getattr(sys.modules.get(_PKG), "__version__", "") or "")
+    on_disk = ""
+    try:
+        manifest = (Path(__file__).resolve().parent.parent / "plugin.yaml").read_text("utf-8")
+        match = re.search(r'^version:\s*["\']?([^"\'\s]+)', manifest, re.M)
+        on_disk = match.group(1) if match else ""
+    except OSError:
+        pass
+    deps = importlib.import_module(f"{_PKG}.deps")
+    return {
+        "plugin": loaded,
+        "installed": on_disk or loaded,
+        "restart_needed": bool(loaded and on_disk and loaded != on_disk),
+        "whoosh_ng": deps._version("whoosh-ng"),
     }
 
 

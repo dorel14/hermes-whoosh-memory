@@ -431,3 +431,9 @@ def test_preview_marks_sensitive_photos(client, monkeypatch):
                                                                  "plage.jpg": False}
     tested = client.post(f"{api}/perso/test", json={"path": str(folder / "neige.jpg")}).json()
     assert tested["sensitive"] is True
+
+
+def test_status_shows_versions(client):
+    versions = client.get("/api/plugins/whoosh-memory/status").json()["versions"]
+    assert versions["plugin"] and versions["installed"] == versions["plugin"]
+    assert versions["restart_needed"] is False and versions["whoosh_ng"]

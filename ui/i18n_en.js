@@ -389,5 +389,6 @@ var WM_EN = {
   "Image sensible masquée (réglage « Images sensibles dans le dashboard »)": "Sensitive image hidden (setting \"Sensitive images in the dashboard\")",
   "Image masquée": "Image hidden",
   "Image sensible : cliquer pour l'afficher": "Sensitive image: click to show",
-  "Afficher": "Show"
+  "Afficher": "Show",
+  "· v{0} installée : redémarre Hermes pour l'utiliser": "\u00b7 v{0} installed: restart Hermes to use it"
 };

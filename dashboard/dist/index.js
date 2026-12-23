@@ -402,7 +402,8 @@
     "Image sensible masquée (réglage « Images sensibles dans le dashboard »)": "Sensitive image hidden (setting \"Sensitive images in the dashboard\")",
     "Image masquée": "Image hidden",
     "Image sensible : cliquer pour l'afficher": "Sensitive image: click to show",
-    "Afficher": "Show"
+    "Afficher": "Show",
+    "· v{0} installée : redémarre Hermes pour l'utiliser": "\u00b7 v{0} installed: restart Hermes to use it"
   };
 
   // Interface whoosh-memory partagée entre l'onglet de l'ancien dashboard (dashboard/dist/index.js)
@@ -1266,6 +1267,11 @@
         h(CardContent, { className: "flex flex-col gap-4" },
           error ? h("div", { className: "text-sm text-destructive" }, error) : null,
           // whoosh-ng absent de l'environnement de Hermes : message du serveur (déjà traduit).
+          data && data.versions ? h("div", { className: "flex flex-wrap items-center gap-2 text-xs text-muted-foreground" },
+            h("span", null, "whoosh-memory v" + (data.versions.plugin || "?")),
+            data.versions.whoosh_ng ? h("span", null, "· whoosh-ng " + data.versions.whoosh_ng) : null,
+            data.versions.restart_needed ? h("span", { className: "font-medium text-destructive", role: "alert" },
+              T("· v{0} installée : redémarre Hermes pour l'utiliser", data.versions.installed)) : null) : null,
           data && data.dependencies && data.dependencies.ok === false
             ? h("div", { className: "rounded-md border border-destructive p-3 text-sm text-destructive", role: "alert" },
               h("div", { className: "font-medium" }, T("Dépendance manquante : whoosh-ng")),
