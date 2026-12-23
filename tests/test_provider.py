@@ -105,8 +105,11 @@ def test_turn_is_indexed_then_recalled(provider):
     later = {"session_id": "s2"}  # une conversation suivante
     context = provider.prefetch("comment s'appelle mon serveur Proxmox ?", **later)
     assert "optiplex" in context
+    # Ligne d'indicateur masquée par défaut, rappel inchangé ; affichée sur demande.
+    assert provider.recall_status() is None
+    provider._config["recall_indicator"] = True
+    provider.prefetch("comment s'appelle mon serveur Proxmox ?", **later)
     assert provider.recall_status().count >= 1
-    # Ligne d'indicateur masquée sur demande, rappel inchangé.
     provider._config["recall_indicator"] = False
     assert "optiplex" in provider.prefetch("comment s'appelle mon serveur Proxmox ?", **later)
     assert provider.recall_status() is None
@@ -371,6 +374,7 @@ def test_vision_and_collection_settings_live_in_the_dashboard_tab(provider):
     assert {"vision_backend", "vision_token", "vision_mcp_url", "vision_openai_model",
             "photos_batch_size"} <= tab["vision"]
     assert "collections_allowed_roots" in tab["collections"]
+    assert tab["chat"] == {"recall_indicator"}
     assert not any(k.startswith(("vision_", "photos_", "collections_", "veille_"))
                    for k in memory_keys)
     assert {"index_sessions", "prefetch_top_k", "tools_profile"} <= memory_keys
@@ -489,7 +493,7 @@ def test_veille_prefetch_is_opt_in(plugin, tmp_path):
     _call(p, "whoosh_collections", action="update", name="veille", settings={"prefetch": True})
     context = p.prefetch("quoi de neuf pour proxmox ?")
     assert "Recent research" in context and "Proxmox 9" in context
-    assert p.recall_status().count == 1
+    assert p._last_recall_count == 1
     p.shutdown()
 
 

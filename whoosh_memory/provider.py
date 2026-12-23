@@ -110,6 +110,7 @@ _CODEMODE_SYNCED: set[str] = set()
 TAB_SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("vision", "Modèle de vision (photos)", ("vision_", "photos_")),
     ("collections", "Collections", ("collections_",)),
+    ("chat", "Affichage dans le chat", ("recall_indicator",)),
 )
 
 
@@ -964,7 +965,7 @@ class WhooshMemoryProvider(MemoryProvider):
 
     def recall_status(self) -> Optional[RecallStatus]:
         # Hermes affiche cette ligne dans le chat ; le rappel lui-même n'en dépend pas.
-        if not self._last_recall_count or not self._config.get("recall_indicator", True):
+        if not self._last_recall_count or not self._config.get("recall_indicator", False):
             return None
         return RecallStatus(provider_label=PROVIDER_NAME, count=self._last_recall_count)
 
@@ -2302,10 +2303,11 @@ class WhooshMemoryProvider(MemoryProvider):
             },
             {
                 "key": "recall_indicator",
+                "label": "Indicateur de rappel",
                 "description": "Afficher dans le chat la ligne « whoosh-memory — recalled N "
                 "memories » quand des souvenirs sont injectés. Le rappel a lieu dans tous les cas.",
                 "type": "boolean",
-                "default": True,
+                "default": False,
             },
             {
                 "key": "tools_profile",

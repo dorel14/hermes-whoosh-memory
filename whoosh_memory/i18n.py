@@ -103,6 +103,8 @@ EN: dict[str, str] = {
     # -- réglages : sections ---------------------------------------------------------------
     "Modèle de vision (photos)": "Vision model (photos)",
     "Collections": "Collections",
+    "Affichage dans le chat": "Chat display",
+    "Indicateur de rappel": "Recall indicator",
     # -- réglages de la mémoire (Configuration › Mémoire) --------------------------------------
     "Indexer chaque tour de conversation.": "Index every conversation turn.",
     "Au démarrage, indexer les entrées de MEMORY.md et USER.md absentes de l'index (écrites avant "

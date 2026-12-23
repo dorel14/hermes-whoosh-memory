@@ -60,7 +60,7 @@ def test_unified_mode_one_block_ordered_by_weights(make):
     context = p.prefetch("et proxmox alors ?", session_id="autre")
     assert "Recent research" not in context and "Collection excerpts" not in context
     lines = context.splitlines()[1:]
-    assert len(lines) == 3 and p.recall_status().count == 3
+    assert len(lines) == 3 and p._last_recall_count == 3
     assert lines[0].startswith("- [memory]")  # poids 2 : avant les autres sources
     assert {lines[1].split("]")[0], lines[2].split("]")[0]} == {"- [faq", "- [research: veille"}
     p.save_config({"recall_weights": "memory: 1, faq: 3"}, p._hermes_home)
