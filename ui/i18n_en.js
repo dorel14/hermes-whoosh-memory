@@ -401,5 +401,6 @@ var WM_EN = {
   "Lecture des outils du serveur…": "Reading the server's tools…",
   "Paramètres : {0}": "Parameters: {0}",
   "argument image détecté : {0}": "image argument detected: {0}",
-  "Le serveur ne propose aucun outil.": "The server offers no tools."
+  "Le serveur ne propose aucun outil.": "The server offers no tools.",
+  "· v{0} installée : redémarre Hermes pour l'utiliser": "\u00b7 v{0} installed: restart Hermes to use it"
 };

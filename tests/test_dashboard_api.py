@@ -459,3 +459,9 @@ def test_vision_mcp_tools_lists_server_tools(client, monkeypatch):
     assert seen["vision_backend"] == "mcp" and seen["vision_mcp_server"] == "vision"
     down = client.post(api, json={"values": {"vision_mcp_server": "down"}}).json()
     assert down["tools"] == [] and "connexion refusée" in down["error"]
+
+
+def test_status_shows_versions(client):
+    versions = client.get("/api/plugins/whoosh-memory/status").json()["versions"]
+    assert versions["plugin"] and versions["installed"] == versions["plugin"]
+    assert versions["restart_needed"] is False and versions["whoosh_ng"]
