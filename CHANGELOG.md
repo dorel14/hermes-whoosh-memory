@@ -5,6 +5,37 @@ messages de commit. Les versions antérieures à 0.11.0 sont décrites dans les 
 
 <!-- version list -->
 
+## v0.20.0 (2026-12-23)
+
+### Bug Fixes
+
+- **search**: Keep multi-word synonyms as phrases
+  ([`12a40c8`](https://github.com/dorel14/hermes-whoosh-memory/commit/12a40c8a658641a9012a18b72298310ca5eb08a8))
+
+- **search**: Stop reading "?" as a wildcard in natural-language queries
+  ([`c1e3809`](https://github.com/dorel14/hermes-whoosh-memory/commit/c1e3809dc59f44b2323a6516913303468e879e40))
+
+### Features
+
+- **dashboard**: Blur or hide sensitive photos
+  ([`5b52f06`](https://github.com/dorel14/hermes-whoosh-memory/commit/5b52f0644fb44b06842f20d05a291ff250467cec))
+
+- **memory**: Notes while the agent works, like Hindsight Thoughts
+  ([`146497b`](https://github.com/dorel14/hermes-whoosh-memory/commit/146497bc4cbb5afc98d50b4e008ff7d501c099ff))
+
+- **memory**: Relative dates, secret masking and trust feedback
+  ([`7e363c3`](https://github.com/dorel14/hermes-whoosh-memory/commit/7e363c3150f129cd5ec8ae7b134a540ff4f44893))
+
+- **photos**: Schema contract for model-filled records (SPEC v0.17 phase E)
+  ([`5d5706f`](https://github.com/dorel14/hermes-whoosh-memory/commit/5d5706fde154c72486bb1f81838530b4da370517))
+
+- **recall**: Unified recall over memory, research and collections (SPEC v0.17 phase C)
+  ([`4bb5a5a`](https://github.com/dorel14/hermes-whoosh-memory/commit/4bb5a5a2aeb9997f29bb3d5e28bbfbbbda928e0c))
+
+- **search**: Expand queries with synonyms (SPEC v0.17 phase B)
+  ([`2342696`](https://github.com/dorel14/hermes-whoosh-memory/commit/2342696ca2edeed07aeb0851eca46ea2dd781e7f))
+
+
 ## v0.19.1 (2026-12-23)
 
 ### Bug Fixes
