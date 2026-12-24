@@ -33,7 +33,7 @@ DEFAULTS: Dict[str, Any] = {
     # --- Prefetch ---
     "prefetch_top_k": 3,
     "prefetch_max_chars": 3000,
-    "prefetch_min_score": 0.25,
+    "prefetch_min_coverage": 0.3,  # part de la question présente dans un souvenir injecté
     "prefetch_use_hybrid": True,
     "skills_project_dirs": True,  # skills du dossier de travail (projet approuvé), comme Hermes
     "prefetch_current_session": False,  # ne pas réinjecter la conversation en cours

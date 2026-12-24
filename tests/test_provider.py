@@ -654,3 +654,20 @@ def test_other_agents_messages_are_not_recalled_as_the_users(provider):
     provider._config["prefetch_bot_turns"] = True
     recalled = provider.prefetch("skill de traduction japonaise", session_id="s9")
     assert "another agent (Kenji), not the user, said" in recalled
+
+
+def test_prefetch_skips_memories_sharing_a_single_common_word(provider):
+    """Seuil de pertinence : une question sans rapport qui partage un seul mot courant avec des
+    souvenirs (« sud ») n'injecte rien ; une question qui reprend le souvenir l'injecte."""
+    for i in range(30):
+        _call(provider, "whoosh_add", content=f"Le module {i} archive les fiches de la cour sud.")
+    _call(provider, "whoosh_add", content="La base de préproduction est réinitialisée le dimanche.")
+    later = {"session_id": "autre"}
+    off_topic = "quelle est la capitale d'un pays de l'hémisphère sud ?"
+    assert provider.prefetch(off_topic, **later) == ""
+    assert "préproduction" in provider.prefetch("réinitialisation de la base de préproduction",
+                                                **later)
+    # L'outil de recherche de l'agent n'est pas filtré.
+    assert _call(provider, "whoosh_search", query=off_topic)["results"]
+    provider._config["prefetch_min_coverage"] = 0
+    assert provider.prefetch(off_topic, **later)

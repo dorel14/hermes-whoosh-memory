@@ -29,8 +29,8 @@
         }
       },
       "latency_ms": {
-        "p50": 3.08,
-        "p95": 4.26
+        "p50": 3.44,
+        "p95": 4.33
       }
     },
     {
@@ -57,8 +57,8 @@
         }
       },
       "latency_ms": {
-        "p50": 3.73,
-        "p95": 4.8
+        "p50": 4.03,
+        "p95": 5.27
       }
     },
     {
@@ -85,8 +85,8 @@
         }
       },
       "latency_ms": {
-        "p50": 7.2,
-        "p95": 11.5
+        "p50": 7.61,
+        "p95": 12.29
       }
     },
     {
@@ -100,26 +100,26 @@
   "prefetch": {
     "paraphrase": {
       "questions": 20,
-      "with_block": 7,
-      "with_right_fact": 3
+      "with_block": 4,
+      "with_right_fact": 2
     },
     "lexicale": {
       "questions": 20,
-      "with_block": 19,
-      "with_right_fact": 18
+      "with_block": 16,
+      "with_right_fact": 15
     },
     "hors_sujet": {
       "questions": 20,
       "with_block": 2
     },
-    "block_chars_median": 350,
-    "block_tokens_estimate_median": 87
+    "block_chars_median": 342,
+    "block_tokens_estimate_median": 85
   },
   "cost": {
     "documents": 330,
-    "index_seconds": 2.23,
-    "index_ms_per_doc": 6.75,
-    "index_bytes": 264892
+    "index_seconds": 2.07,
+    "index_ms_per_doc": 6.28,
+    "index_bytes": 264071
   },
   "env": {
     "plugin": "0.22.0",

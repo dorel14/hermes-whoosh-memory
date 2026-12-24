@@ -10,7 +10,7 @@ HERMES_CONTRACT_DIR=/chemin/vers/hermes-agent python scripts/bench.py --corpus f
 python scripts/bench.py --corpus fr --distractors 10000 --out bench/results-fr-10k.json
 ```
 
-Résultats bruts : `bench/results-*.json`. Version mesurée : whoosh-memory 0.22.0, whoosh-ng 7.2.0,
+Résultats bruts : `bench/results-*.json`. Version mesurée : whoosh-memory 0.22.0 avec le seuil de pertinence du rappel automatique, whoosh-ng 7.2.0,
 Python 3.13, 2 vCPU Intel Xeon 2,3 GHz, sans GPU.
 
 ## Méthode
@@ -81,13 +81,20 @@ en mode par défaut, et le coût d'une recherche est nul : pas de modèle, pas d
 
 ## Rappel automatique avant chaque tour (`prefetch`)
 
-| mesure | anglais | français |
-|---|---|---|
-| questions paraphrasées : bloc injecté | 7 / 20 | 20 / 20 |
-| questions paraphrasées : bon fait dans le bloc | 3 / 20 | 6 / 20 |
-| questions lexicales : bon fait dans le bloc | 18 / 20 | 20 / 20 |
-| **questions sans rapport : bloc injecté** | **2 / 20** | **20 / 20** |
-| taille médiane du bloc | ≈ 87 jetons | ≈ 147 jetons |
+Réglages par défaut, dont le seuil de pertinence `prefetch_min_coverage` (0,3). Un souvenir
+n'est injecté que s'il contient au moins 30 % des mots de la question. Chaque mot est pondéré
+par sa rareté, et les mots-outils et interrogatifs ne comptent pas.
+
+| mesure | anglais | français | français, avant le seuil |
+|---|---|---|---|
+| questions paraphrasées : bloc injecté | 4 / 20 | 1 / 20 | 20 / 20 |
+| questions paraphrasées : bon fait dans le bloc | 2 / 20 | 1 / 20 | 6 / 20 |
+| questions lexicales : bon fait dans le bloc | 15 / 20 | 18 / 20 | 20 / 20 |
+| **questions sans rapport : bloc injecté** | **2 / 20** | **0 / 20** | **20 / 20** |
+| taille médiane du bloc | ≈ 85 jetons | ≈ 92 jetons | ≈ 147 jetons |
+
+À 10 030 documents : en anglais, 17 / 20 questions lexicales ont le bon fait dans le bloc et
+2 / 20 questions sans rapport reçoivent un bloc. En français : 19 / 20 et 0 / 20.
 
 Pour comparaison, la porte « thoughts » d'ATLAS publie 14 / 20 questions avec une réponse,
 10 / 14 justes et 0 / 20 réponse sur une question sans rapport. Ce n'est pas tout à fait le même
@@ -98,27 +105,42 @@ mécanisme : ATLAS propose une seule pensée, le plugin injecte un bloc de 3 sou
 - **Identifiants : 100 %** dans les deux langues, au premier rang. Des codes comme `NET-4471` ou
   `HR-07` sont trouvés tels quels, ce qui manque souvent à une recherche purement vectorielle.
 - **Requêtes lexicales : très bon en français** (100 % au premier rang). En anglais, 85 % au premier
-  rang et 90 % parmi les 5 premiers : les deux requêtes manquées butent sur un pluriel ou une
-  conjugaison (« refund processing » ne trouve pas « Refunds are processed »). L'index ne
-  ramène pas les mots à leur racine.
+  rang et 90 % parmi les 5 premiers. Les deux requêtes absentes des 5 premiers butent sur un
+  pluriel ou une conjugaison (« refund processing » ne trouve pas « Refunds are processed »),
+  car l'index ne ramène pas les mots à leur racine.
 - **Paraphrases : c'est la faiblesse**, comme pour tout BM25 (ATLAS en BM25 seul : 0,05). Les
   synonymes fournis font passer le premier rang de 0,10 à 0,15 en anglais et de 0,10 à 0,25 en
-  français. Ils restent loin d'une recherche par vecteurs (0,65 chez ATLAS). Les embeddings
-  (SPEC v0.17, phase D) sont la suite prévue, en attente des évolutions de whoosh-ng.
+  français, loin d'une recherche par vecteurs (0,65 chez ATLAS). C'est la suite prévue : les
+  embeddings (SPEC v0.17, phase D).
+- **Le seuil de pertinence règle le rappel automatique en français.** Sans lui, chaque question
+  recevait un bloc de souvenirs, même sans rapport (20 / 20, environ 150 jetons par tour pour
+  rien), parce qu'un seul mot commun (« sud », « nuit ») suffisait. Avec le seuil :
+  - 0 / 20 bloc sur une question sans rapport ;
+  - 18 / 20 questions lexicales gardent leur souvenir.
+
+  Le prix : les paraphrases, qui ne partagent presque aucun mot avec le souvenir, ne passent plus
+  (1 / 20). Elles avaient rarement le bon fait de toute façon (6 / 20). Les outils de recherche
+  de l'agent ne sont pas filtrés.
+- **Ce qui n'a pas aidé, mesuré puis écarté :**
+  - retirer les mots-outils français de la requête : moins bon classement ;
+  - un analyseur français avec racinisation (Snowball) : pas de gain sur ce corpus, et il
+    demanderait de reconstruire l'index ;
+  - limiter les synonymes à la langue de Hermes : aucun effet ;
+  - reclasser les résultats par la part de la question couverte : gain marginal.
 - **PRF** (expansion par les premiers résultats) : aucun gain sur ce corpus et une latence
   multipliée par 2 à 3. Le défaut `synonyms` est le bon choix.
-- **Défaut à corriger : le rappel automatique en français injecte un bloc pour toutes les
-  questions sans rapport** (20 / 20, contre 2 / 20 en anglais). L'analyseur ne retire que les
-  mots vides anglais : « est », « la », « de », « les » comptent comme des mots
-  significatifs, donc presque tout correspond un peu. Cela coûte environ 150 jetons par tour pour
-  rien et brouille le contexte. Le dictionnaire anglais s'applique aussi aux requêtes françaises :
-  « week-end » ajoute *finish*. Ces deux points sont corrigés dans une PR séparée, puis mesurés
-  avec ce même script.
+- **whoosh-ng 7.3 et 8.0** corrigent un score nul en BM25. Il apparaissait quand un seul mot de
+  la requête existe dans l'index : le document était alors classé n'importe où. Ce correctif
+  change le classement. Sur le corpus anglais, Recall@1 passe de 0,60 à 0,52 avec whoosh-ng 8.0
+  (français inchangé). Ces mesures sont faites avec whoosh-ng 7.2. Le passage à whoosh-ng 8,
+  utile pour les embeddings, sera mesuré avec ce même script.
 
 ## Pas encore mesuré
 
 - Recherche hybride avec vecteurs : pas encore dans le plugin (phase D).
 - Rappel unifié (`recall_mode: unified`) et collections : ce script ne mesure que l'index mémoire.
+  Le seuil de pertinence ne s'applique qu'aux souvenirs, pas encore aux fiches de veille et aux
+  collections injectées.
 - Benchmarks publics d'agents (LongMemEval, LoCoMo, sdebench) : ils demandent une boucle d'agent
   complète, avec un modèle de réponse et un juge.
 - Variance sur plusieurs graines et corpus réels : ce corpus est synthétique et court.

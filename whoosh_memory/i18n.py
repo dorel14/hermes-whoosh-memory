@@ -103,6 +103,13 @@ EN: dict[str, str] = {
     # -- réglages : sections ---------------------------------------------------------------
     "Modèle de vision (photos)": "Vision model (photos)",
     "Collections": "Collections",
+    "Seuil de pertinence du rappel automatique": "Automatic recall relevance threshold",
+    "Part (0 à 1) des mots de la question, pondérés par leur rareté, qu'un souvenir doit "
+    "contenir pour être injecté avant le tour. Évite d'injecter des souvenirs sans rapport pour "
+    "un seul mot commun. 0 : aucun seuil. Les outils de recherche de l'agent ne sont pas "
+    "filtrés.": "Share (0 to 1) of the question's words, weighted by rarity, that a memory "
+    "must contain to be injected before the turn. Avoids injecting unrelated memories over a "
+    "single shared word. 0: no threshold. The agent's search tools are not filtered.",
     # -- réglages de la mémoire (Configuration › Mémoire) --------------------------------------
     "Indexer chaque tour de conversation.": "Index every conversation turn.",
     "Au démarrage, indexer les entrées de MEMORY.md et USER.md absentes de l'index (écrites avant "

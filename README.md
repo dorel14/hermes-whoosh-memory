@@ -645,6 +645,7 @@ de la page Whoosh Memory ; les réglages de veille sont propres à chaque collec
 |-----|--------|------|
 | `index_sessions` | `true` | Indexer chaque tour de conversation |
 | `prefetch_top_k` | `3` | Nombre de souvenirs injectés avant un tour |
+| `prefetch_min_coverage` | `0.3` | Part (0 à 1) des mots de la question, pondérés par leur rareté, qu'un souvenir doit contenir pour être injecté avant un tour ; `0` : aucun seuil. Les outils de recherche ne sont pas filtrés |
 | `prefetch_max_chars` | `3000` | Budget de caractères du contexte injecté |
 | `prefetch_bot_turns` | `false` | Rappeler aussi, dans un groupe, les messages d'autres bots (toujours cherchables, marqués `author_is_bot`) |
 | `prefetch_current_session` | `false` | Rappeler aussi les échanges de la conversation en cours (déjà dans le contexte : les réinjecter fait répéter l'agent) |

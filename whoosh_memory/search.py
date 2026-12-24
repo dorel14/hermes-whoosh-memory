@@ -35,6 +35,62 @@ def natural_query(text: str) -> str:
     return _QMARK_RE.sub(" ", text or "")
 
 
+#: Mots-outils et mots interrogatifs : ils ne portent pas le sens d'une question. Ils ne comptent
+#: pas dans la part de la question couverte par un souvenir (seuil du rappel automatique).
+_QUESTION_WORDS = frozenset({
+    "quel", "quelle", "quels", "quelles", "comment", "quand", "combien", "pourquoi", "où",
+    "quoi", "est-ce", "what", "when", "how", "why", "where", "which", "who", "whom", "does",
+    "did", "many", "much",
+})
+_STOPWORDS: Optional[frozenset] = None
+
+
+def stopwords() -> frozenset:
+    """Mots-outils français et anglais (listes de whoosh) et mots interrogatifs."""
+    global _STOPWORDS
+    if _STOPWORDS is None:
+        words = set(_QUESTION_WORDS)
+        try:
+            from whoosh.lang import stopwords_for_language
+
+            for lang in ("fr", "en"):
+                words.update(stopwords_for_language(lang) or ())
+        except Exception:
+            pass
+        _STOPWORDS = frozenset(words)
+    return _STOPWORDS
+
+
+def _term_text(text: Any) -> str:
+    return text.decode("utf-8", "replace") if isinstance(text, bytes) else str(text)
+
+
+def informative_terms(query: Any, fieldname: str = "content") -> list[str]:
+    """Termes de la requête qui portent le sens : sans mots-outils ni lettres seules."""
+    stops = stopwords()
+    out: list[str] = []
+    for fname, text in query.iter_all_terms():
+        word = _term_text(text)
+        if fname == fieldname and len(word) > 1 and word not in stops and word not in out:
+            out.append(word)
+    return out
+
+
+def _coverage(hit: Any, informative: list[str], idf: dict[str, float],
+              synonyms: dict[str, str], fieldname: str = "content") -> float:
+    """Part (0 à 1) du poids des termes de la requête présente dans le document, chaque terme
+    pondéré par sa rareté ; un synonyme trouvé compte pour son mot d'origine."""
+    total = sum(idf[t] for t in informative)
+    if total <= 0:
+        return 0.0
+    covered: set[str] = set()
+    for fname, text in hit.matched_terms() or ():
+        if fname == fieldname:
+            word = _term_text(text)
+            covered.add(synonyms.get(word, word))
+    return sum(idf[t] for t in informative if t in covered) / total
+
+
 def _tokenize(text: str) -> list[str]:
     """Tokenise un texte en minuscules (alphanumérique uniquement)."""
     return re.findall(r"[a-zA-Z0-9\u00c0-\u024f]+", text.lower())
@@ -121,6 +177,7 @@ class SearchHit:
     score: float
     snippet: str
     source: str = "bm25"  # "bm25" | "vector" | "hybrid"
+    coverage: Optional[float] = None  # part de la requête couverte (BM25, sur demande)
     vector_score: Optional[float] = None
     bm25_score: Optional[float] = None
     meta: dict = field(default_factory=dict)
@@ -477,9 +534,10 @@ class _Index:
     # -- BM25 ----------------------------------------------------------------
 
     def search_bm25(self, query: str, top_k: int, filters: Optional[dict] = None,
-                    expansion: Any = None) -> list[dict]:
+                    expansion: Any = None, coverage: bool = False) -> list[dict]:
         """Recherche BM25F via QueryParser sur ``content``, filtrée par ``filters``
-        (voir :func:`whoosh_search`) ; ``expansion`` ajoute des synonymes (phase B)."""
+        (voir :func:`whoosh_search`) ; ``expansion`` ajoute des synonymes (phase B) ;
+        ``coverage`` ajoute à chaque résultat la part de la requête qu'il couvre."""
         if self._whoosh is not None:
             with self._whoosh.searcher(weighting=BM25F) as searcher:
                 parser = QueryParser("content", self._whoosh.schema, group=OrGroup.factory(0.9))
@@ -490,10 +548,18 @@ class _Index:
                 fq = _whoosh_filter(filters, self._whoosh.schema.names())
                 if fq is False:
                     return []
+                informative = informative_terms(q) if coverage else []
                 if expansion is not None:
                     q = expansion.expand_query(q, self._whoosh.schema, ["content"],
                                                searcher=searcher, filter_query=fq)
-                results = searcher.search(q, limit=top_k, filter=fq)
+                synonyms: dict[str, str] = {}
+                for added in (getattr(expansion, "added", None) or []):
+                    for word in str(added.get("term", "")).split():
+                        synonyms.setdefault(word, str(added.get("original", "")))
+                n_docs = searcher.doc_count() or 1
+                idf = {t: math.log(1 + n_docs / (1 + searcher.doc_frequency("content", t)))
+                       for t in informative}
+                results = searcher.search(q, limit=top_k, filter=fq, terms=coverage)
                 out: list[dict] = []
                 for hit in results:
                     stored = hit.fields()
@@ -509,6 +575,8 @@ class _Index:
                             "meta": {
                                 k: stored[k] for k in META_FIELDS if stored.get(k) not in (None, "")
                             },
+                            "coverage": (round(_coverage(hit, informative, idf, synonyms), 3)
+                                         if coverage else None),
                         }
                     )
                 return out
@@ -670,6 +738,7 @@ def whoosh_search(
     rrf_k: int = 60,
     filters: Optional[dict] = None,
     expansion: Any = None,
+    coverage: bool = False,
 ) -> list[SearchHit]:
     """Recherche dans un index whoosh (BM25, vecteur ou hybride).
 
@@ -693,6 +762,9 @@ def whoosh_search(
             ``since`` / ``until`` : bornes (secondes UTC) sur ``created_at``.
         expansion: :class:`whoosh_memory.expansion.Expansion` (synonymes) ; après l'appel,
             ``expansion.added`` liste les termes ajoutés. ``None`` : requête telle quelle.
+        coverage: BM25 : ``SearchHit.coverage`` reçoit la part (0 à 1) des mots de la requête,
+            pondérés par leur rareté, trouvés dans le document (sert de seuil au rappel
+            automatique). Les mots-outils et interrogatifs ne comptent pas.
 
     Returns:
         Liste de SearchHit triée par score décroissant.
@@ -726,7 +798,8 @@ def whoosh_search(
         )
         source = "hybrid"
     else:
-        rows = index.search_bm25(query, top_k, filters=filters, expansion=expansion)
+        rows = index.search_bm25(query, top_k, filters=filters, expansion=expansion,
+                                 coverage=coverage)
         source = "bm25"
 
     hits: list[SearchHit] = []
@@ -742,6 +815,7 @@ def whoosh_search(
                 vector_score=row.get("vector_score"),
                 bm25_score=row.get("bm25_score"),
                 meta=dict(row.get("meta") or {}),
+                coverage=row.get("coverage"),
             )
         )
     return hits

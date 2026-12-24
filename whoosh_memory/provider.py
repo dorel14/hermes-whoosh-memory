@@ -619,6 +619,8 @@ class WhooshMemoryProvider(MemoryProvider):
         exp = self._memory_expansion(self._expansion_mode(), allow_prf=not prefetch)
         filters = self._visibility()
         period = self._query_period(query) if prefetch else None
+        min_coverage = float(self._config.get("prefetch_min_coverage", 0.3) or 0) \
+            if prefetch else 0.0
         try:
             with self._index_lock:
                 hits = []
@@ -626,16 +628,19 @@ class WhooshMemoryProvider(MemoryProvider):
                     hits = whoosh_search(
                         str(self._index_dir), query, top_k=limit,
                         filters={**(filters or {}), "since": period[0], "until": period[1]},
-                        expansion=exp,
+                        expansion=exp, coverage=min_coverage > 0,
                     )
                 if not hits:
                     hits = whoosh_search(
                         str(self._index_dir), query, top_k=limit,
-                        filters=filters, expansion=exp,
+                        filters=filters, expansion=exp, coverage=min_coverage > 0,
                     )
         except Exception as exc:  # le rappel ne doit jamais bloquer un tour
             logger.debug("whoosh-memory: prefetch échoué: %s", exc)
             hits = []
+        if min_coverage > 0:
+            # Un seul mot commun (« sud », « nuit ») ne fait pas un souvenir pertinent.
+            hits = [h for h in hits if h.coverage is None or h.coverage >= min_coverage]
         if skip_current:
             hits = [h for h in hits if h.path != current]
         if not self._config.get("prefetch_bot_turns", False):
@@ -2198,6 +2203,18 @@ class WhooshMemoryProvider(MemoryProvider):
                 "default": 3,
                 "minimum": 0,
                 "maximum": 10,
+            },
+            {
+                "key": "prefetch_min_coverage",
+                "label": "Seuil de pertinence du rappel automatique",
+                "description": "Part (0 à 1) des mots de la question, pondérés par leur rareté, "
+                "qu'un souvenir doit contenir pour être injecté avant le tour. Évite d'injecter "
+                "des souvenirs sans rapport pour un seul mot commun. 0 : aucun seuil. Les outils "
+                "de recherche de l'agent ne sont pas filtrés.",
+                "type": "number",
+                "default": 0.3,
+                "minimum": 0,
+                "maximum": 1,
             },
             {
                 "key": "prefetch_max_chars",
