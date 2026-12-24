@@ -37,6 +37,13 @@ def make_describer(
 ) -> tuple[Optional[Describe], list[str]]:
     """``(describe, remarques)`` ; ``describe`` vaut ``None`` sans backend utilisable."""
     notes: list[str] = []
+    media = str(entry.get("media") or "images")
+    tool = str(entry.get("vision_tool") or "")
+    if tool:
+        # Outil propre à la collection : l'argument image des réglages vaut pour l'outil des
+        # réglages ; ici il est redétecté (ex. video_base64), sauf s'il est donné.
+        config = {**config, "vision_mcp_tool": tool,
+                  "vision_mcp_image_arg": str(entry.get("vision_image_arg") or "")}
     try:
         backend = vision.build_backend(config, hermes_home)
     except vision.VisionError as exc:
@@ -44,6 +51,13 @@ def make_describer(
     if backend is None:
         return None, ["aucun backend vision configuré (vision_backend = none) : seules les "
                       "descriptions déjà en cache sont indexées"]
+    if getattr(backend, "name", "") != "mcp":
+        if media == "videos":
+            return None, ["les vidéos ne sont décrites que par un serveur MCP (modèle de vision : "
+                          "Serveur MCP) : seules les descriptions déjà en cache sont indexées"]
+        if tool:
+            notes.append(f"outil « {tool} » ignoré : le modèle de vision n'est pas un serveur MCP")
+    max_mb = float(config.get("photos_video_max_mb", 9) or 9)
     instructions = str(entry.get("prompt") or "")
     language = description_language(config, hermes_home)
     mode = str(entry.get("prompt_mode") or "complete")
@@ -52,7 +66,10 @@ def make_describer(
                      "seul le champ « description… » sera rempli")
 
     def describe(path: str, fields: list[Any]) -> tuple[Any, str]:
-        image, mime = vision.load_image(path)
+        if media == "videos":
+            image, mime = vision.load_video(path, max_mb=max_mb)
+        else:
+            image, mime = vision.load_image(path)
         schema = None if mode == "replace" and instructions else build_json_schema(fields)
         return backend.describe_raw(
             image, mime, prompt=build_prompt(fields, instructions, mode, language),

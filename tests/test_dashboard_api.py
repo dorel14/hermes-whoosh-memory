@@ -457,6 +457,7 @@ def test_vision_mcp_tools_lists_server_tools(client, monkeypatch):
                                             "vision_backend": "openai"}}).json()
     assert [t["name"] for t in out["tools"]] == ["caption_image"]
     assert seen["vision_backend"] == "mcp" and seen["vision_mcp_server"] == "vision"
+    assert out["backend"] == "none"  # réglage enregistré, pas la valeur forcée
     down = client.post(api, json={"values": {"vision_mcp_server": "down"}}).json()
     assert down["tools"] == [] and "connexion refusée" in down["error"]
 

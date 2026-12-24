@@ -32,6 +32,9 @@ Deux façons de procéder, selon les outils du serveur (le bouton de liste des o
   qui dépasse le délai est comptée en erreur et réessayée au passage suivant.
 - `photos_batch_size` limite le nombre d'images décrites par passage. Pour un grand dossier, une
   tâche planifiée qui relance l'indexation toutes les heures avance par lots.
+- Une collection peut avoir **son propre outil** (`vision_tool`) sur le serveur des réglages, par
+  exemple `analyze_animation_json` pour une collection de vidéos (`media: videos`) à côté de
+  `analyze_image_json` pour les photos.
 
 ## Contrat du schéma
 

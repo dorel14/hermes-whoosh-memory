@@ -228,13 +228,15 @@ def browse(path: str = Query(default="")) -> dict[str, Any]:
     if not path:
         return {"path": "", "parent": None, "roots": [str(r) for r in roots], "dirs": [
             {"name": str(r), "path": str(r)} for r in roots
-        ], "images": 0, "sample": []}
+        ], "images": 0, "videos": 0, "sample": []}
     folder = _resolve(path, roots)
     if not folder.is_dir():
         raise _http(404, "dossier introuvable")
     exts = set(photo_index.PHOTO_EXTENSIONS)
+    video_exts = set(photo_index.VIDEO_EXTENSIONS) - exts
     dirs: list[dict[str, Any]] = []
     images: list[str] = []
+    videos = 0
     try:
         entries = sorted(os.scandir(folder), key=lambda e: e.name.lower())
     except OSError as exc:
@@ -249,6 +251,8 @@ def browse(path: str = Query(default="")) -> dict[str, Any]:
                     dirs.append({"name": entry.name, "path": str(real)})
             elif Path(entry.name).suffix.lower() in exts:
                 images.append(entry.name)
+            elif Path(entry.name).suffix.lower() in video_exts:
+                videos += 1
         except OSError:
             continue
     parent = folder.parent if folder not in roots and _inside(folder.parent, roots) else None
@@ -258,6 +262,7 @@ def browse(path: str = Query(default="")) -> dict[str, Any]:
         "roots": [str(r) for r in roots],
         "dirs": dirs,
         "images": len(images),
+        "videos": videos,
         "sample": images[:12],
     }
 
@@ -673,6 +678,8 @@ def create_collection(body: dict = Body(...)) -> dict[str, Any]:
             settings=body.get("settings") if kind == "veille" else None,
             synonyms=body.get("synonyms"),
             query_bridge=str(body.get("query_bridge") or ""),
+            media=str(body.get("media") or "images"),
+            vision_tool=str(body.get("vision_tool") or ""),
         )
     except collections_mod.CollectionError as exc:
         raise _error(exc) from exc
@@ -698,6 +705,8 @@ def update_collection(name: str, body: dict = Body(...)) -> dict[str, Any]:
             settings=body.get("settings"),
             synonyms=body.get("synonyms"),
             query_bridge=body.get("query_bridge"),
+            media=body.get("media"),
+            vision_tool=body.get("vision_tool"),
         )
     except collections_mod.CollectionError as exc:
         raise _error(exc) from exc
@@ -925,12 +934,16 @@ def vision_mcp_tools(body: dict = Body(default={})) -> dict[str, Any]:
     _engine()
     vision = importlib.import_module(f"{_PKG}.vision")
     overrides = {k: v for k, v in (body.get("values") or {}).items() if k in _MCP_KEYS}
-    config = {**_config(), **overrides, "vision_backend": "mcp"}
+    saved = _config()
+    backend_kind = str(saved.get("vision_backend") or "none")
+    config = {**saved, **overrides, "vision_backend": "mcp"}
     try:
         backend = vision.build_backend(config, _home())
         tools = backend.list_tools()
     except vision.VisionError as exc:
-        return {"tools": [], "error": _t(str(exc))}
+        return {"tools": [], "error": _t(str(exc)), "backend": backend_kind}
     except Exception as exc:  # serveur injoignable, délai dépassé…
-        return {"tools": [], "error": _t(f"serveur MCP injoignable : {exc}")}
-    return {"tools": tools}
+        return {"tools": [], "error": _t(f"serveur MCP injoignable : {exc}"),
+                "backend": backend_kind}
+    return {"tools": tools, "backend": backend_kind,
+            "default_tool": str(saved.get("vision_mcp_tool") or "")}
