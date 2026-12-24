@@ -300,6 +300,7 @@ Réglage `recall_mode` (page Mémoire de Hermes) : `blocks` (défaut, comporteme
 - Onglet Whoosh Memory, écran d'état : panneau **Tester le rappel**. Il montre le bloc qui serait
   injecté et le classement unifié ligne par ligne, vu d'une session locale.
 - Surcoût mesuré : ≈ 20 ms par tour (`docs/PERF.md`).
+- Qualité du rappel mesurée (Recall@1/5, MRR, rappel automatique, latence), comparée à ATLAS Memory sur le même corpus : `BENCHMARKS.md`, à refaire avec `scripts/bench.py`.
 
 ### Contrôler le contenu d'une collection (aperçu)
 
