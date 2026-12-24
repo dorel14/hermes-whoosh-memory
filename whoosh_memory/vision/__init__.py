@@ -30,6 +30,7 @@ __all__ = [
     "build_backend",
     "config_schema",
     "load_image",
+    "load_video",
     "register_aux_task",
     "result_from_payload",
     "SECRET_ENV",
@@ -121,6 +122,26 @@ def build_backend(config: dict[str, Any], hermes_home: Optional[Path] = None) ->
             json_mode=bool(config.get("vision_openai_json_mode", True)),
         )
     raise VisionError(f"vision_backend inconnu : {kind!r} ({', '.join(BACKENDS)})")
+
+
+VIDEO_SUFFIXES = {".gif", ".mp4", ".webm", ".mov", ".mkv", ".m4v"}
+_VIDEO_MIME = {".gif": "image/gif", ".mp4": "video/mp4", ".webm": "video/webm",
+               ".mov": "video/quicktime", ".mkv": "video/x-matroska", ".m4v": "video/mp4"}
+
+
+def load_video(path: str | os.PathLike[str], *, max_mb: float = 9) -> tuple[bytes, str]:
+    """Lit un GIF animé ou une courte vidéo tel quel (pas de réduction : le serveur MCP en
+    extrait les images). Au-delà de ``max_mb`` Mo : :class:`VisionError`."""
+    p = Path(path)
+    suffix = p.suffix.lower()
+    if suffix not in VIDEO_SUFFIXES:
+        raise VisionError(f"extension vidéo non prise en charge : {p.suffix or '(aucune)'}")
+    if not p.is_file():
+        raise VisionError(f"fichier introuvable : {p}")
+    size = p.stat().st_size
+    if size > max_mb * 1024 * 1024:
+        raise VisionError(f"vidéo trop lourde ({size / 1048576:.1f} Mo > {max_mb:g} Mo)")
+    return p.read_bytes(), _VIDEO_MIME[suffix]
 
 
 def load_image(path: str | os.PathLike[str], *, max_side: int = 1280) -> tuple[bytes, str]:

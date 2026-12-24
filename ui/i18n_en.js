@@ -2,6 +2,18 @@
 // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
 // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
 var WM_EN = {
+  "Outil des réglages ({0})": "Tool from the settings ({0})",
+  "vide : outil des réglages": "empty: tool from the settings",
+  "Outil MCP de la collection": "Collection MCP tool",
+  "Les vidéos ne sont décrites que par un serveur MCP : choisis « Serveur MCP » comme modèle de vision dans les réglages.": "Videos are only described by an MCP server: choose \"MCP server\" as the vision model in the settings.",
+  "défaut : gif mp4 webm mov mkv m4v": "default: gif mp4 webm mov mkv m4v",
+  "Fichiers à décrire": "Files to describe",
+  "Images (photos)": "Images (photos)",
+  "Vidéos et GIF animés": "Videos and animated GIFs",
+  "{0} vidéo(s)": "{0} video(s)",
+  "vidéo": "video",
+  "Outil du serveur MCP qui décrit les fichiers de cette collection, par exemple un outil pour les vidéos (analyze_animation_json) à côté de celui des photos. Vide : l'outil choisi dans les réglages. Changer d'outil relance les descriptions. Son argument image est détecté (image_base64, video_base64…).": "MCP server tool that describes this collection's files, for example a video tool (analyze_animation_json) next to the photo one. Empty: the tool chosen in the settings. Changing the tool runs the descriptions again. Its image argument is detected (image_base64, video_base64…).",
+  "Images : photos (jpg, png, webp…). Vidéos : GIF animés et courtes vidéos (mp4, webm, mov…), envoyés tels quels au serveur MCP qui en extrait des images ; taille limitée par le réglage « Taille max d'une vidéo ».": "Images: photos (jpg, png, webp…). Videos: animated GIFs and short videos (mp4, webm, mov…), sent as is to the MCP server, which extracts frames from them; size capped by the \"Max video size\" setting.",
   "Hermes garde sa mémoire dans MEMORY.md et USER.md (copie injectée dans le prompt au début de chaque session, avec un plafond de caractères). whoosh-memory en tient une copie cherchable dans son index « mémoire », avec les conversations et les notes de l'agent. Une entrée retirée de MEMORY.md ou USER.md (quand Hermes condense sa mémoire) reste dans l'index comme archive.": "Hermes keeps its memory in MEMORY.md and USER.md (a copy is injected into the prompt at the start of each session, with a character cap). whoosh-memory keeps a searchable copy in its \"memory\" index, alongside conversations and the agent's notes. An entry removed from MEMORY.md or USER.md (when Hermes consolidates its memory) stays in the index as an archive.",
   "Relit MEMORY.md et USER.md : indexe les entrées absentes de l'index (écrites avant le plugin ou à la main) et archive celles qui ont disparu des fichiers. Fait aussi au démarrage de chaque session.": "Reads MEMORY.md and USER.md again: indexes the entries missing from the index (written before the plugin or by hand) and archives those that disappeared from the files. Also done when each session starts.",
   "Entrées retirées de MEMORY.md ou USER.md, gardées cherchables. Poids réduit au rappel automatique (réglage memory_archive_weight). Seul un oubli explicite (whoosh_forget) les efface.": "Entries removed from MEMORY.md or USER.md, kept searchable. Lower weight in automatic recall (memory_archive_weight setting). Only an explicit forget (whoosh_forget) deletes them.",

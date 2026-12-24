@@ -222,6 +222,15 @@ acceptée. `filename` et `path` sont remplis par le plugin.
   décris en français »). `prompt_mode="complete"` (défaut) la place avant les consignes des champs ;
   `"replace"` l'envoie seule, pour un petit modèle comme moondream qui répond en texte libre.
   `{champs}` est remplacé par la liste des champs. Changer la consigne relance les descriptions.
+- **Outil MCP de la collection** (`vision_tool`) : remplace pour cette collection l'outil des
+  réglages (`vision_mcp_tool`), sur le même serveur. Son argument image est redétecté
+  (`video_base64`…) au lieu de reprendre `vision_mcp_image_arg`. Changer d'outil relance les
+  descriptions. Ignoré si le modèle de vision n'est pas un serveur MCP.
+- **Vidéos** (`media="videos"`) : GIF animés et courtes vidéos (`gif mp4 webm mov mkv m4v` par
+  défaut), envoyés tels quels à l'outil MCP, qui en extrait des images (ex.
+  `analyze_animation_json`). Serveur MCP obligatoire ; au-delà de `photos_video_max_mb` (9 Mo par
+  défaut), la vidéo est écartée. Pas d'aperçu des vidéos dans le tableau de bord (GIF : première
+  image).
 - Le schéma de l'index est déduit avec `SchemaDiscovery` de whoosh-ng quand il est disponible (options de
   champ natives à partir de whoosh-ng 5.5), sinon construit directement.
 

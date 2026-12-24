@@ -253,6 +253,18 @@ function SmallBadge(props) {
 // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
 // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
 var WM_EN = {
+  "Outil des réglages ({0})": "Tool from the settings ({0})",
+  "vide : outil des réglages": "empty: tool from the settings",
+  "Outil MCP de la collection": "Collection MCP tool",
+  "Les vidéos ne sont décrites que par un serveur MCP : choisis « Serveur MCP » comme modèle de vision dans les réglages.": "Videos are only described by an MCP server: choose \"MCP server\" as the vision model in the settings.",
+  "défaut : gif mp4 webm mov mkv m4v": "default: gif mp4 webm mov mkv m4v",
+  "Fichiers à décrire": "Files to describe",
+  "Images (photos)": "Images (photos)",
+  "Vidéos et GIF animés": "Videos and animated GIFs",
+  "{0} vidéo(s)": "{0} video(s)",
+  "vidéo": "video",
+  "Outil du serveur MCP qui décrit les fichiers de cette collection, par exemple un outil pour les vidéos (analyze_animation_json) à côté de celui des photos. Vide : l'outil choisi dans les réglages. Changer d'outil relance les descriptions. Son argument image est détecté (image_base64, video_base64…).": "MCP server tool that describes this collection's files, for example a video tool (analyze_animation_json) next to the photo one. Empty: the tool chosen in the settings. Changing the tool runs the descriptions again. Its image argument is detected (image_base64, video_base64…).",
+  "Images : photos (jpg, png, webp…). Vidéos : GIF animés et courtes vidéos (mp4, webm, mov…), envoyés tels quels au serveur MCP qui en extrait des images ; taille limitée par le réglage « Taille max d'une vidéo ».": "Images: photos (jpg, png, webp…). Videos: animated GIFs and short videos (mp4, webm, mov…), sent as is to the MCP server, which extracts frames from them; size capped by the \"Max video size\" setting.",
   "Hermes garde sa mémoire dans MEMORY.md et USER.md (copie injectée dans le prompt au début de chaque session, avec un plafond de caractères). whoosh-memory en tient une copie cherchable dans son index « mémoire », avec les conversations et les notes de l'agent. Une entrée retirée de MEMORY.md ou USER.md (quand Hermes condense sa mémoire) reste dans l'index comme archive.": "Hermes keeps its memory in MEMORY.md and USER.md (a copy is injected into the prompt at the start of each session, with a character cap). whoosh-memory keeps a searchable copy in its \"memory\" index, alongside conversations and the agent's notes. An entry removed from MEMORY.md or USER.md (when Hermes consolidates its memory) stays in the index as an archive.",
   "Relit MEMORY.md et USER.md : indexe les entrées absentes de l'index (écrites avant le plugin ou à la main) et archive celles qui ont disparu des fichiers. Fait aussi au démarrage de chaque session.": "Reads MEMORY.md and USER.md again: indexes the entries missing from the index (written before the plugin or by hand) and archives those that disappeared from the files. Also done when each session starts.",
   "Entrées retirées de MEMORY.md ou USER.md, gardées cherchables. Poids réduit au rappel automatique (réglage memory_archive_weight). Seul un oubli explicite (whoosh_forget) les efface.": "Entries removed from MEMORY.md or USER.md, kept searchable. Lower weight in automatic recall (memory_archive_weight setting). Only an explicit forget (whoosh_forget) deletes them.",
@@ -774,6 +786,8 @@ function createWhooshMemoryUI(env) {
     template_save: "Enregistre les champs ci-dessus (et la consigne pour des photos) comme modèle réutilisable par cet agent. Si le partage des modèles est activé dans la configuration, tu peux aussi le proposer à tous les agents de l'installation.",
     template_delete: "Supprime ce modèle enregistré. Les collections déjà créées avec lui ne changent pas.",
     prompt: "Texte ajouté à la consigne envoyée au modèle de vision : qui est sur les photos, langue, style, ce qu'il faut ignorer. Pour un serveur MCP, il faut aussi renseigner « Argument consigne de l'outil » dans les réglages, sinon la consigne n'est pas transmise.",
+    vision_tool: "Outil du serveur MCP qui décrit les fichiers de cette collection, par exemple un outil pour les vidéos (analyze_animation_json) à côté de celui des photos. Vide : l'outil choisi dans les réglages. Changer d'outil relance les descriptions. Son argument image est détecté (image_base64, video_base64…).",
+    media: "Images : photos (jpg, png, webp…). Vidéos : GIF animés et courtes vidéos (mp4, webm, mov…), envoyés tels quels au serveur MCP qui en extrait des images ; taille limitée par le réglage « Taille max d'une vidéo ».",
     prompt_mode: "« Ajoutée » : ta consigne puis la liste des champs à remplir en JSON (modèles capables : Hermes, API OpenAI). « Seule » : ta consigne est envoyée telle quelle ; la réponse libre va dans le champ « description… » (petits modèles comme moondream).",
     limit: "Nombre maximal d'images décrites lors de ce passage (chaque image = un appel au modèle). Les suivantes restent « en attente » et seront traitées au prochain passage.",
     browse_roots: "Revenir à la liste des racines autorisées.",
@@ -851,8 +865,9 @@ function createWhooshMemoryUI(env) {
     var _r = useState(false), revealed = _r[0], setRevealed = _r[1];
     var hidden = props.sensitive && props.display === "hide";
     var blurred = props.sensitive && props.display !== "show" && !hidden && !revealed;
+    var video = /\.(mp4|webm|mov|mkv|m4v)$/i.test(props.path || "");
     useEffect(function () {
-      if (hidden) return undefined;  // image masquée : jamais téléchargée
+      if (hidden || video) return undefined;  // image masquée : jamais téléchargée ; vidéo : pas d'aperçu
       var live = true, release = null;
       env.thumb(props.path).then(function (r) {
         if (!r) return;
@@ -866,6 +881,10 @@ function createWhooshMemoryUI(env) {
     if (hidden) {
       return h("div", { className: box + " flex items-center justify-center p-1 text-center text-xs text-muted-foreground",
         title: T("Image sensible masquée (réglage « Images sensibles dans le dashboard »)") }, T("Image masquée"));
+    }
+    if (video && !hidden) {
+      return h("div", { className: box + " flex items-center justify-center text-xs text-muted-foreground",
+        title: props.path }, "▶ " + T("vidéo"));
     }
     return h("div", { className: box },
       url ? h("img", { src: url, alt: "", className: "h-full w-full object-cover",
@@ -907,6 +926,7 @@ function createWhooshMemoryUI(env) {
       error ? h("div", { className: "text-sm text-destructive" }, error) : null,
       !atRoots ? h("div", { className: "flex flex-wrap items-center gap-2 text-sm" },
         h("span", null, T("{0} image(s) dans ce dossier", data.images)),
+        data.videos ? h("span", null, T("{0} vidéo(s)", data.videos)) : null,
         data.images ? h(Btn, { help: HELP.browse_preview, onClick: function () { setPreview(!preview); } },
           preview ? T("Masquer l'aperçu") : T("Aperçu")) : null,
         h(Btn, { help: HELP.browse_pick, onClick: function () { props.onPick(data.path); } },
@@ -1001,7 +1021,7 @@ function createWhooshMemoryUI(env) {
       mode: "create", name: "", description: "", kind: "photos", paths: [], extensions: "",
       rows: defaultRows(types, "photos"), rowsOrig: "", lockedNames: [], json: null, touched: false,
       template: "builtin:default-photos",
-      prompt: "", prompt_mode: "complete", synonyms: "", query_bridge: "",
+      prompt: "", prompt_mode: "complete", synonyms: "", query_bridge: "", media: "images", vision_tool: "",
       private: false, limit: "", sourcesOrig: [], settings: Object.assign({}, VEILLE_DEFAULTS)
     };
   }
@@ -1279,6 +1299,8 @@ function createWhooshMemoryUI(env) {
         if (f.kind === "photos") {
           body.prompt = f.prompt;
           body.prompt_mode = f.prompt_mode;
+          body.media = f.media;
+          body.vision_tool = f.vision_tool;
         }
         if (noSource) {
           body = { description: f.description, private: f.private };
@@ -1295,6 +1317,7 @@ function createWhooshMemoryUI(env) {
           extensions: noSource ? null : exts, schema: schema.fields.length ? schema : null,
           prompt: f.prompt, prompt_mode: f.prompt_mode, private: f.private,
           synonyms: f.synonyms, query_bridge: f.query_bridge,
+          media: f.kind === "photos" ? f.media : null, vision_tool: f.kind === "photos" ? f.vision_tool : null,
           settings: f.kind === "veille" ? f.settings : null
         }).then(function () {
           if (noSource) return null;
@@ -1353,7 +1376,8 @@ function createWhooshMemoryUI(env) {
         browsing ? h(FolderBrowser, { start: f.paths[f.paths.length - 1] || "", onPick: addPath,
           onClose: function () { setBrowsing(false); } }) : null,
         !noSource ? h(Field, { label: T("Extensions (facultatif)"), help: HELP.extensions,
-          hint: f.kind === "photos" ? T("défaut : jpg jpeg png webp gif bmp tif tiff heic") : T("ex. .pdf .docx .md") },
+          hint: f.kind === "photos" ? (f.media === "videos" ? T("défaut : gif mp4 webm mov mkv m4v")
+            : T("défaut : jpg jpeg png webp gif bmp tif tiff heic")) : T("ex. .pdf .docx .md") },
           h("input", { className: inputCls, value: f.extensions, onChange: upd("extensions") })) : null,
         !edit ? h(TemplatePicker, {
           kind: f.kind, value: f.template, templates: props.templates,
@@ -1402,6 +1426,13 @@ function createWhooshMemoryUI(env) {
             .catch(function (e) { props.onError(errText(e)); return false; });
         } }),
         f.kind === "photos" ? h(React.Fragment, null,
+          h("div", { className: "grid gap-4 md:grid-cols-2" },
+            h(Field, { label: T("Fichiers à décrire"), help: HELP.media },
+              h("select", { className: inputCls, value: f.media || "images", onChange: upd("media") },
+                h("option", { value: "images" }, T("Images (photos)")),
+                h("option", { value: "videos" }, T("Vidéos et GIF animés")))),
+            h(CollectionToolField, { value: f.vision_tool || "", media: f.media,
+              onChange: function (val) { set(Object.assign({}, f, { vision_tool: val })); } })),
           h(Field, { label: T("Consigne pour le modèle de vision (facultatif)"), help: HELP.prompt,
             hint: T("Contexte ou style attendu. {champs} est remplacé par la liste des champs. Changer la consigne relance les descriptions.") },
             h("textarea", { className: inputCls, rows: 4, value: f.prompt, onChange: upd("prompt"),
@@ -1781,20 +1812,29 @@ function createWhooshMemoryUI(env) {
   }
 
   // Outil MCP : liste des outils réellement proposés par le serveur choisi.
-  function McpToolPicker(props) {
-    var f = props.field, v = props.value === undefined || props.value === null ? f.default : props.value;
-    var vals = props.values || {};
+  // Liste des outils du serveur MCP de vision (réglages et collections de photos). Appelée comme
+  // une fonction depuis un composant (hooks) : renvoie {control, hint, backend}.
+  // opts : value, onChange, values (réglages en cours de saisie), label, emptyLabel (option
+  // vide « outil des réglages » pour une collection).
+  function McpToolPicker(opts) {
+    var v = opts.value || "";
+    var vals = opts.values || {};
     var _t = useState(null), tools = _t[0], setTools = _t[1];
     var _e = useState(""), err = _e[0], setErr = _e[1];
     var _b = useState(false), busy = _b[0], setBusy = _b[1];
     var _m = useState(false), manual = _m[0], setManual = _m[1];
+    var _k = useState(""), backend = _k[0], setBackend = _k[1];
+    var _d = useState(""), defTool = _d[0], setDefTool = _d[1];
     var key = [vals.vision_mcp_server, vals.vision_mcp_url, vals.vision_mcp_transport].join("|");
     function load() {
       setBusy(true); setErr("");
       api("/vision/mcp/tools", "POST", { values: {
         vision_mcp_server: vals.vision_mcp_server, vision_mcp_url: vals.vision_mcp_url,
         vision_mcp_transport: vals.vision_mcp_transport, vision_mcp_headers: vals.vision_mcp_headers } })
-        .then(function (r) { setTools(r.tools || []); setErr(r.error || ""); })
+        .then(function (r) {
+          setTools(r.tools || []); setErr(r.error || "");
+          setBackend(r.backend || ""); setDefTool(r.default_tool || "");
+        })
         .catch(function (e) { setTools([]); setErr(errText(e)); })
         .then(function () { setBusy(false); });
     }
@@ -1803,35 +1843,60 @@ function createWhooshMemoryUI(env) {
       return function () { clearTimeout(timer); };
     }, [key]);
     var list = tools || [];
-    var chosen = list.filter(function (t) { return t.name === v; })[0];
+    var shown = v || (opts.emptyLabel !== undefined ? defTool : "");
+    var chosen = list.filter(function (t) { return t.name === shown; })[0];
+    // Styles en ligne : la page de réglages de Hermes n'a pas toutes les classes utilitaires du
+    // plugin ; sans largeur bornée, la liste s'étalait par-dessus le libellé.
+    var row = { display: "flex", alignItems: "center", gap: "0.5rem", width: "100%", maxWidth: "22rem" };
+    var grow = { flex: "1 1 auto", minWidth: 0, width: "100%" };
     var control;
     if (list.length && !manual) {
       var names = list.map(function (t) { return t.name; });
       if (v && names.indexOf(v) < 0) names.unshift(v);  // valeur enregistrée absente du serveur
-      control = h("div", { className: "flex items-center gap-2" },
-        h("select", { className: inputCls, value: v || "", "aria-label": f.label || f.key,
-          onChange: function (e) { props.onChange(e.target.value); } },
-          names.map(function (n) {
-            var t = list.filter(function (x) { return x.name === n; })[0];
-            return h("option", { key: n, value: n, title: t ? t.description : "" },
-              t ? n + (t.description ? " — " + t.description.slice(0, 60) : "") : T("{0} (absent du serveur)", n));
-          })),
+      var options = names.map(function (n) {
+        var t = list.filter(function (x) { return x.name === n; })[0];
+        return h("option", { key: n, value: n, title: t ? t.description : "" },
+          t ? n : T("{0} (absent du serveur)", n));
+      });
+      if (opts.emptyLabel !== undefined) {
+        options.unshift(h("option", { key: "", value: "" }, T("Outil des réglages ({0})", defTool || "—")));
+      }
+      control = h("div", { style: row },
+        h("select", { className: inputCls, style: grow, value: v, "aria-label": opts.label,
+          onChange: function (e) { opts.onChange(e.target.value); } }, options),
         h(Btn, { onClick: load, disabled: busy, help: T("Relire la liste des outils du serveur.") }, busy ? "…" : "↻"),
         h(Btn, { onClick: function () { setManual(true); }, help: T("Saisir le nom de l'outil à la main.") }, T("Saisir")));
     } else {
-      control = h("div", { className: "flex items-center gap-2" },
-        h("input", { className: inputCls, value: v || "", "aria-label": f.label || f.key,
-          onChange: function (e) { props.onChange(e.target.value); } }),
+      control = h("div", { style: row },
+        h("input", { className: inputCls, style: grow, value: v, "aria-label": opts.label,
+          placeholder: opts.emptyLabel !== undefined ? T("vide : outil des réglages") : "",
+          onChange: function (e) { opts.onChange(e.target.value); } }),
         h(Btn, { onClick: function () { setManual(false); load(); }, disabled: busy,
           help: T("Lister les outils du serveur MCP choisi.") }, busy ? T("Lecture…") : T("Lister les outils")));
     }
     var hint = err ? T("Outils indisponibles : {0}", err)
       : busy && !tools ? T("Lecture des outils du serveur…")
-      : chosen ? T("Paramètres : {0}", chosen.params.map(function (p) {
+      : chosen ? (chosen.description ? chosen.description.slice(0, 160) + (chosen.description.length > 160 ? "…" : "") + " · " : "")
+        + T("Paramètres : {0}", chosen.params.map(function (p) {
           return p.name + (p.type ? " (" + p.type + ")" : "") + (p.required ? " *" : "");
         }).join(", ") || "—") + (chosen.image_arg_guess ? " · " + T("argument image détecté : {0}", chosen.image_arg_guess) : "")
       : tools && !list.length ? T("Le serveur ne propose aucun outil.") : null;
-    return { control: control, hint: hint };
+    return { control: control, hint: hint, backend: backend };
+  }
+
+  // Outil MCP propre à une collection de photos ; masqué si le modèle de vision n'est pas un
+  // serveur MCP (les vidéos le demandent : message à la place).
+  function CollectionToolField(props) {
+    var picked = McpToolPicker({ value: props.value, onChange: props.onChange, emptyLabel: "",
+      label: T("Outil MCP de la collection") });
+    if (!picked.backend) return null;  // pas encore lu
+    if (picked.backend !== "mcp") {
+      return props.media === "videos"
+        ? h("div", { className: "text-sm text-destructive" },
+          T("Les vidéos ne sont décrites que par un serveur MCP : choisis « Serveur MCP » comme modèle de vision dans les réglages."))
+        : null;
+    }
+    return h(Field, { label: T("Outil MCP de la collection"), help: HELP.vision_tool, hint: picked.hint }, picked.control);
   }
 
   function SettingField(props) {
@@ -1841,7 +1906,8 @@ function createWhooshMemoryUI(env) {
     if (f.key === "vision_mcp_server") hint = serverHint(f, v === undefined || v === null ? f.default : v);
     var control = null;
     if (f.key === "vision_mcp_tool") {
-      var picked = McpToolPicker(props);
+      var picked = McpToolPicker({ value: v === undefined || v === null ? f.default : v,
+        onChange: props.onChange, values: props.values, label: f.label || f.key });
       control = picked.control; hint = picked.hint;
     }
     var row = { label: f.label || f.key, help: f.description || (f.secret ? HELP.secret : null), hint: hint,
@@ -2248,6 +2314,7 @@ function createWhooshMemoryUI(env) {
         rowsOrig: JSON.stringify(fromRows(rows)),
         lockedNames: (c.fields || []).map(function (x) { return x.name; }),
         prompt: c.prompt || "", prompt_mode: c.prompt_mode || "complete",
+        media: c.media || "images", vision_tool: c.vision_tool || "",
         synonyms: Object.keys(c.synonyms || {}).map(function (k) { return k + ": " + c.synonyms[k].join(", "); }).join("\n"),
         query_bridge: c.query_bridge || "",
         private: !!c.private, limit: "",

@@ -34,7 +34,9 @@ from .photo_schema import PhotoField, filled_fields, schema_hash, validate_photo
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "MEDIA",
     "PHOTO_EXTENSIONS",
+    "VIDEO_EXTENSIONS",
     "FIELD_PREFIX",
     "build_index_schema",
     "fields_from_entry",
@@ -45,6 +47,9 @@ __all__ = [
 PHOTO_EXTENSIONS = (
     ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".heic",
 )
+#: Collections ``media: videos`` : GIF animés et courtes vidéos, envoyés tels quels à l'outil MCP.
+VIDEO_EXTENSIONS = (".gif", ".mp4", ".webm", ".mov", ".mkv", ".m4v")
+MEDIA = ("images", "videos")
 FIELD_PREFIX = "f_"
 _COMMIT_EVERY = 10
 _LOCK_TIMEOUT = 10.0
@@ -546,5 +551,5 @@ def forget_photo(folder: Path, path: str) -> bool:
     return True
 
 
-def default_extensions() -> list[str]:
-    return sorted(PHOTO_EXTENSIONS)
+def default_extensions(media: str = "images") -> list[str]:
+    return sorted(VIDEO_EXTENSIONS if media == "videos" else PHOTO_EXTENSIONS)

@@ -1420,6 +1420,16 @@ class WhooshMemoryProvider(MemoryProvider):
                                 "instructions only (small model answering in free text)."
                             ),
                         },
+                        "media": {
+                            "type": "string",
+                            "enum": ["images", "videos"],
+                            "description": "photos: videos = animated GIFs and short videos "
+                            "(MCP vision server only).",
+                        },
+                        "vision_tool": {
+                            "type": "string",
+                            "description": "photos: MCP tool for this collection ('' = setting).",
+                        },
                         "limit": {
                             "type": "integer",
                             "minimum": 0,
@@ -1957,6 +1967,8 @@ class WhooshMemoryProvider(MemoryProvider):
                     schema=args.get("schema"),
                     synonyms=args.get("synonyms"),
                     query_bridge=str(args.get("query_bridge") or ""),
+                    media=str(args.get("media") or "images"),
+                    vision_tool=str(args.get("vision_tool") or ""),
                 )
             if created["sources"]:
                 created["scan"] = self._scan_collection(
@@ -1981,6 +1993,8 @@ class WhooshMemoryProvider(MemoryProvider):
                     schema=args.get("schema"),
                     synonyms=args.get("synonyms"),
                     query_bridge=args.get("query_bridge"),
+                    media=args.get("media"),
+                    vision_tool=args.get("vision_tool"),
                 )
         if action == "index":
             colls.get(name)  # erreur claire si inconnue
@@ -2440,6 +2454,17 @@ class WhooshMemoryProvider(MemoryProvider):
                 "minimum": 1,
                 "maximum": 100000,
                 "when": {"vision_backend": ["hermes", "mcp", "openai"]},
+            },
+            {
+                "key": "photos_video_max_mb",
+                "label": "Taille max d'une vidéo (Mo)",
+                "description": "Collections de vidéos : fichier envoyé tel quel au serveur MCP ; "
+                "au-delà, la vidéo est écartée (le serveur a sa propre limite).",
+                "type": "integer",
+                "default": 9,
+                "minimum": 1,
+                "maximum": 200,
+                "when": {"vision_backend": ["mcp"]},
             },
             {
                 "key": "photos_sensitive_display",

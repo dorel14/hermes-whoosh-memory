@@ -112,6 +112,10 @@ EN: dict[str, str] = {
     "single shared word. 0: no threshold. The agent's search tools are not filtered.",
     "Affichage dans le chat": "Chat display",
     "Indicateur de rappel": "Recall indicator",
+    "Taille max d'une vidéo (Mo)": "Max video size (MB)",
+    "Collections de vidéos : fichier envoyé tel quel au serveur MCP ; au-delà, la vidéo est "
+    "écartée (le serveur a sa propre limite).": "Video collections: the file is sent as is to "
+    "the MCP server; larger videos are skipped (the server has its own limit).",
     # -- réglages de la mémoire (Configuration › Mémoire) --------------------------------------
     "Indexer chaque tour de conversation.": "Index every conversation turn.",
     "Au démarrage, indexer les entrées de MEMORY.md et USER.md absentes de l'index (écrites avant "
