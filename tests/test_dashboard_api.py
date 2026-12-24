@@ -186,7 +186,8 @@ def test_settings_tab(client, monkeypatch):
     api = "/api/plugins/whoosh-memory/settings"
     data = client.get(api).json()
     ids = [s["id"] for s in data["sections"]]
-    assert ids == ["vision", "collections"]
+    assert ids == ["vision", "collections", "chat"]
+    assert data["values"]["recall_indicator"] is False
     assert data["values"]["vision_backend"] == "none" and data["secrets"] == {"vision_token": False}
     assert "vision_token" not in data["values"]
     ok = client.put(api, json={"values": {"vision_backend": "openai", "photos_batch_size": "50",

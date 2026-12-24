@@ -38,7 +38,7 @@ DEFAULTS: Dict[str, Any] = {
     "skills_project_dirs": True,  # skills du dossier de travail (projet approuvé), comme Hermes
     "prefetch_current_session": False,  # ne pas réinjecter la conversation en cours
     "prefetch_bot_turns": False,  # messages d'autres agents (groupes) : pas de rappel automatique
-    "recall_indicator": True,  # ligne « 🧠 whoosh-memory — recalled N memories » dans le chat
+    "recall_indicator": False,  # ligne « 🧠 whoosh-memory — recalled N memories » dans le chat
     "templates_shared": False,
     "photos_sensitive_display": "blur",  # blur | hide | show (dashboard)
     "photos_sensitive_rule": "niveau: nsfw",

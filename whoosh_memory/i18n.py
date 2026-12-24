@@ -110,6 +110,8 @@ EN: dict[str, str] = {
     "filtrés.": "Share (0 to 1) of the question's words, weighted by rarity, that a memory "
     "must contain to be injected before the turn. Avoids injecting unrelated memories over a "
     "single shared word. 0: no threshold. The agent's search tools are not filtered.",
+    "Affichage dans le chat": "Chat display",
+    "Indicateur de rappel": "Recall indicator",
     # -- réglages de la mémoire (Configuration › Mémoire) --------------------------------------
     "Indexer chaque tour de conversation.": "Index every conversation turn.",
     "Au démarrage, indexer les entrées de MEMORY.md et USER.md absentes de l'index (écrites avant "
