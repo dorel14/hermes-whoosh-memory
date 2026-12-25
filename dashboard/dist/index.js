@@ -15,6 +15,34 @@
   // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
   // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
   var WM_EN = {
+    "Partage entre agents": "Sharing between agents",
+    "Cet agent : {0}": "This agent: {0}",
+    "Partager avec": "Share with",
+    "Aucun autre agent (profil Hermes).": "No other agent (Hermes profile).",
+    "Collections partagées": "Shared collections",
+    "Une collection privée ne se partage pas.": "A private collection cannot be shared.",
+    "Aucune collection cochée : rien n'est partagé.": "No collection checked: nothing is shared.",
+    "Partagé avec cet agent": "Shared with this agent",
+    "Rien pour l'instant.": "Nothing yet.",
+    "Journal des accès": "Access log",
+    "tous les agents": "all agents",
+    "toutes les actions": "all actions",
+    "rappel automatique": "automatic recall",
+    "tous les accès": "all accesses",
+    "cet agent": "this agent",
+    "autres agents (partage)": "other agents (sharing)",
+    "Actualiser": "Refresh",
+    "{0} accès": "{0} access(es)",
+    "Action": "Action",
+    "Cible": "Target",
+    "Requête": "Query",
+    "Résultats": "Results",
+    "Qui": "Who",
+    "mémoire": "memory",
+    "erreur": "error",
+    "Aucun accès enregistré.": "No access recorded.",
+    "Cochez les agents (profils Hermes) avec qui partager, puis les collections partagées. Ils les voient en lecture seule, sous le nom agent/collection, dans leurs outils de recherche (pas dans le rappel automatique). Chacun de leurs accès est noté dans le journal des accès de cet agent. Une collection privée ne se partage pas.": "Check the agents (Hermes profiles) to share with, then the shared collections. They see them read-only, named agent/collection, in their search tools (not in automatic recall). Each of their accesses is written to this agent's access log. A private collection cannot be shared.",
+    "Chaque lecture de la mémoire : outils de recherche, rappel automatique, et accès des autres agents aux collections partagées (↘). Les secrets sont masqués dans les requêtes. Réglage « Journal des accès ».": "Every read of the memory: search tools, automatic recall, and other agents' accesses to shared collections (↘). Secrets are masked in queries. Setting \"Access log\".",
     "{0} entité(s), {1} relation(s)": "{0} entity(ies), {1} relation(s)",
     "entités": "entities",
     "résumés": "summaries",
@@ -564,6 +592,8 @@
     var HELP_FR = {
       name: "Identifiant de la collection, utilisé par l'agent (whoosh_collection_search, collections=[...]). Ne peut plus être changé ensuite.",
       kind: "Photos : chaque image est envoyée au modèle de vision, qui remplit les champs ci-dessous ; la fiche est ensuite indexée. Fichiers : le texte des documents est indexé, les champs sont lus dans leurs métadonnées. Veille : sources enregistrées par l'agent. Fiches : entrées remplies par l'agent selon tes champs (contacts, lectures, recettes, matériel…).",
+      sharing: "Cochez les agents (profils Hermes) avec qui partager, puis les collections partagées. Ils les voient en lecture seule, sous le nom agent/collection, dans leurs outils de recherche (pas dans le rappel automatique). Chacun de leurs accès est noté dans le journal des accès de cet agent. Une collection privée ne se partage pas.",
+      access_log: "Chaque lecture de la mémoire : outils de recherche, rappel automatique, et accès des autres agents aux collections partagées (↘). Les secrets sont masqués dans les requêtes. Réglage « Journal des accès ».",
       private: "Une collection privée n'est visible que des admins et des agents autorisés (cron, sous-agents). Les autres utilisateurs ne la voient pas et ne peuvent pas y chercher.",
       description: "Affichée à l'agent dans son prompt : c'est elle qui lui dit quand chercher dans cette collection. Dis quoi et quand.",
       paths: "Dossiers du serveur à indexer, sous-dossiers compris. Seuls HERMES_HOME et les racines de collections_allowed_roots sont accessibles ; en Docker, le dossier de l'hôte doit être monté dans le conteneur.",
@@ -1378,6 +1408,7 @@
           data && data.memory ? h(MemoryDetail, { detail: data.memory, onChange: load }) : null,
           data ? h(RecallTest, null) : null,
           data ? h(MemoryExplorer, null) : null,
+          data ? h(AccessLogPanel, null) : null,
           data ? h(WorkNotesPanel, null) : null,
           recent.length ? recent.map(function (j) { return h(ProgressRow, { key: j.job, job: j }); })
             : data ? h("div", { className: "text-xs text-muted-foreground" }, T("Aucune indexation récente.")) : null,
@@ -1421,6 +1452,107 @@
                 h("div", { className: "font-mono text-muted-foreground" }, n.id)),
               h("td", null, label(n.verdict || "none")));
           }))) : h("div", { className: "text-xs text-muted-foreground" }, T("Aucune note pour l'instant.")));
+    }
+
+    // Partage entre agents (étape 6) : avec qui, quelles collections ; ce que les autres partagent.
+    function SharingPanel(props) {
+      var _d = useState(null), data = _d[0], setData = _d[1];
+      var _m = useState(""), msg = _m[0], setMsg = _m[1];
+      function load() { api("/sharing").then(setData).catch(function (e) { setMsg(errText(e)); }); }
+      useEffect(load, [props.version]);
+      function toggleAgent(name) {
+        var list = data.share_with.indexOf(name) >= 0
+          ? data.share_with.filter(function (n) { return n !== name; }) : data.share_with.concat([name]);
+        api("/sharing", "PUT", { share_with: list }).then(function () { setMsg(""); load(); })
+          .catch(function (e) { setMsg(errText(e)); });
+      }
+      function toggleCollection(c) {
+        api("/sharing/collections/" + encodeURIComponent(c.name), "PUT", { shared: !c.shared })
+          .then(function () { setMsg(""); load(); }).catch(function (e) { setMsg(errText(e)); });
+      }
+      if (!data) return msg ? h("div", { className: "text-xs text-destructive" }, msg) : null;
+      return h(Card, null,
+        h(CardHeader, null, h("div", { className: "flex items-center" },
+          h(CardTitle, null, T("Partage entre agents")), h(Help, { text: HELP.sharing }))),
+        h(CardContent, { className: "flex flex-col gap-3 text-sm" },
+          msg ? h("div", { className: "text-xs text-destructive" }, msg) : null,
+          h("div", { className: "text-xs text-muted-foreground" }, T("Cet agent : {0}", data.profile)),
+          h("div", { className: "flex flex-col gap-1" },
+            h("div", { className: "font-medium" }, T("Partager avec")),
+            data.profiles.length ? h("div", { className: "flex flex-wrap gap-3" }, data.profiles.map(function (n) {
+              return h("label", { key: n, className: "flex items-center gap-1" },
+                h("input", { type: "checkbox", checked: data.share_with.indexOf(n) >= 0, onChange: function () { toggleAgent(n); } }), n);
+            })) : h("div", { className: "text-xs text-muted-foreground" }, T("Aucun autre agent (profil Hermes)."))),
+          h("div", { className: "flex flex-col gap-1" },
+            h("div", { className: "font-medium" }, T("Collections partagées")),
+            data.collections.length ? h("div", { className: "flex flex-wrap gap-3" }, data.collections.map(function (c) {
+              return h("label", { key: c.name, className: "flex items-center gap-1", title: c.private ? T("Une collection privée ne se partage pas.") : "" },
+                h("input", { type: "checkbox", checked: c.shared, disabled: c.private && !c.shared, onChange: function () { toggleCollection(c); } }),
+                c.name + (c.private ? " (" + T("privée") + ")" : ""));
+            })) : h("div", { className: "text-xs text-muted-foreground" }, T("Aucune collection pour l'instant."))),
+          data.share_with.length && !data.collections.some(function (c) { return c.shared; })
+            ? h("div", { className: "text-xs text-muted-foreground" }, T("Aucune collection cochée : rien n'est partagé.")) : null,
+          h("div", { className: "flex flex-col gap-1" },
+            h("div", { className: "font-medium" }, T("Partagé avec cet agent")),
+            data.incoming.length ? data.incoming.map(function (s) {
+              return h("div", { key: s.agent, className: "text-xs" },
+                h("strong", null, s.agent), " : " + s.collections.map(function (n) { return s.agent + "/" + n; }).join(", "));
+            }) : h("div", { className: "text-xs text-muted-foreground" }, T("Rien pour l'instant.")))));
+    }
+
+    // Journal des accès à la mémoire (étape 6).
+    function AccessLogPanel() {
+      var _d = useState(null), data = _d[0], setData = _d[1];
+      var _f = useState({ agent: "", action: "", direction: "", q: "" }), f = _f[0], setF = _f[1];
+      var _o = useState(0), offset = _o[0], setOffset = _o[1];
+      var _e = useState(""), err = _e[0], setErr = _e[1];
+      var PAGE = 50;
+      function load(off) {
+        var o = off === undefined ? offset : off;
+        setOffset(o);
+        api("/access-log?limit=" + PAGE + "&offset=" + o + "&agent=" + encodeURIComponent(f.agent) +
+          "&action=" + encodeURIComponent(f.action) + "&direction=" + encodeURIComponent(f.direction) +
+          "&q=" + encodeURIComponent(f.q)).then(setData).catch(function (e) { setErr(errText(e)); });
+      }
+      useEffect(function () { load(0); }, [f.agent, f.action, f.direction]);
+      function set(k) { return function (e) { var n = Object.assign({}, f); n[k] = e.target.value; setF(n); }; }
+      return h("div", { className: "flex flex-col gap-2 rounded-md border border-border p-3" },
+        h("div", { className: "flex items-center text-sm font-medium" }, T("Journal des accès"), h(Help, { text: HELP.access_log })),
+        err ? h("div", { className: "text-xs text-destructive" }, err) : null,
+        h("div", { className: "flex flex-wrap items-center gap-2" },
+          h("select", { className: inputCls, style: { maxWidth: "10rem" }, value: f.agent, onChange: set("agent") },
+            h("option", { value: "" }, T("tous les agents")),
+            (data ? data.agents : []).map(function (a) { return h("option", { key: a, value: a }, a); })),
+          h("select", { className: inputCls, style: { maxWidth: "14rem" }, value: f.action, onChange: set("action") },
+            h("option", { value: "" }, T("toutes les actions")),
+            (data ? data.actions : []).map(function (a) { return h("option", { key: a, value: a }, a === "recall" ? T("rappel automatique") : a); })),
+          h("select", { className: inputCls, style: { maxWidth: "12rem" }, value: f.direction, onChange: set("direction") },
+            h("option", { value: "" }, T("tous les accès")),
+            h("option", { value: "local" }, T("cet agent")),
+            h("option", { value: "in" }, T("autres agents (partage)"))),
+          h("input", { className: inputCls, style: { maxWidth: "14rem" }, value: f.q, placeholder: T("mots à chercher"),
+            onChange: set("q"), onKeyDown: function (e) { if (e.key === "Enter") load(0); } }),
+          h(Btn, { onClick: function () { load(0); } }, T("Actualiser"))),
+        data ? h("div", { className: "text-xs text-muted-foreground" }, T("{0} accès", data.total)) : null,
+        data && data.entries.length ? h("div", { style: { overflowX: "auto" } }, h("table", { className: "w-full text-xs" },
+          h("thead", null, h("tr", { className: "text-left text-muted-foreground" },
+            [T("Date"), T("Agent"), T("Action"), T("Cible"), T("Requête"), T("Résultats"), T("Qui")].map(function (c) {
+              return h("th", { key: c, className: "pr-2 font-normal" }, c);
+            }))),
+          h("tbody", null, data.entries.map(function (r, i) {
+            return h("tr", { key: offset + i, className: "align-top" },
+              h("td", { className: "pr-2 whitespace-nowrap" }, new Date(r.at * 1000).toLocaleString()),
+              h("td", { className: "pr-2" }, (r.direction === "in" ? "↘ " : "") + (r.agent || "—")),
+              h("td", { className: "pr-2" }, r.action === "recall" ? T("rappel automatique") : r.action),
+              h("td", { className: "pr-2" }, r.target || T("mémoire")),
+              h("td", { className: "pr-2", style: { wordBreak: "break-word" } }, r.query || ""),
+              h("td", { className: "pr-2" }, r.error ? T("erreur") : r.count == null ? "—" : String(r.count)),
+              h("td", null, [r.user, r.chat, r.platform].filter(Boolean).join(" · ")));
+          })))) : data ? h("div", { className: "text-xs text-muted-foreground" }, T("Aucun accès enregistré.")) : null,
+        data && data.total > PAGE ? h("div", { className: "flex items-center gap-2 text-xs" },
+          h(Btn, { disabled: offset <= 0, onClick: function () { load(Math.max(0, offset - PAGE)); } }, "‹"),
+          h("span", null, T("{0}–{1} sur {2}", offset + 1, Math.min(offset + PAGE, data.total), data.total)),
+          h(Btn, { disabled: offset + PAGE >= data.total, onClick: function () { load(offset + PAGE); } }, "›")) : null);
     }
 
     // Explorateur de la mémoire (étape 3) : parcourir, épingler, oublier, exporter, importer.
@@ -2230,6 +2362,7 @@
       var list = data ? data.collections : [];
       return h("div", { className: "flex flex-col gap-4" },
         h(IndexingPanel, null),
+        h(SharingPanel, { version: list.length }),
         h(Card, null,
           h(CardHeader, null, h("div", { className: "flex flex-wrap items-center justify-between gap-2" },
             h(CardTitle, null, T("Collections whoosh-memory")),

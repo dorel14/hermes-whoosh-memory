@@ -753,6 +753,27 @@ leurs liens (« Lina travaille sur whoosh-ng »). Cela ne coûte pas d'appel en 
 - **Oubli** : oublier les tours retire les relations qui n'avaient qu'eux pour source, puis les
   entités devenues orphelines. L'export JSONL inclut entités et relations.
 
+### Partage entre agents et journal des accès
+
+**Partage.** Chaque agent (profil Hermes) décide de ce qu'il partage, depuis la page Collections
+de son tableau de bord, section « Partage entre agents ». Il coche :
+- les agents avec qui il partage (`share_with`) ;
+- les collections partagées.
+
+Un agent avec qui l'on partage voit ces collections en lecture seule, sous le nom
+`agent/collection`, dans `whoosh_collections list` et `whoosh_collection_search`. Il ne peut ni y
+écrire ni les modifier, et le rappel automatique ne s'en sert pas. Une collection privée ne se
+partage jamais. Rien n'est copié : l'index du propriétaire est lu directement. Retirer un agent ou
+décocher une collection coupe l'accès en moins de 30 secondes.
+
+**Journal des accès** (réglage `access_log`, actif par défaut). Une ligne par lecture de la
+mémoire : outils de recherche, rappel automatique (quand il injecte quelque chose) et outils de
+collections. Chaque ligne donne la date, l'agent, l'action, la cible, la requête (secrets masqués),
+le nombre de résultats, l'utilisateur et la conversation. Les accès d'un autre agent à une
+collection partagée sont écrits dans le journal du propriétaire (↘ dans le tableau de bord). Le
+journal se consulte et se filtre dans le tableau de bord. Fichier `access.jsonl`, limité à 2 Mo,
+avec un ancien fichier gardé.
+
 ## Recherche par le sens (embeddings, optionnel)
 
 Par défaut, la mémoire cherche par les mots (BM25, synonymes). Avec un modèle d'embeddings local,

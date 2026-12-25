@@ -46,7 +46,9 @@ DEFAULTS: Dict[str, Any] = {
     "facts_extraction": False,  # faits extraits en fin de conversation (modèle auxiliaire)
     "facts_min_turns": 2,
     "facts_consolidation": False,
-    "entities_extraction": False,  # entités et relations, dans le même appel que les faits  # passage quotidien par le modèle (doublons, contradictions…)
+    "entities_extraction": False,
+    "access_log": True,  # journal des accès à la mémoire (tableau de bord)
+    "share_with": [],  # agents (profils Hermes) avec qui partager les collections marquées  # entités et relations, dans le même appel que les faits  # passage quotidien par le modèle (doublons, contradictions…)
     "consolidation_interval_hours": 24,
     "work_notes": False,  # notes en cours de travail (façon Hindsight Thoughts)
     "work_notes_per_turn": 2,

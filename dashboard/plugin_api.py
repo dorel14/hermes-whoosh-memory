@@ -1009,6 +1009,75 @@ def memory_import(body: dict = Body(...)) -> dict[str, Any]:
         raise _http(400, _t(str(exc))) from exc
 
 
+# -- partage entre agents et journal des accès (étape 6) ------------------------------
+
+
+def _sharing():
+    _engine()
+    return importlib.import_module(f"{_PKG}.sharing")
+
+
+@router.get("/sharing")
+def get_sharing() -> dict[str, Any]:
+    """Agents (profils Hermes) avec qui ce profil partage, collections partagées, et ce que les
+    autres agents partagent avec lui."""
+    sharing = _sharing()
+    home = _home()
+    colls, config = _collections()
+    registry = colls._load()
+    return {
+        "profile": sharing.profile_name(home),
+        "profiles": sorted(sharing.profiles(exclude=home)),
+        "share_with": sharing.share_with(config),
+        "collections": [{"name": n, "shared": bool(e.get("shared")),
+                         "private": bool(e.get("private")), "kind": e.get("kind", "files")}
+                        for n, e in sorted(registry.items()) if isinstance(e, dict)],
+        "incoming": [{"agent": s["agent"], "collections": s["collections"]}
+                     for s in sharing.incoming(home)],
+    }
+
+
+@router.put("/sharing")
+def put_sharing(body: dict = Body(...)) -> dict[str, Any]:
+    """Corps : ``{"share_with": [agents]}`` (profils Hermes existants)."""
+    wanted = body.get("share_with")
+    if not isinstance(wanted, list):
+        raise _http(400, "share_with est une liste")
+    known = set(_sharing().profiles(exclude=_home()))
+    names = sorted({str(n).strip() for n in wanted if str(n).strip()})
+    unknown = [n for n in names if n not in known]
+    if unknown:
+        raise _http(400, f"agent(s) inconnu(s) : {', '.join(unknown)}")
+    _provider().save_config({"share_with": names}, str(_home()))
+    return {"share_with": names}
+
+
+@router.put("/sharing/collections/{name}")
+def put_collection_shared(name: str, body: dict = Body(...)) -> dict[str, Any]:
+    """Corps : ``{"shared": bool}``. Une collection privée ne se partage pas."""
+    colls, _config = _collections()
+    registry = colls._load()
+    entry = registry.get(name)
+    if not isinstance(entry, dict):
+        raise _http(404, "collection inconnue")
+    shared = bool(body.get("shared"))
+    if shared and entry.get("private"):
+        raise _http(400, "une collection privée ne peut pas être partagée")
+    entry["shared"] = shared
+    colls._save(registry)
+    return {"name": name, "shared": shared}
+
+
+@router.get("/access-log")
+def get_access_log(limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0),
+                   agent: str = Query(""), action: str = Query(""),
+                   direction: str = Query(""), q: str = Query("")) -> dict[str, Any]:
+    _engine()
+    module = importlib.import_module(f"{_PKG}.access_log")
+    return module.read(_data_dir(), limit=limit, offset=offset, agent=agent, action=action,
+                       direction=direction, query=q)
+
+
 @router.post("/recall/test")
 def recall_test(body: dict = Body(...)) -> dict[str, Any]:
     """Ce que le rappel automatique injecterait pour une requête, vu d'une session locale

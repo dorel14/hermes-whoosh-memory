@@ -34,7 +34,17 @@ from agent.memory_provider import (
     spawn_context_thread,
 )
 
-from . import builtin_memory, code_tools, consolidation, entities, facts, notes, vision
+from . import (
+    access_log,
+    builtin_memory,
+    code_tools,
+    consolidation,
+    entities,
+    facts,
+    notes,
+    sharing,
+    vision,
+)
 from .collections import CollectionError, Collections
 from .config import load_config
 from .feedback import FeedbackStore
@@ -250,6 +260,8 @@ class WhooshMemoryProvider(MemoryProvider):
         self._lang_cache: Optional[str] = None
         self._facts: Optional[facts.FactStore] = None
         self._entities: Optional[entities.EntityStore] = None
+        self._shared: Optional[sharing.SharedCollections] = None
+        self._profile = ""
         self._facts_llm: Any = None  # tests : remplace le modèle auxiliaire
         self._consolidation_llm: Any = None
 
@@ -356,6 +368,11 @@ class WhooshMemoryProvider(MemoryProvider):
         except Exception as exc:
             logger.warning("whoosh-memory: collections indisponibles: %s", exc)
             self._collections = None
+        try:
+            self._shared = sharing.SharedCollections(self._hermes_home)
+            self._profile = self._shared.me
+        except Exception as exc:
+            logger.debug("whoosh-memory: partage indisponible : %s", exc)
         if self._collections is not None and self._writes_enabled:
             self._adopt_legacy_veille()
         if self._config.get("work_notes", False):
@@ -925,6 +942,8 @@ class WhooshMemoryProvider(MemoryProvider):
 
     def prefetch(self, query: str, *, session_id: str = "") -> str:
         block = self._prefetch_block(query, session_id=session_id)
+        if block and self._last_recall_count:
+            self._log_access("recall", query=query, count=self._last_recall_count)
         if self._notes is not None:
             self._notes.note_recalled(block)
             pending = self._notes.take_ready().strip()  # notes du tour précédent pas encore lues
@@ -1924,7 +1943,8 @@ class WhooshMemoryProvider(MemoryProvider):
                     "Search one or more collections (all accessible ones if collections is "
                     "omitted). Returns file, note or record, excerpt and score, with the schema "
                     "field values; for a photo collection, path and field values. where filters "
-                    "schema fields (query then optional)."
+                    "schema fields (query then optional). Collections shared by another agent "
+                    "are named agent/collection (read-only)."
                 ),
                 "parameters": {
                     "type": "object",
@@ -2030,7 +2050,38 @@ class WhooshMemoryProvider(MemoryProvider):
         except Exception as exc:
             logger.warning("whoosh-memory: outil %s en échec: %s", tool_name, exc)
             result = {"error": f"{type(exc).__name__}: {exc}"}
+        if self._initialized and tool_name in _LOGGED_TOOLS:
+            args = args or {}
+            target = args.get("collections") or args.get("collection") or args.get("name") or ""
+            if isinstance(target, list):
+                target = ", ".join(str(t) for t in target)
+            self._log_access(
+                tool_name, target=str(target or ""),
+                query=str(args.get("query") or args.get("id") or args.get("path") or ""),
+                count=access_log.summary_of(result),
+                error=bool(isinstance(result, dict) and result.get("error")))
         return json.dumps(result, ensure_ascii=False, default=str)
+
+    def _log_access(self, action: str, *, target: str = "", query: str = "",
+                    count: Optional[int] = None, error: bool = False,
+                    data_dir: Optional[Path] = None, direction: str = "") -> None:
+        """Une ligne du journal des accès (réglage ``access_log``). ``data_dir`` : celui d'un
+        autre agent, pour un accès à une de ses collections partagées."""
+        if self._data_dir is None or not self._config.get("access_log", True):
+            return
+        redact = None
+        if self._config.get("redact_secrets", True):
+            from .secrets_mask import mask_secrets
+
+            def redact(text: str) -> str:
+                return mask_secrets(text)[0]
+        access_log.write(data_dir or self._data_dir, {
+            "agent": self._profile, "action": action, "target": target, "query": query,
+            "count": count, "error": error or None, "direction": direction,
+            "platform": self._platform, "chat": self._chat.get("chat_name") or
+            self._chat.get("chat_id"), "user": self._turn_author_name or
+            self._chat.get("user_name") or self._turn_author_id or self._user_id,
+            "session": self._session_id}, redact=redact)
 
     def _dispatch(self, tool_name: str, args: dict[str, Any]) -> Any:
         if not self._initialized:
@@ -2348,10 +2399,12 @@ class WhooshMemoryProvider(MemoryProvider):
             "(réglages admin_user_ids, admin_platforms, collections_manager_contexts)"
         }
 
+        read_only = {"error": "collection partagée par un autre agent : lecture seule"}
         if tool_name == "whoosh_collection_search":
             visible = self._visible_collections()
+            shared = self._shared.names() if self._shared is not None else []
             wanted = [str(n) for n in (args.get("collections") or [])]
-            unknown = [n for n in wanted if n not in visible]
+            unknown = [n for n in wanted if n not in visible and n not in shared]
             if unknown:
                 return {"error": f"collection inconnue ou inaccessible : {', '.join(unknown)}"}
             limit = min(max(int(args.get("limit", 5)), 1), 20)
@@ -2361,24 +2414,39 @@ class WhooshMemoryProvider(MemoryProvider):
             if not str(args.get("query") or "").strip() and not where:
                 return {"error": "query ou where est obligatoire"}
             expanded: list[dict[str, Any]] = []
-            with self._collections_lock:
-                results = colls.search(
-                    str(args.get("query") or ""),
-                    names=wanted or visible,
-                    tags=args.get("tags") or [],
-                    limit=limit,
-                    where=where,
-                    explicit=bool(wanted),
-                    return_fields=args.get("fields") or None,
-                    expansion_mode=self._expansion_mode(args),
-                    expanded=expanded,
-                )
+            local = [n for n in wanted if n in visible] if wanted else visible
+            remote = [n for n in wanted if n in shared] if wanted else shared
+            kwargs = dict(tags=args.get("tags") or [], limit=limit, where=where,
+                          explicit=bool(wanted), return_fields=args.get("fields") or None,
+                          expansion_mode=self._expansion_mode(args), expanded=expanded)
+            results: list[dict[str, Any]] = []
+            if local or not remote:
+                with self._collections_lock:
+                    results = colls.search(str(args.get("query") or ""), names=local, **kwargs)
+            for qualified in remote:
+                found = self._shared.resolve(qualified) if self._shared is not None else None
+                if found is None:
+                    continue
+                src, name, other = found
+                items = other.search(str(args.get("query") or ""), names=[name], **kwargs)
+                for item in items:
+                    item["collection"] = qualified
+                    item["shared_from"] = src["agent"]
+                results.extend(items)
+                self._log_access("whoosh_collection_search", target=name, direction="in",
+                                 query=str(args.get("query") or ""), count=len(items),
+                                 data_dir=Path(src["home"]) / PROVIDER_NAME)
+            if remote:
+                results.sort(key=lambda r: -float(r.get("score") or 0.0))
+                results = results[:limit]
             out = {"results": results}
             if expanded:
                 out["expanded_terms"] = expanded
             return out
 
         if tool_name == "whoosh_collection_add":
+            if "/" in str(args.get("collection") or ""):
+                return read_only
             if not self._can_manage_collections():
                 return denied
             with self._collections_lock:
@@ -2403,9 +2471,22 @@ class WhooshMemoryProvider(MemoryProvider):
             out = self._templates_action(action, name, args)
             if out is not None:
                 return out
+        if "/" in name:
+            return read_only
         if action == "list":
             with self._collections_lock:
-                return {"collections": [colls.summary(n) for n in self._visible_collections()]}
+                listed = [colls.summary(n) for n in self._visible_collections()]
+            for qualified in (self._shared.names() if self._shared is not None else []):
+                found = self._shared.resolve(qualified) if self._shared is not None else None
+                if found is None:
+                    continue
+                try:
+                    summary = found[2].summary(found[1])
+                except Exception:
+                    continue
+                listed.append({**summary, "name": qualified, "shared_from": found[0]["agent"],
+                               "read_only": True, "sources": []})
+            return {"collections": listed}
         if action == "check":
             if name not in self._visible_collections():
                 return {"error": f"collection '{name}' inconnue ou privée"}
@@ -2831,6 +2912,16 @@ class WhooshMemoryProvider(MemoryProvider):
                 "default": False,
             },
             {
+                "key": "access_log",
+                "label": "Journal des accès",
+                "description": "Note chaque lecture de la mémoire (outils de recherche, rappel "
+                "automatique) et chaque accès d'un autre agent à une collection partagée : date, "
+                "agent, utilisateur, requête (secrets masqués), nombre de résultats. Visible dans "
+                "le tableau de bord ; fichier limité à 2 Mo.",
+                "type": "boolean",
+                "default": True,
+            },
+            {
                 "key": "entities_extraction",
                 "label": "Entités et relations",
                 "description": "Avec les faits, le même appel au modèle relève les personnes, "
@@ -3087,6 +3178,12 @@ class WhooshMemoryProvider(MemoryProvider):
         tmp.replace(path)
         if self._hermes_home is not None and Path(hermes_home) == self._hermes_home:
             self._config.update(values or {})
+
+
+_LOGGED_TOOLS = frozenset({
+    "whoosh_search", "whoosh_recall", "whoosh_open", "whoosh_forget", "whoosh_facts",
+    "whoosh_entities", "whoosh_collection_search", "whoosh_collection_add",
+    "whoosh_collections", "whoosh_veille_search", "whoosh_skill_search"})
 
 
 def _csv(value: Any) -> list[str]:

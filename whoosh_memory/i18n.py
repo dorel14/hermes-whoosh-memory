@@ -103,6 +103,15 @@ EN: dict[str, str] = {
     # -- réglages : sections ---------------------------------------------------------------
     "Modèle de vision (photos)": "Vision model (photos)",
     "Collections": "Collections",
+    "Journal des accès": "Access log",
+    "Note chaque lecture de la mémoire (outils de recherche, rappel automatique) et chaque accès "
+    "d'un autre agent à une collection partagée : date, agent, utilisateur, requête (secrets "
+    "masqués), nombre de résultats. Visible dans le tableau de bord ; fichier limité à 2 Mo.":
+        "Records every read of the memory (search tools, automatic recall) and every access by "
+        "another agent to a shared collection: date, agent, user, query (secrets masked), number "
+        "of results. Shown in the dashboard; file capped at 2 MB.",
+    "collection partagée par un autre agent : lecture seule":
+        "collection shared by another agent: read-only",
     "Entités et relations": "Entities and relations",
     "Avec les faits, le même appel au modèle relève les personnes, projets, lieux et outils "
     "nommés et leurs liens (« Lina travaille sur whoosh-ng »), avec leurs tours sources. Chaque "
