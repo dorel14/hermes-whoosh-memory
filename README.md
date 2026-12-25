@@ -804,6 +804,21 @@ La page d'état du tableau de bord montre **tous les souvenirs et leurs liens de
 - **Oubli** : oublier les tours retire les relations qui n'avaient qu'eux pour source, puis les
   entités devenues orphelines. L'export JSONL inclut entités et relations.
 
+### Résumé court des documents des collections
+
+Réglage `collection_summaries`, désactivé par défaut. Chaque document d'une collection locale
+reçoit un résumé d'une phrase. Le rappel automatique montre ce résumé plutôt qu'un extrait, et
+`whoosh_collection_search` l'ajoute à chaque résultat (champ `summary`).
+
+- **Modèle** : le résumé est écrit par le modèle auxiliaire de Hermes, tâche
+  `whoosh_memory_summaries` (réglable dans `auxiliary:` de la config Hermes).
+- **Quand** : en arrière-plan, après chaque indexation et au démarrage, jamais pendant un tour.
+  `collection_summaries_per_run` (20) limite le nombre de documents résumés par passage.
+- **Changements** : un document modifié est résumé de nouveau, un document inchangé jamais.
+- **Contenu** : les secrets sont masqués avant l'envoi au modèle ; les collections de photos
+  gardent leur description.
+- **Stockage** : `collections/<nom>/summaries.json`.
+
 ### Réécrire les messages longs pour le rappel
 
 Réglage `query_rewrite`, désactivé par défaut. Pour un message long (`query_rewrite_min_chars`,

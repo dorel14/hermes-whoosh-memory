@@ -57,6 +57,8 @@ DEFAULTS: Dict[str, Any] = {
     "user_profile": True,  # profil (faits « user ») en tête du rappel, conversations privées
     "user_profile_max_chars": 500,
     "reflect_tool": False,  # outil whoosh_reflect (un appel au modèle auxiliaire par usage)
+    "collection_summaries": False,  # résumé d'une phrase par document (modèle auxiliaire)
+    "collection_summaries_per_run": 20,
     "rerank_model": "",  # cross-encoder libembedding-ng (vide : aucun reclassement)
     "rerank_candidates": 20,
     "rerank_in_recall": False,

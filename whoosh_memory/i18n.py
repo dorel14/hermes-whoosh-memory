@@ -103,6 +103,18 @@ EN: dict[str, str] = {
     # -- réglages : sections ---------------------------------------------------------------
     "Modèle de vision (photos)": "Vision model (photos)",
     "Collections": "Collections",
+    "Résumé court de chaque document des collections": "Short summary of each collection document",
+    "Le modèle auxiliaire de Hermes résume chaque document en une phrase (tâche "
+    "whoosh_memory_summaries), en arrière-plan après chaque indexation. Le rappel montre ce "
+    "résumé au lieu d'un extrait, et la recherche l'ajoute aux résultats. Un appel au modèle par "
+    "document nouveau ou modifié ; les photos sont ignorées.":
+        "Hermes' auxiliary model summarizes each document in one sentence (task "
+        "whoosh_memory_summaries), in the background after each indexing. The recall shows this "
+        "summary instead of an excerpt, and search adds it to the results. One model call per "
+        "new or changed document; photos are skipped.",
+    "Résumés par passage": "Summaries per run",
+    "Nombre maximal de documents résumés à chaque passage ; le reste suit aux passages suivants.":
+        "Maximum number of documents summarized per run; the rest follow in later runs.",
     "Modèle de reclassement": "Reranking model",
     "Vide : aucun. Sinon un cross-encoder local de libembedding-ng (ex. "
     "BAAI/bge-reranker-v2-m3) relit les premiers résultats avec la question et "

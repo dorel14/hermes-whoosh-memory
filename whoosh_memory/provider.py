@@ -40,6 +40,7 @@ from . import (
     actions,
     builtin_memory,
     code_tools,
+    coll_summaries,
     consolidation,
     entities,
     expiry,
@@ -134,6 +135,7 @@ def register(ctx) -> None:
     try:
         facts.register_aux_task(ctx)
         reflect.register_aux_task(ctx)
+        coll_summaries.register_aux_task(ctx)
     except Exception as exc:
         logger.debug("whoosh-memory: tâches auxiliaires non enregistrées: %s", exc)
     try:  # notes en cours de travail : ajoutées au résultat d'un outil (si activées)
@@ -279,6 +281,8 @@ class WhooshMemoryProvider(MemoryProvider):
         self._rewrites: dict[str, str] = {}
         self._last_rewrite = ""  # médias du dernier message (whoosh_media_keep)
         self._media_describer: Any = None  # tests : remplace le modèle de vision
+        self._summaries_llm: Any = None  # tests : remplace le modèle auxiliaire
+        self._summary_cache: dict[str, tuple[float, dict[str, Any]]] = {}
         self._profile = ""
         self._facts_llm: Any = None  # tests : remplace le modèle auxiliaire
         self._consolidation_llm: Any = None
@@ -395,6 +399,7 @@ class WhooshMemoryProvider(MemoryProvider):
             logger.debug("whoosh-memory: partage indisponible : %s", exc)
         if self._collections is not None and self._writes_enabled:
             self._adopt_legacy_veille()
+            self._schedule_summaries()  # documents restés sans résumé (réglage actif seulement)
         if self._config.get("work_notes", False):
             self._start_notes()
             colls = self._collections
@@ -1510,7 +1515,9 @@ class WhooshMemoryProvider(MemoryProvider):
         lines = ["Collection excerpts (whoosh-memory):"]
         used = len(lines[0])
         for hit in hits:
-            line = f"- [{hit['collection']}] {hit['title']}: {hit['snippet'][:400]}"
+            short = self._summaries_of(hit["collection"]).get(hit.get("path") or "", {})
+            text = short.get("summary") or hit["snippet"][:400]
+            line = f"- [{hit['collection']}] {hit['title']}: {text}"
             if used + len(line) > budget:
                 break
             lines.append(line)
@@ -2881,6 +2888,12 @@ class WhooshMemoryProvider(MemoryProvider):
             if remote:
                 results.sort(key=lambda r: -float(r.get("score") or 0.0))
                 results = results[:limit]
+            for item in results:
+                if "/" not in str(item.get("collection") or ""):
+                    short = self._summaries_of(str(item.get("collection") or "")).get(
+                        str(item.get("path") or ""), {})
+                    if short.get("summary"):
+                        item["summary"] = short["summary"]
             out = {"results": results}
             if expanded:
                 out["expanded_terms"] = expanded
@@ -3069,9 +3082,50 @@ class WhooshMemoryProvider(MemoryProvider):
             self._submit(
                 lambda: colls.scan(name, full=full, progress=progress), lock=self._collections_lock
             )
+            self._schedule_summaries(name)
             return {"queued": True, "hint": "suivre l'avancement avec action=list (last_scan)"}
         with self._collections_lock:
-            return colls.scan(name, full=full, progress=progress)
+            out = colls.scan(name, full=full, progress=progress)
+        self._schedule_summaries(name)
+        return out
+
+    def _schedule_summaries(self, name: Optional[str] = None) -> None:
+        """Résumés des documents (option ``collection_summaries``), en arrière-plan dans le
+        thread d'écriture : jamais pendant un tour, jamais sans le réglage."""
+        if (not self._config.get("collection_summaries", False) or self._collections is None
+                or not self._writes_enabled or self._worker is None):
+            return
+        names = [name] if name else self._collections.names()
+        per_run = int(self._config.get("collection_summaries_per_run", 20) or 20)
+
+        def run() -> None:
+            redact = None
+            if self._config.get("redact_secrets", True):
+                from .secrets_mask import mask_secrets
+
+                def redact(text: str) -> str:
+                    return mask_secrets(text)[0]
+            for coll in names:
+                try:
+                    with self._collections_lock:
+                        coll_summaries.refresh(self._collections, coll, limit=per_run,
+                                               redact=redact, llm=self._summaries_llm)
+                except Exception as exc:
+                    logger.debug("whoosh-memory: résumés de %s reportés : %s", coll, exc)
+                self._summary_cache.pop(coll, None)
+
+        self._submit(run, lock=None)
+
+    def _summaries_of(self, name: str) -> dict[str, dict[str, Any]]:
+        """Résumés d'une collection, relus au plus toutes les 30 s."""
+        if not self._config.get("collection_summaries", False) or self._collections is None:
+            return {}
+        cached = self._summary_cache.get(name)
+        if cached and time.monotonic() - cached[0] < 30:
+            return cached[1]
+        data = coll_summaries.load(self._collections.base_dir, name)
+        self._summary_cache[name] = (time.monotonic(), data)
+        return data
 
     def _collection_progress(self, name: str) -> Progress:
         return Progress(self._data_dir, f"collection-{name}", f"Collection {name}")
@@ -3429,6 +3483,27 @@ class WhooshMemoryProvider(MemoryProvider):
                 "sa latence à chaque tour).",
                 "type": "boolean",
                 "default": False,
+            },
+            {
+                "key": "collection_summaries",
+                "label": "Résumé court de chaque document des collections",
+                "description": "Le modèle auxiliaire de Hermes résume chaque document en une "
+                "phrase (tâche whoosh_memory_summaries), en arrière-plan après chaque "
+                "indexation. Le rappel montre ce résumé au lieu d'un extrait, et la recherche "
+                "l'ajoute aux résultats. Un appel au modèle par document nouveau ou modifié ; les "
+                "photos sont ignorées.",
+                "type": "boolean",
+                "default": False,
+            },
+            {
+                "key": "collection_summaries_per_run",
+                "label": "Résumés par passage",
+                "description": "Nombre maximal de documents résumés à chaque passage ; le reste "
+                "suit aux passages suivants.",
+                "type": "integer",
+                "default": 20,
+                "minimum": 1,
+                "maximum": 500,
             },
             {
                 "key": "recency_boost",

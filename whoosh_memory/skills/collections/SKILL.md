@@ -100,5 +100,9 @@ Another agent (Hermes profile) can share some of its collections with you. They 
 - A `private=true` collection is only visible to admins and allowed agents.
 - `recall=true` brings the collection up automatically before each turn: keep it for short,
   often-useful content, otherwise the context fills up for nothing.
+- With the `collection_summaries` setting on (off by default), each document of a local collection
+  gets a one-sentence summary written in the background by Hermes' auxiliary model. Search results
+  then carry a `summary` field and the automatic recall shows it instead of the snippet: read it
+  first, and open the document with `whoosh_open` only when the summary says it is relevant.
 - For regular reindexing, create a cron job that calls `whoosh_collections(action="index", name=...)`
   (with the `memory` toolset enabled).
