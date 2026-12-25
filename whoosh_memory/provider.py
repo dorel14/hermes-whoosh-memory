@@ -1608,6 +1608,10 @@ class WhooshMemoryProvider(MemoryProvider):
             return
         if doc is None:
             return
+        if self._config.get("redact_secrets", True):  # arguments d'outils : jetons, clés…
+            from .secrets_mask import mask_secrets
+
+            doc = {k: mask_secrets(v)[0] for k, v in doc.items()}
         sid = session_id or self._session_id
         author = turn_author or {}
         meta = self._meta(author_id=str(author.get("id") or ""),

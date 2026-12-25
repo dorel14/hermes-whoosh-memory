@@ -71,3 +71,17 @@ def test_failures_come_back_in_recall_successes_only_on_demand(provider):
     provider._flush()
     found = json.loads(provider.handle_tool_call("whoosh_search", {"query": "rsync"}))["results"]
     assert sum(h["doc_id"].startswith("action:") for h in found) == 1
+
+
+def test_secrets_in_tool_arguments_are_masked(provider):
+    msgs = [{"role": "user", "content": "appelle l'API"},
+            {"role": "assistant", "tool_calls": [{"id": "k", "function": {
+                "name": "terminal", "arguments": {"command": "curl -H 'Authorization: Bearer "
+                "sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWX12345678' https://api.example.com"}}}]},
+            {"role": "tool", "tool_call_id": "k", "content": "Error: 401"}]
+    provider.sync_turn("appelle l'API", "Erreur 401.", session_id="s0", messages=msgs)
+    provider._flush()
+    hits = json.loads(provider.handle_tool_call("whoosh_search", {"query": "curl api example"}))
+    doc_id = next(h["doc_id"] for h in hits["results"] if h["doc_id"].startswith("action:"))
+    text = json.loads(provider.handle_tool_call("whoosh_open", {"id": doc_id}))["content"]
+    assert "ABCDEFGHIJKLMNOP" not in text and "curl" in text
