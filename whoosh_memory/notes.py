@@ -32,6 +32,14 @@ import weakref
 from pathlib import Path
 from typing import Any, Optional
 
+try:  # contrat Hermes : tout travail de fond d'un fournisseur passe par spawn_context_thread
+    from agent.memory_provider import spawn_context_thread as _spawn
+except ImportError:  # hors de Hermes (outils, tests sans contrat)
+
+    def _spawn(target, *, name: str) -> threading.Thread:  # type: ignore[misc]
+        return threading.Thread(target=target, name=name, daemon=True)
+
+
 logger = logging.getLogger(__name__)
 
 __all__ = ["VERDICTS", "WorkNotes", "attach", "detach", "read_log", "transform_tool_result"]
@@ -145,7 +153,8 @@ class WorkNotes:
             if self._running:
                 return  # le contrôle en cours prendra le plus récent ensuite
             self._running = True
-        threading.Thread(target=self._run, name="whoosh-notes", daemon=True).start()
+        # Contrat Hermes : le thread hérite des contextvars de l'agent (HERMES_HOME, secrets).
+        _spawn(self._run, name="whoosh-notes").start()
 
     def _run(self) -> None:
         while True:
