@@ -37,6 +37,7 @@ from agent.memory_provider import (
 
 from . import (
     access_log,
+    actions,
     builtin_memory,
     code_tools,
     consolidation,
@@ -656,8 +657,8 @@ class WhooshMemoryProvider(MemoryProvider):
         done = store.processed(session_id)
         with self._index_lock:
             index = _Index(self._index_dir)
-            turns = [d for d in index.list_docs([f"session:{session_id}"])
-                     if d.get("type") == "session_turn"]
+            docs = index.list_docs([f"session:{session_id}"])
+            turns = [d for d in docs if d.get("type") in ("session_turn", "action")]
             index.finish()
         if done and done.get("turns", 0) >= len(turns) and not done.get("error"):
             return None  # rien de nouveau depuis le dernier passage
@@ -1156,6 +1157,9 @@ class WhooshMemoryProvider(MemoryProvider):
                 hits = [h for h in hits if h.doc_id not in covered]
         if skip_current:
             hits = [h for h in hits if h.path != current]
+        if prefetch:  # actions réussies : cherchables à la demande, pas rappelées d'office
+            hits = [h for h in hits if not h.doc_id.startswith("action:")
+                    or str(h.title or "").startswith("Échec")]
         if not self._config.get("prefetch_bot_turns", False):
             # Messages d'autres agents (groupes) : pas des souvenirs de l'utilisateur ; l'agent
             # les confondait avec les siens (skills, consignes). Cherchables à la demande.
@@ -1375,7 +1379,16 @@ class WhooshMemoryProvider(MemoryProvider):
         prendrait pour la conversation, pas de réponse de l'assistant) ; ``""`` si le message de
         l'utilisateur est trop court pour servir."""
         label = _hit_label(hit.meta)
-        if not str(hit.path or "").startswith("session:"):
+        if hit.doc_id.startswith("action:"):  # court : son début (échecs d'abord), pas un extrait
+            try:
+                with self._index_lock:
+                    doc = whoosh_open(str(self._index_dir), id=hit.doc_id, max_chars=500)
+                text = " ".join(str(doc.get("content") or "").split()) if doc else ""
+            except Exception:
+                text = ""
+            if text:
+                return f"- [{hit.doc_id}]{label} {hit.title}: {text[:400]}"
+        if not str(hit.path or "").startswith("session:") or not hit.doc_id.startswith("turn:"):
             snippet = _TAG_RE.sub("", hit.snippet or "").strip()
             return f"- [{hit.doc_id}]{label} {hit.title}: {snippet}"
         try:
@@ -1554,6 +1567,8 @@ class WhooshMemoryProvider(MemoryProvider):
             self._notes.read_verdicts(assistant_content)
         if not self._config.get("index_sessions", True):
             return
+        if self._config.get("index_actions", True) and messages:
+            self._remember_actions(messages, user_content or "", session_id, turn_author)
         text = f"Utilisateur : {user_content or ''}\nAssistant : {assistant_content or ''}"
         if not (user_content or assistant_content):
             return
@@ -1580,6 +1595,29 @@ class WhooshMemoryProvider(MemoryProvider):
                 meta=meta,
             )
         )
+
+    def _remember_actions(self, messages: list[dict[str, Any]], user_content: str,
+                          session_id: str, turn_author: Optional[dict[str, Any]]) -> None:
+        """Résumé des appels d'outils du tour (sauf ceux du plugin) : un document « Actions », ou
+        « Échec d'outil » quand un appel a échoué."""
+        try:
+            done = actions.turn_actions(messages, ignore=_OWN_TOOLS)
+            doc = actions.summary(done, user_content)
+        except Exception as exc:  # jamais bloquant
+            logger.debug("whoosh-memory: actions du tour ignorées : %s", exc)
+            return
+        if doc is None:
+            return
+        sid = session_id or self._session_id
+        author = turn_author or {}
+        meta = self._meta(author_id=str(author.get("id") or ""),
+                          author_name=str(author.get("name") or ""))
+        meta["session_id"] = sid
+        doc_id = f"action:{sid}:{uuid.uuid4().hex[:12]}"
+        index_dir = str(self._index_dir)
+        self._submit(lambda: whoosh_add(index_dir, id=doc_id, path=f"session:{sid}",
+                                        title=doc["title"], content=doc["content"],
+                                        type="action", meta=meta))
 
     def on_memory_write(
         self,
@@ -3141,6 +3179,16 @@ class WhooshMemoryProvider(MemoryProvider):
                 "maximum": 3650,
             },
             {
+                "key": "index_actions",
+                "label": "Retenir les actions de l'agent",
+                "description": "À chaque tour, les outils appelés par l'agent (sauf ceux de la "
+                "mémoire) et leur résultat, réussite ou échec avec l'erreur, sont résumés en un "
+                "souvenir. Un échec peut ressortir au rappel automatique (« cette commande a déjà "
+                "échoué ») ; le reste se cherche à la demande.",
+                "type": "boolean",
+                "default": True,
+            },
+            {
                 "key": "index_delegations",
                 "label": "Retenir le travail des sous-agents",
                 "description": "Quand l'agent confie une tâche à un sous-agent, la tâche et le "
@@ -3428,6 +3476,13 @@ class WhooshMemoryProvider(MemoryProvider):
 
 # Souvenirs durables (pas des tours bruts), par préfixe d'identifiant.
 _DURABLE_PREFIXES = frozenset({"fact", "summary", "explicit", "memory", "entity", "delegation"})
+
+# Outils du plugin : pas des actions à retenir (déjà dans la mémoire ou le journal).
+_OWN_TOOLS = frozenset({
+    "whoosh_search", "whoosh_recall", "whoosh_open", "whoosh_add", "whoosh_forget",
+    "whoosh_feedback", "whoosh_facts", "whoosh_entities", "whoosh_reflect",
+    "whoosh_collections", "whoosh_collection_search", "whoosh_collection_add",
+    "whoosh_veille_search", "whoosh_veille_add", "whoosh_skill_search", "whoosh_vision_test"})
 
 _LOGGED_TOOLS = frozenset({
     "whoosh_search", "whoosh_recall", "whoosh_open", "whoosh_forget", "whoosh_facts",

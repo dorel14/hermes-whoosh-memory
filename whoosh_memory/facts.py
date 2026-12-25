@@ -51,6 +51,9 @@ Return only facts that will still be useful weeks later: stated preferences, dec
 with a date, goals, constraints, and facts about the user's projects, tools, people and places.
 Skip small talk, one-off requests, the agent's own suggestions the user did not adopt, and anything
 secret (passwords, keys, tokens, card or account numbers).
+Entries titled "Actions" list the tools the agent called and whether they failed: a lasting lesson
+from them (a command that fails on this machine, the way that finally worked) can be a constraint
+or fact about the tool or project, never a list of every call.
 
 For each fact:
 - text: one short sentence, in the conversation's language, self-contained (no "he", "it");

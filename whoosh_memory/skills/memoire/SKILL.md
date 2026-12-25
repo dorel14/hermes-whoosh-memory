@@ -95,6 +95,11 @@ removed with them.
   that concern it.
 - The task and result of a sub-agent you delegated to become a memory (title "Sous-agent — …"):
   search it rather than redoing the work.
+- The tools you call and their outcome are summarized at each turn ("Actions — …", or "Échec
+  d'outil — …" when a call failed). A past failure can come up in the recalled block: do not
+  repeat a command that already failed the same way; try what worked, or explain the problem.
+  To find what was done before ("which command did we use for the backup?"), search for it with
+  `whoosh_search`.
 
 ## Privacy (enforced by the plugin)
 

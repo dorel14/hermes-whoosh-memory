@@ -103,6 +103,14 @@ EN: dict[str, str] = {
     # -- réglages : sections ---------------------------------------------------------------
     "Modèle de vision (photos)": "Vision model (photos)",
     "Collections": "Collections",
+    "Retenir les actions de l'agent": "Remember the agent's actions",
+    "À chaque tour, les outils appelés par l'agent (sauf ceux de la mémoire) et leur résultat, "
+    "réussite ou échec avec l'erreur, sont résumés en un souvenir. Un échec peut ressortir au "
+    "rappel automatique (« cette commande a déjà échoué ») ; le reste se cherche à la demande.":
+        "At each turn, the tools the agent called (except the memory ones) and their result, "
+        "success or failure with the error, are summarized as a memory. A failure can come up "
+        "in the automatic recall (\"this command already failed\"); the rest is searchable on "
+        "demand.",
     "Profil de l'utilisateur dans le rappel": "User profile in the recall",
     "En conversation privée, met en tête du rappel ce que les faits disent de la personne qui "
     "écrit (contraintes, préférences, objectifs), ou le résumé « user » écrit par la "

@@ -791,6 +791,20 @@ Le score de recherche de chaque souvenir rappelé est multiplié par plusieurs f
 La page « Tester le rappel » montre, pour chaque souvenir, **pourquoi** il est rappelé : part des
 mots trouvés, proximité de sens, épinglage, confiance, archive, récence, confirmations.
 
+### Mémoire des actions
+
+Réglage `index_actions`, actif par défaut. À chaque tour, les outils appelés par l'agent et leur
+résultat sont résumés en un souvenir : arguments principaux, réussite ou échec avec l'erreur.
+
+- **Ce qui compte comme échec** : code de sortie non nul, champ `error`, trace Python, « Permission
+  denied »…
+- **Outils ignorés** : ceux du plugin.
+- **Échec** : le souvenir s'intitule « Échec d'outil — … » et peut ressortir au rappel
+  automatique, pour que l'agent ne refasse pas une commande qui a déjà échoué de la même façon.
+- **Réussite** : le souvenir s'intitule « Actions — … » et se cherche à la demande (« quelle
+  commande pour la sauvegarde ? »).
+- **Faits** : l'extraction des faits voit aussi ces résumés et peut en tirer une leçon durable.
+
 ### Compression, sous-agents, renommage
 
 - **Compression.** Quand Hermes compresse une longue conversation (`on_pre_compress`), le plugin
