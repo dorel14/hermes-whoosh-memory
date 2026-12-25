@@ -125,6 +125,7 @@ def test_vectors_are_computed_in_background_then_hybrid_finds_paraphrases(make, 
 def test_bm25_until_every_vector_is_ready(make, fake):
     p = make(platform="cli")
     _call(p, "whoosh_add", content="La voiture a été réparée au garage hier.")
+    _ready(p)  # la vectorisation lancée par l'ajout ne doit pas repasser ready après nous
     p._vectors.update(ready=False)
     assert p._hybrid_kwargs() == {}  # jamais d'hybride sur un index à moitié vectorisé
     p._schedule_vectors()
