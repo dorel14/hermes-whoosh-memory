@@ -405,6 +405,67 @@ class WhooshMemoryProvider(MemoryProvider):
             sid = self._session_id
             self._submit(lambda: self._extract_facts(sid), lock=None)
 
+    def on_pre_compress(self, messages: list[dict[str, Any]]) -> str:
+        """Avant que Hermes compresse la conversation : les faits durables et notes déjà connus
+        qui concernent la partie compressée, pour que le résumé les garde. Sans appel au modèle ;
+        l'extraction des faits de la session est lancée en arrière-plan."""
+        if not self._initialized or not self._config.get("pre_compress_hints", True):
+            return ""
+        if self._facts is not None and self._session_id:
+            sid = self._session_id
+            self._submit(lambda: self._extract_facts(sid), lock=None)
+        said = [str(m.get("content") or "") for m in messages or []
+                if isinstance(m, dict) and m.get("role") == "user"
+                and isinstance(m.get("content"), str)]
+        query = " ".join(said[-4:])[-1500:].strip()
+        if not query or is_trivial_prompt(query):
+            return ""
+        try:  # visibilité de la conversation, sans ses propres tours (déjà dans le texte)
+            hits = self._memory_hits(query, self._session_id, 12, prefetch=False)
+        except Exception as exc:
+            logger.debug("whoosh-memory: on_pre_compress : %s", exc)
+            return ""
+        keep = [h for h in hits if h.doc_id.split(":", 1)[0] in _DURABLE_PREFIXES][:6]
+        if not keep:
+            return ""
+        plain = [re.sub(r"<[^>]+>", "", str(h.snippet or h.title or "")) for h in keep]
+        lines = [f"- {' '.join(t.split())[:240]}" for t in plain]
+        return ("Durable memory related to this part of the conversation (keep what still "
+                "matters in the summary):\n" + "\n".join(lines))
+
+    def on_delegation(self, task: str, result: str, *, child_session_id: str = "",
+                      **kwargs) -> None:
+        """Un sous-agent a fini : sa tâche et son résultat deviennent un souvenir de la
+        conversation (type ``delegation``), retrouvable plus tard."""
+        if not self._initialized or not self._writes_enabled or not (task or result):
+            return
+        if not self._config.get("index_delegations", True):
+            return
+        meta = self._meta()
+        meta["session_id"] = self._session_id
+        if child_session_id:
+            meta["child_session_id"] = str(child_session_id)
+        doc_id = f"delegation:{self._session_id}:{uuid.uuid4().hex[:12]}"
+        text = f"Tâche confiée à un sous-agent : {task or ''}\nRésultat : {(result or '')[:6000]}"
+        index_dir = str(self._index_dir)
+        title = f"Sous-agent — {' '.join(str(task or '').split())[:80]}"
+        self._submit(lambda: whoosh_add(index_dir, id=doc_id, path=f"session:{self._session_id}",
+                                        title=title, content=text, type="delegation",
+                                        meta=meta))
+        self._schedule_vectors()
+
+    def on_profile_renamed(self, old_name: str, new_name: str, hermes_home: str) -> None:
+        """Un agent renommé : son ancien nom est remplacé dans les partages des autres agents
+        (``share_with``), pour que ce qu'ils partageaient avec lui le reste."""
+        try:
+            changed = sharing.rename_everywhere(old_name, new_name)
+        except Exception as exc:
+            logger.warning("whoosh-memory: renommage %s → %s non reporté : %s",
+                           old_name, new_name, exc)
+            return
+        if changed:
+            logger.info("whoosh-memory: partages mis à jour chez %s", ", ".join(changed))
+
     def on_session_switch(
         self,
         new_session_id: str,
@@ -2912,6 +2973,23 @@ class WhooshMemoryProvider(MemoryProvider):
                 "default": False,
             },
             {
+                "key": "index_delegations",
+                "label": "Retenir le travail des sous-agents",
+                "description": "Quand l'agent confie une tâche à un sous-agent, la tâche et le "
+                "résultat deviennent un souvenir de la conversation.",
+                "type": "boolean",
+                "default": True,
+            },
+            {
+                "key": "pre_compress_hints",
+                "label": "Aider le résumé de compression",
+                "description": "Quand Hermes compresse une longue conversation, le plugin lui "
+                "donne les faits et notes déjà connus qui la concernent, pour que le résumé les "
+                "garde. Sans appel au modèle.",
+                "type": "boolean",
+                "default": True,
+            },
+            {
                 "key": "access_log",
                 "label": "Journal des accès",
                 "description": "Note chaque lecture de la mémoire (outils de recherche, rappel "
@@ -3179,6 +3257,9 @@ class WhooshMemoryProvider(MemoryProvider):
         if self._hermes_home is not None and Path(hermes_home) == self._hermes_home:
             self._config.update(values or {})
 
+
+# Souvenirs durables (pas des tours bruts), par préfixe d'identifiant.
+_DURABLE_PREFIXES = frozenset({"fact", "summary", "explicit", "memory", "entity", "delegation"})
 
 _LOGGED_TOOLS = frozenset({
     "whoosh_search", "whoosh_recall", "whoosh_open", "whoosh_forget", "whoosh_facts",

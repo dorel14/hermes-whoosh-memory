@@ -102,6 +102,31 @@ def incoming(home: Path) -> list[dict[str, Any]]:
     return out
 
 
+def rename_everywhere(old: str, new: str) -> list[str]:
+    """Remplace ``old`` par ``new`` dans le ``share_with`` de chaque agent. Renvoie les agents
+    dont la configuration a changé."""
+    if not old or not new or old == new:
+        return []
+    changed = []
+    mod = _profiles_mod()
+    homes: dict[str, Path] = {}
+    if mod is not None:
+        for name in mod.list_profile_names():
+            homes[name] = Path(mod.get_profile_dir(name)).expanduser()
+    for name, home in homes.items():
+        path = home / "whoosh-memory" / "config.json"
+        data = _read_json(path)
+        current = share_with(data)
+        if old not in current:
+            continue
+        data["share_with"] = sorted({new if n == old else n for n in current})
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(path)
+        changed.append(name)
+    return changed
+
+
 class SharedCollections:
     """Collections partagées avec un agent, en lecture seule, rafraîchies toutes les 30 s."""
 
@@ -143,5 +168,6 @@ class SharedCollections:
         self._at = 0.0
 
 
-__all__ = ["SharedCollections", "incoming", "profile_name", "profiles", "share_with",
+__all__ = ["SharedCollections", "incoming", "profile_name", "profiles", "rename_everywhere",
+           "share_with",
            "shared_names"]

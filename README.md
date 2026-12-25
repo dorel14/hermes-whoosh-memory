@@ -753,6 +753,18 @@ leurs liens (« Lina travaille sur whoosh-ng »). Cela ne coûte pas d'appel en 
 - **Oubli** : oublier les tours retire les relations qui n'avaient qu'eux pour source, puis les
   entités devenues orphelines. L'export JSONL inclut entités et relations.
 
+### Compression, sous-agents, renommage
+
+- **Compression.** Quand Hermes compresse une longue conversation (`on_pre_compress`), le plugin
+  lui donne les souvenirs durables qui la concernent : faits, résumés, notes, entrées de
+  MEMORY.md. Le résumé les garde ainsi. Il n'y a pas d'appel au modèle, la visibilité de la
+  conversation est respectée, et l'extraction des faits de la session est lancée. Réglage
+  `pre_compress_hints`.
+- **Sous-agents.** Le travail d'un sous-agent (`on_delegation`) devient un souvenir de la
+  conversation, de type `delegation` : la tâche et son résultat. Réglage `index_delegations`.
+- **Renommage d'un agent.** Renommer un agent (`on_profile_renamed`) met à jour les partages
+  (`share_with`) des autres agents.
+
 ### Partage entre agents et journal des accès
 
 **Partage.** Chaque agent (profil Hermes) décide de ce qu'il partage, depuis la page Collections

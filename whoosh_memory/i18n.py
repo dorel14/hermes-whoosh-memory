@@ -103,6 +103,16 @@ EN: dict[str, str] = {
     # -- réglages : sections ---------------------------------------------------------------
     "Modèle de vision (photos)": "Vision model (photos)",
     "Collections": "Collections",
+    "Retenir le travail des sous-agents": "Remember sub-agent work",
+    "Quand l'agent confie une tâche à un sous-agent, la tâche et le résultat deviennent un "
+    "souvenir de la conversation.":
+        "When the agent hands a task to a sub-agent, the task and its result become a memory of "
+        "the conversation.",
+    "Aider le résumé de compression": "Help the compression summary",
+    "Quand Hermes compresse une longue conversation, le plugin lui donne les faits et notes déjà "
+    "connus qui la concernent, pour que le résumé les garde. Sans appel au modèle.":
+        "When Hermes compresses a long conversation, the plugin gives it the facts and notes "
+        "already known about it, so the summary keeps them. No model call.",
     "Journal des accès": "Access log",
     "Note chaque lecture de la mémoire (outils de recherche, rappel automatique) et chaque accès "
     "d'un autre agent à une collection partagée : date, agent, utilisateur, requête (secrets "

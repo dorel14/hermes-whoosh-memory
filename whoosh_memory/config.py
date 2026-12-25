@@ -47,7 +47,9 @@ DEFAULTS: Dict[str, Any] = {
     "facts_min_turns": 2,
     "facts_consolidation": False,
     "entities_extraction": False,
-    "access_log": True,  # journal des accès à la mémoire (tableau de bord)
+    "access_log": True,
+    "index_delegations": True,  # tâche et résultat des sous-agents indexés
+    "pre_compress_hints": True,  # faits connus donnés au résumé de compression  # journal des accès à la mémoire (tableau de bord)
     "share_with": [],  # agents (profils Hermes) avec qui partager les collections marquées  # entités et relations, dans le même appel que les faits  # passage quotidien par le modèle (doublons, contradictions…)
     "consolidation_interval_hours": 24,
     "work_notes": False,  # notes en cours de travail (façon Hindsight Thoughts)
