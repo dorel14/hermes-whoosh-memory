@@ -103,6 +103,14 @@ EN: dict[str, str] = {
     # -- réglages : sections ---------------------------------------------------------------
     "Modèle de vision (photos)": "Vision model (photos)",
     "Collections": "Collections",
+    "Outil de synthèse (whoosh_reflect)": "Synthesis tool (whoosh_reflect)",
+    "Donne à l'agent un outil qui répond à une question en combinant plusieurs souvenirs (ce qui "
+    "a changé, ce qui a été décidé, une chronologie), avec les souvenirs utilisés et ce qui "
+    "manque. Chaque usage fait un appel au modèle auxiliaire de Hermes (tâche "
+    "whoosh_memory_reflect).":
+        "Gives the agent a tool that answers a question by combining several memories (what "
+        "changed, what was decided, a timeline), with the memories used and what is missing. "
+        "Each use makes one call to Hermes' auxiliary model (task whoosh_memory_reflect).",
     "Bonus des souvenirs récents": "Bonus for recent memories",
     "Un souvenir tout récent gagne jusqu'à ce pourcentage (0.2 = +20 %) ; le bonus diminue de "
     "moitié tous les « Demi-vie » jours. 0 = aucun. Un fait confirmé dans plus de deux "

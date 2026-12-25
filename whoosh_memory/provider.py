@@ -43,6 +43,7 @@ from . import (
     entities,
     facts,
     notes,
+    reflect,
     sharing,
     vision,
 )
@@ -125,8 +126,9 @@ def register(ctx) -> None:
         logger.debug("whoosh-memory: tâche auxiliaire vision non enregistrée: %s", exc)
     try:
         facts.register_aux_task(ctx)
+        reflect.register_aux_task(ctx)
     except Exception as exc:
-        logger.debug("whoosh-memory: tâche auxiliaire des faits non enregistrée: %s", exc)
+        logger.debug("whoosh-memory: tâches auxiliaires non enregistrées: %s", exc)
     try:  # notes en cours de travail : ajoutées au résultat d'un outil (si activées)
         ctx.register_hook("transform_tool_result", notes.transform_tool_result)
     except Exception as exc:  # une version de Hermes sans hooks pour les plugins de mémoire
@@ -167,6 +169,7 @@ _COMPACT_DESCRIPTIONS = {
     "whoosh_recall": "One merged search over memory, research and recall collections.",
     "whoosh_facts": "Facts learned from conversations: list, history of one, or retract.",
     "whoosh_entities": "People, projects, places named in conversations and how they relate.",
+    "whoosh_reflect": "Answer from several memories at once (what changed, decisions, timeline).",
     "whoosh_feedback": "Rate a recalled memory: helpful, unhelpful or outdated.",
     "whoosh_open": "Read a memory document by id or path, page by page.",
     "whoosh_add": "Remember a note.",
@@ -263,6 +266,7 @@ class WhooshMemoryProvider(MemoryProvider):
         self._entities: Optional[entities.EntityStore] = None
         self._shared: Optional[sharing.SharedCollections] = None
         self._last_why: dict[str, dict[str, Any]] = {}
+        self._reflect_llm: Any = None  # tests : remplace le modèle auxiliaire
         self._profile = ""
         self._facts_llm: Any = None  # tests : remplace le modèle auxiliaire
         self._consolidation_llm: Any = None
@@ -1613,6 +1617,8 @@ class WhooshMemoryProvider(MemoryProvider):
             hidden.add("whoosh_recall")  # même recherche que les outils séparés : inutile
         if self._facts is None and not self._config.get("facts_extraction", False):
             hidden.add("whoosh_facts")
+        if not self._config.get("reflect_tool", False):
+            hidden.add("whoosh_reflect")
         if self._entities is None and not (self._config.get("facts_extraction", False)
                                            and self._config.get("entities_extraction", False)):
             hidden.add("whoosh_entities")
@@ -1764,6 +1770,27 @@ class WhooshMemoryProvider(MemoryProvider):
                         "query": {"type": "string", "description": "list: filter words"},
                     },
                     "required": ["action"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "whoosh_reflect",
+                "description": (
+                    "Answer a question by combining several memories (past conversations, facts, "
+                    "notes, collections) — e.g. what changed, what was decided, a timeline. "
+                    "Uses one call to the auxiliary model; returns the answer, its confidence, "
+                    "the memories used (ids) and what is missing. Prefer whoosh_search for a "
+                    "single fact."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "question": {"type": "string"},
+                        "sources": {"type": "array", "items": {"type": "string"},
+                                    "description": "Optional: memory, veille or collection "
+                                                   "names to search (default: all)"},
+                    },
+                    "required": ["question"],
                     "additionalProperties": False,
                 },
             },
@@ -2253,6 +2280,15 @@ class WhooshMemoryProvider(MemoryProvider):
 
         if tool_name == "whoosh_entities":
             return self._entities_tool(args)
+
+        if tool_name == "whoosh_reflect":
+            question = str(args.get("question") or "").strip()
+            if not question:
+                return {"error": "question requise"}
+            recalled = self.recall(question, session_id=self._session_id,
+                                   sources=args.get("sources") or None,
+                                   limit=reflect.MAX_SOURCES, prefetch=False)
+            return reflect.reflect(question, recalled["lines"], llm=self._reflect_llm)
 
         if tool_name == "whoosh_recall":
             query = str(args.get("query") or "").strip()
@@ -3028,6 +3064,16 @@ class WhooshMemoryProvider(MemoryProvider):
                 "default": False,
             },
             {
+                "key": "reflect_tool",
+                "label": "Outil de synthèse (whoosh_reflect)",
+                "description": "Donne à l'agent un outil qui répond à une question en combinant "
+                "plusieurs souvenirs (ce qui a changé, ce qui a été décidé, une chronologie), "
+                "avec les souvenirs utilisés et ce qui manque. Chaque usage fait un appel au "
+                "modèle auxiliaire de Hermes (tâche whoosh_memory_reflect).",
+                "type": "boolean",
+                "default": False,
+            },
+            {
                 "key": "recency_boost",
                 "label": "Bonus des souvenirs récents",
                 "description": "Un souvenir tout récent gagne jusqu'à ce pourcentage (0.2 = "
@@ -3341,7 +3387,7 @@ _DURABLE_PREFIXES = frozenset({"fact", "summary", "explicit", "memory", "entity"
 
 _LOGGED_TOOLS = frozenset({
     "whoosh_search", "whoosh_recall", "whoosh_open", "whoosh_forget", "whoosh_facts",
-    "whoosh_entities", "whoosh_collection_search", "whoosh_collection_add",
+    "whoosh_entities", "whoosh_reflect", "whoosh_collection_search", "whoosh_collection_add",
     "whoosh_collections", "whoosh_veille_search", "whoosh_skill_search"})
 
 

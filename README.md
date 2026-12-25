@@ -753,6 +753,20 @@ leurs liens (« Lina travaille sur whoosh-ng »). Cela ne coûte pas d'appel en 
 - **Oubli** : oublier les tours retire les relations qui n'avaient qu'eux pour source, puis les
   entités devenues orphelines. L'export JSONL inclut entités et relations.
 
+### Synthèse : `whoosh_reflect`
+
+Avec **Outil de synthèse** (`reflect_tool`, désactivé par défaut), l'agent dispose de
+`whoosh_reflect`, qui répond à une question en combinant plusieurs souvenirs : ce qui a changé,
+ce qui a été décidé, une chronologie.
+
+- **Rappel** : c'est le rappel unifié habituel (visibilité, collections, sens), élargi à 12
+  souvenirs.
+- **Modèle** : le modèle auxiliaire de Hermes (tâche `whoosh_memory_reflect`, configurable sous
+  `auxiliary.whoosh_memory_reflect`) répond uniquement à partir de ces souvenirs.
+- **Réponse** : la réponse, une confiance (high, medium, low, none), les souvenirs utilisés (id et
+  extrait) et ce qui manque.
+- **Coût** : un appel au modèle par question, et rien n'est écrit en mémoire.
+
 ### Classement : récence, importance, et pourquoi ce souvenir
 
 Le score de recherche de chaque souvenir rappelé est multiplié par plusieurs facteurs :
