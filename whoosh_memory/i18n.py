@@ -103,6 +103,21 @@ EN: dict[str, str] = {
     # -- réglages : sections ---------------------------------------------------------------
     "Modèle de vision (photos)": "Vision model (photos)",
     "Collections": "Collections",
+    "Mémoire visuelle (médias reçus)": "Visual memory (received media)",
+    "Photos, GIF et vidéos qu'un utilisateur envoie à l'agent. Hermes les efface de son cache au "
+    "bout de 24 h. auto : chaque média reçu est copié, décrit par le modèle de vision et gardé "
+    "comme souvenir de la conversation (visible seulement là où il a été reçu) ; tool : l'agent "
+    "décide avec whoosh_media_keep ; off : rien n'est gardé.":
+        "Photos, GIFs and videos a user sends the agent. Hermes deletes them from its cache "
+        "after 24 h. auto: each received media is copied, described by the vision model and kept "
+        "as a memory of the conversation (visible only where it was received); tool: the agent "
+        "decides with whoosh_media_keep; off: nothing is kept.",
+    "Outil MCP pour décrire les vidéos et GIF reçus":
+        "MCP tool to describe received videos and GIFs",
+    "Outil du serveur MCP de vision qui accepte une vidéo (ex. analyze_animation_json). Vide : les "
+    "vidéos reçues sont gardées sans description.":
+        "Tool of the MCP vision server that accepts a video (e.g. analyze_animation_json). Empty: "
+        "received videos are kept without a description.",
     "Retenir les actions de l'agent": "Remember the agent's actions",
     "À chaque tour, les outils appelés par l'agent (sauf ceux de la mémoire) et leur résultat, "
     "réussite ou échec avec l'erreur, sont résumés en un souvenir. Un échec peut ressortir au "

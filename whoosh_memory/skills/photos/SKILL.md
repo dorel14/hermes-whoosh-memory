@@ -98,3 +98,21 @@ To go through many results or chain several searches, use a codemode script (ski
   limit, filter with `where` and do not offer images beyond it.
 - Creating, changing or indexing a collection requires an admin or an allowed agent (cron,
   sub-agent); photo collections are never injected into the context automatically.
+
+## Media users send you
+
+Photos, GIFs and videos sent in a conversation are deleted from Hermes' cache after 24 hours.
+Depending on the "Visual memory" setting (`media_memory`):
+
+- `auto`: each received media is kept for you, described by the vision model, as a memory of that
+  conversation. Nothing to do.
+- `tool`: call `whoosh_media_keep(note="...")` when a media is worth keeping (the user asks you to
+  remember it, or it will matter later). Without `path`, it keeps the media of the current message;
+  add a note with who or what it is ("Léo's birthday, sent by Marie").
+- `off`: `whoosh_media_keep` is not in your tools; do not promise to remember a picture.
+
+Find them later with `whoosh_search(query="beach photo Marie")`: the result gives the description,
+who sent it, where, and the file path (to show it again or analyse it with a vision tool). A media
+received in a group is only found in that group; in private, only for that person. Deleting the
+memory with `whoosh_forget` also deletes the kept copy. For a whole folder of photos, use a photo
+collection instead (above).

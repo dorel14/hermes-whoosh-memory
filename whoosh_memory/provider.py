@@ -43,6 +43,7 @@ from . import (
     consolidation,
     entities,
     facts,
+    media,
     notes,
     profile,
     reflect,
@@ -173,6 +174,7 @@ _COMPACT_DESCRIPTIONS = {
     "whoosh_facts": "Facts learned from conversations: list, history of one, or retract.",
     "whoosh_entities": "People, projects, places named in conversations and how they relate.",
     "whoosh_reflect": "Answer from several memories at once (what changed, decisions, timeline).",
+    "whoosh_media_keep": "Keep a photo, GIF or video the user sent, described and searchable.",
     "whoosh_feedback": "Rate a recalled memory: helpful, unhelpful or outdated.",
     "whoosh_open": "Read a memory document by id or path, page by page.",
     "whoosh_add": "Remember a note.",
@@ -270,6 +272,8 @@ class WhooshMemoryProvider(MemoryProvider):
         self._shared: Optional[sharing.SharedCollections] = None
         self._last_why: dict[str, dict[str, Any]] = {}
         self._reflect_llm: Any = None  # tests : remplace le modèle auxiliaire
+        self._pending_media: list[Path] = []  # médias du dernier message (whoosh_media_keep)
+        self._media_describer: Any = None  # tests : remplace le modèle de vision
         self._profile = ""
         self._facts_llm: Any = None  # tests : remplace le modèle auxiliaire
         self._consolidation_llm: Any = None
@@ -1011,6 +1015,11 @@ class WhooshMemoryProvider(MemoryProvider):
         return block
 
     def prefetch(self, query: str, *, session_id: str = "") -> str:
+        if self._media_mode() != "off" and self._initialized:
+            try:
+                self._pending_media = media.received(query, self._hermes_home)
+            except Exception:
+                self._pending_media = []
         block = self._prefetch_block(query, session_id=session_id)
         if block and self._last_recall_count:
             self._log_access("recall", query=query, count=self._last_recall_count)
@@ -1567,6 +1576,12 @@ class WhooshMemoryProvider(MemoryProvider):
             self._notes.read_verdicts(assistant_content)
         if not self._config.get("index_sessions", True):
             return
+        if self._media_mode() == "auto" and self._writes_enabled:
+            for found in media.received(user_content or "", self._hermes_home):
+                meta = self._meta(author_id=str((turn_author or {}).get("id") or ""),
+                                  author_name=str((turn_author or {}).get("name") or ""))
+                meta["session_id"] = session_id or self._session_id
+                self._submit(lambda p=found, m=meta: self._keep_media(p, m), lock=None)
         if self._config.get("index_actions", True) and messages:
             self._remember_actions(messages, user_content or "", session_id, turn_author)
         text = f"Utilisateur : {user_content or ''}\nAssistant : {assistant_content or ''}"
@@ -1595,6 +1610,42 @@ class WhooshMemoryProvider(MemoryProvider):
                 meta=meta,
             )
         )
+
+    def _media_mode(self) -> str:
+        mode = str(self._config.get("media_memory", "off")).strip().lower()
+        return mode if mode in ("off", "auto", "tool") else "off"
+
+    def _keep_media(self, path: Path, meta: dict[str, Any], note: str = "") -> dict[str, Any]:
+        """Copie durable, description par le modèle de vision, puis souvenir ``media`` avec la
+        visibilité de la conversation (appelant : thread d'écriture, sans verrou)."""
+        item = media.store_copy(path, self._data_dir,
+                                max_video_mb=float(self._config.get("photos_video_max_mb", 9)))
+        if item is None:
+            return {"error": "fichier trop gros ou format non pris en charge"}
+        from .photo_schema import normalize_schema
+
+        fields = normalize_schema(self._config.get("media_schema") or media.DEFAULT_SCHEMA)
+        describer = self._media_describer
+        if describer is None:
+            tool = str(self._config.get("media_video_tool") or "") if item["kind"] == "video" \
+                else ""
+            entry = {"media": "videos" if item["kind"] == "video" else "images",
+                     "vision_tool": tool}
+            if item["kind"] != "video" or tool:
+                describer, _notes = make_describer(self._config, self._hermes_home, entry)
+        values, model = {}, ""
+        try:
+            values, model = media.describe(describer, item, fields)
+        except Exception as exc:  # modèle absent ou lent : le média est gardé, sans description
+            logger.info("whoosh-memory: média %s non décrit : %s", item["id"], exc)
+        doc = media.document(item, values, who=str(meta.get("author_name") or ""),
+                             where=str(meta.get("chat_name") or meta.get("platform") or ""),
+                             note=note, model=model)
+        with self._index_lock:
+            whoosh_add(str(self._index_dir), id=doc["id"], path=doc["path"], title=doc["title"],
+                       content=doc["content"], type="media", meta=meta)
+        self._schedule_vectors()
+        return {"ok": True, "id": doc["id"], "kind": item["kind"], "described": bool(values)}
 
     def _remember_actions(self, messages: list[dict[str, Any]], user_content: str,
                           session_id: str, turn_author: Optional[dict[str, Any]]) -> None:
@@ -1686,6 +1737,8 @@ class WhooshMemoryProvider(MemoryProvider):
             hidden.add("whoosh_facts")
         if not self._config.get("reflect_tool", False):
             hidden.add("whoosh_reflect")
+        if self._media_mode() == "off":
+            hidden.add("whoosh_media_keep")
         if self._entities is None and not (self._config.get("facts_extraction", False)
                                            and self._config.get("entities_extraction", False)):
             hidden.add("whoosh_entities")
@@ -1837,6 +1890,25 @@ class WhooshMemoryProvider(MemoryProvider):
                         "query": {"type": "string", "description": "list: filter words"},
                     },
                     "required": ["action"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "whoosh_media_keep",
+                "description": (
+                    "Keep a photo, GIF or video the user just sent you: a lasting copy, described "
+                    "by the vision model, searchable later with whoosh_search (\"the photo of the "
+                    "beach Marie sent\"). Without path, keeps the media of the current message. "
+                    "Visible only in this conversation."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string",
+                                 "description": "Path of the received file, as in the message"},
+                        "note": {"type": "string",
+                                 "description": "What to remember about it (who, why)"},
+                    },
                     "additionalProperties": False,
                 },
             },
@@ -2348,6 +2420,21 @@ class WhooshMemoryProvider(MemoryProvider):
         if tool_name == "whoosh_entities":
             return self._entities_tool(args)
 
+        if tool_name == "whoosh_media_keep":
+            if self._media_mode() == "off":
+                return {"error": "mémoire visuelle désactivée (réglage media_memory)"}
+            wanted = str(args.get("path") or "").strip()
+            paths = media.received(wanted, self._hermes_home) if wanted else \
+                list(self._pending_media)
+            if not paths:
+                return {"error": "aucun média reçu dans ce message (ou fichier déjà supprimé "
+                                 "du cache)"}
+            meta = self._meta()
+            meta["session_id"] = self._session_id
+            kept = [self._keep_media(p, meta, note=str(args.get("note") or "")[:500])
+                    for p in paths[:5]]
+            return {"kept": kept}
+
         if tool_name == "whoosh_reflect":
             question = str(args.get("question") or "").strip()
             if not question:
@@ -2427,6 +2514,7 @@ class WhooshMemoryProvider(MemoryProvider):
                     retracted = self._forget_facts_of(turn_ids)
             for doc_id in [*turn_ids, *retracted]:
                 self._feedback.forget(doc_id)
+                media.remove_copy(doc_id, self._data_dir)
             out: dict[str, Any] = {"removed": removed}
             if retracted:
                 out["facts_retracted"] = retracted
@@ -3183,6 +3271,27 @@ class WhooshMemoryProvider(MemoryProvider):
                 "maximum": 3650,
             },
             {
+                "key": "media_memory",
+                "label": "Mémoire visuelle (médias reçus)",
+                "description": "Photos, GIF et vidéos qu'un utilisateur envoie à l'agent. Hermes "
+                "les efface de son cache au bout de 24 h. auto : chaque média reçu est copié, "
+                "décrit par le modèle de vision et gardé comme souvenir de la conversation "
+                "(visible seulement là où il a été reçu) ; tool : l'agent décide avec "
+                "whoosh_media_keep ; off : rien n'est gardé.",
+                "type": "string",
+                "choices": ["off", "auto", "tool"],
+                "default": "off",
+            },
+            {
+                "key": "media_video_tool",
+                "label": "Outil MCP pour décrire les vidéos et GIF reçus",
+                "description": "Outil du serveur MCP de vision qui accepte une vidéo (ex. "
+                "analyze_animation_json). Vide : les vidéos reçues sont gardées sans "
+                "description.",
+                "type": "string",
+                "default": "",
+            },
+            {
                 "key": "index_actions",
                 "label": "Retenir les actions de l'agent",
                 "description": "À chaque tour, les outils appelés par l'agent (sauf ceux de la "
@@ -3485,12 +3594,14 @@ _DURABLE_PREFIXES = frozenset({"fact", "summary", "explicit", "memory", "entity"
 _OWN_TOOLS = frozenset({
     "whoosh_search", "whoosh_recall", "whoosh_open", "whoosh_add", "whoosh_forget",
     "whoosh_feedback", "whoosh_facts", "whoosh_entities", "whoosh_reflect",
+    "whoosh_media_keep",
     "whoosh_collections", "whoosh_collection_search", "whoosh_collection_add",
     "whoosh_veille_search", "whoosh_veille_add", "whoosh_skill_search", "whoosh_vision_test"})
 
 _LOGGED_TOOLS = frozenset({
     "whoosh_search", "whoosh_recall", "whoosh_open", "whoosh_forget", "whoosh_facts",
-    "whoosh_entities", "whoosh_reflect", "whoosh_collection_search", "whoosh_collection_add",
+    "whoosh_entities", "whoosh_reflect", "whoosh_media_keep",
+    "whoosh_collection_search", "whoosh_collection_add",
     "whoosh_collections", "whoosh_veille_search", "whoosh_skill_search"})
 
 

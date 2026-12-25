@@ -48,6 +48,8 @@ DEFAULTS: Dict[str, Any] = {
     "facts_consolidation": False,
     "entities_extraction": False,
     "access_log": True,
+    "media_memory": "off",  # médias reçus : off | auto | tool (whoosh_media_keep)
+    "media_video_tool": "",  # outil MCP pour les vidéos et GIF reçus (ex. analyze_animation_json)
     "index_actions": True,  # résumé des outils appelés à chaque tour (échecs rappelés)
     "index_delegations": True,
     "user_profile": True,  # profil (faits « user ») en tête du rappel, conversations privées

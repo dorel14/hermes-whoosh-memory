@@ -15,6 +15,9 @@
   // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
   // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
   var WM_EN = {
+    "médias reçus": "received media",
+    "actions": "actions",
+    "sous-agents": "sub-agents",
     "Pourquoi": "Why",
     "{0} % des mots": "{0}% of words",
     "sens {0}": "meaning {0}",
@@ -1615,7 +1618,7 @@
         ev.target.value = "";
       }
       var types = data ? Object.keys(data.types || {}) : [];
-      var labels = { session_turn: T("tours"), fact: T("faits"), summary: T("résumés"), entity: T("entités"), explicit: T("notes"), memory: "MEMORY.md", memory_archive: T("MEMORY.md (archives)") };
+      var labels = { session_turn: T("tours"), fact: T("faits"), summary: T("résumés"), entity: T("entités"), media: T("médias reçus"), action: T("actions"), delegation: T("sous-agents"), explicit: T("notes"), memory: "MEMORY.md", memory_archive: T("MEMORY.md (archives)") };
       return h("div", { className: "flex flex-col gap-2 rounded-md border border-border p-3" },
         h("div", { className: "flex flex-wrap items-center justify-between gap-2" },
           h("div", { className: "flex items-center text-sm font-medium" }, T("Explorer la mémoire"), h(Help, { text: HELP.memory_explorer })),

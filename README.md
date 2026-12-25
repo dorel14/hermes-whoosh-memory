@@ -791,6 +791,27 @@ Le score de recherche de chaque souvenir rappelé est multiplié par plusieurs f
 La page « Tester le rappel » montre, pour chaque souvenir, **pourquoi** il est rappelé : part des
 mots trouvés, proximité de sens, épinglage, confiance, archive, récence, confirmations.
 
+### Mémoire visuelle : médias reçus
+
+Hermes efface de son cache, au bout de 24 h, les photos, GIF et vidéos qu'on envoie à l'agent.
+Avec **Mémoire visuelle** (`media_memory`, désactivée par défaut), le plugin les garde. Trois
+modes :
+
+- **`auto`** : chaque média reçu est gardé d'office ;
+- **`tool`** : l'agent décide avec `whoosh_media_keep`, en ajoutant éventuellement une note ;
+- **`off`** : rien n'est gardé.
+
+Pour chaque média gardé :
+
+- **Copie** : une copie durable dans `whoosh-memory/media/`, dédoublonnée.
+- **Description** : par le modèle de vision des réglages. Les vidéos et GIF passent par l'outil MCP
+  `media_video_tool` (ex. `analyze_animation_json`) ; si ce réglage est vide, ils sont gardés sans
+  description.
+- **Souvenir** : un souvenir de type `media` (qui l'a envoyé, où, description, chemin de la copie)
+  avec la visibilité de la conversation. Un média reçu dans un groupe ne ressort que dans ce
+  groupe.
+- **Oubli** : oublier le souvenir supprime la copie.
+
 ### Mémoire des actions
 
 Réglage `index_actions`, actif par défaut. À chaque tour, les outils appelés par l'agent et leur

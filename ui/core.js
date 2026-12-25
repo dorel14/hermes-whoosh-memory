@@ -1114,7 +1114,7 @@ function createWhooshMemoryUI(env) {
       ev.target.value = "";
     }
     var types = data ? Object.keys(data.types || {}) : [];
-    var labels = { session_turn: T("tours"), fact: T("faits"), summary: T("résumés"), entity: T("entités"), explicit: T("notes"), memory: "MEMORY.md", memory_archive: T("MEMORY.md (archives)") };
+    var labels = { session_turn: T("tours"), fact: T("faits"), summary: T("résumés"), entity: T("entités"), media: T("médias reçus"), action: T("actions"), delegation: T("sous-agents"), explicit: T("notes"), memory: "MEMORY.md", memory_archive: T("MEMORY.md (archives)") };
     return h("div", { className: "flex flex-col gap-2 rounded-md border border-border p-3" },
       h("div", { className: "flex flex-wrap items-center justify-between gap-2" },
         h("div", { className: "flex items-center text-sm font-medium" }, T("Explorer la mémoire"), h(Help, { text: HELP.memory_explorer })),
