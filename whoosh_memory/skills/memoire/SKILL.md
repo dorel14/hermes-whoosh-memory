@@ -7,7 +7,7 @@ license: MIT
 metadata:
   hermes:
     tags: [Memory, Search, Recall]
-    related_skills: [whoosh-memory:collections, whoosh-memory:veille, whoosh-memory:diagnostic]
+    related_skills: [whoosh-memory:faits, whoosh-memory:collections, whoosh-memory:veille, whoosh-memory:diagnostic]
 ---
 
 # Local memory (whoosh-memory)
@@ -50,6 +50,21 @@ Do not search for a general question that does not depend on the history.
 3. **Answer** citing what you found (date, conversation); keep what comes from memory apart from what
    you infer.
 
+## Facts, entities, synthesis
+
+The recalled block may contain facts ("Fait · …"), summaries ("Résumé · …") and entities
+("Entité · …") extracted from earlier conversations. To see the current value of something and its
+history, who or what is related, or to answer from several memories at once (`whoosh_reflect`),
+follow the skill `whoosh-memory:faits`.
+
+## Ranking and trust
+
+- Recent memories, facts confirmed in several conversations and pinned memories rank a little
+  higher.
+- `whoosh_feedback(id="...", verdict="helpful" | "unhelpful" | "outdated")` after using a memory:
+  the ranking learns from it. Use `outdated` for a memory that is no longer true.
+- `verdict="pin"` keeps a memory the user calls important at the top; `unpin` undoes it.
+
 ## Remember
 
 - `whoosh_add(title="Photo server decision", content="...")` for durable information the user asks
@@ -64,7 +79,15 @@ Do not search for a general question that does not depend on the history.
 
 `whoosh_forget(id="...")` deletes a document; `whoosh_forget(path="...")` all documents of a path.
 Do it when the user asks you to forget something, after finding the id with `whoosh_search`, and
-confirm what was deleted.
+confirm what was deleted. Facts, entities and relations that came only from the forgotten turns are
+removed with them.
+
+## What the plugin does on its own
+
+- When Hermes compresses a long conversation, the plugin hands the summary the durable memories
+  that concern it.
+- The task and result of a sub-agent you delegated to become a memory (title "Sous-agent — …"):
+  search it rather than redoing the work.
 
 ## Privacy (enforced by the plugin)
 

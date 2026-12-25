@@ -72,10 +72,23 @@ equipment…). Every kind can have a **schema** of extra fields, on top of its b
   "read_on": "2026-11"})` (`query` optional).
 - `action="update", schema=...`: adding fields is fine; changing a field's type is refused.
 
-## Photo collections
+## Photo and video collections
 
-For images described by a vision model (chosen fields, batch descriptions, `where` filters), follow
-the skill `whoosh-memory:photos`.
+For images, GIFs and videos described by a vision model (chosen fields, batch descriptions, `where`
+filters), follow the skill `whoosh-memory:photos`.
+
+## Collections shared by another agent
+
+Another agent (Hermes profile) can share some of its collections with you. They appear in
+`whoosh_collections(action="list")` as `agent/collection` (for example `default/recipes`) with
+`read_only: true` and `shared_from`.
+
+- Search them like your own: `whoosh_collection_search(query="...", collections=["default/recipes"])`
+  or without `collections` (all collections, shared ones included). Each result says which agent it
+  comes from: say it when you use it.
+- They are read-only: no `whoosh_collection_add`, no change. Ask the owner (or its admin) instead.
+- Each access is written in the owner's access log. What is shared, and with whom, is decided in
+  the owner's dashboard, never by you.
 
 ## Rules
 

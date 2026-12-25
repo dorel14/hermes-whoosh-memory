@@ -111,6 +111,7 @@ BUNDLED_SKILLS = {
     "photos": "Index photos described by a vision model and find them by criteria.",
     "veille": "Save and find research sources (veille), often from a cron job.",
     "recherche-skills": "Find the right skill and section through the skills index.",
+    "faits": "Facts, their history, related entities and answers built from several memories.",
     "diagnostic": "Check whoosh-memory's state and set up or troubleshoot the vision model.",
     "code-mode": "Batch MCP calls and searches in one codemode script to save tokens.",
 }

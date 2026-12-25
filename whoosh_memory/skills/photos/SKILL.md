@@ -49,7 +49,12 @@ it is then indexed and filterable. The model writes the values in the language s
    - A collection has at most 30 fields; `filename` and `path` are added automatically.
    - Field names and choice values are kept as written: write them in the language the users will
      search with.
-3. **Instructions** (`prompt`): context and style. `prompt_mode="complete"` (default) puts them
+3. **Videos and GIFs**: add `media="videos"` (`.gif .mp4 .webm .mov .mkv .m4v`). They need the
+   MCP vision backend and a tool that accepts a video, for example
+   `vision_tool="analyze_animation_json"`. `vision_tool` also works for an image collection, to use
+   another MCP tool than the default one. Videos larger than `photos_video_max_mb` (9 MB by default)
+   are skipped.
+4. **Instructions** (`prompt`): context and style. `prompt_mode="complete"` (default) puts them
    before the field instructions; `prompt_mode="replace"` sends them alone, for a small model
    (moondream) that answers in free text: the answer then goes into the field whose name contains
    "description". `{fields}` in the instructions is replaced by the list of fields.

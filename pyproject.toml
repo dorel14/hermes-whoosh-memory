@@ -59,6 +59,7 @@ version_variables = [
     "whoosh_memory/skills/code-mode/SKILL.md:version",
     "whoosh_memory/skills/collections/SKILL.md:version",
     "whoosh_memory/skills/diagnostic/SKILL.md:version",
+    "whoosh_memory/skills/faits/SKILL.md:version",
     "whoosh_memory/skills/memoire/SKILL.md:version",
     "whoosh_memory/skills/photos/SKILL.md:version",
     "whoosh_memory/skills/recherche-skills/SKILL.md:version",
