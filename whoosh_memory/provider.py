@@ -48,6 +48,7 @@ from . import (
     notes,
     profile,
     reflect,
+    rerank,
     sharing,
     vision,
 )
@@ -1211,7 +1212,31 @@ class WhooshMemoryProvider(MemoryProvider):
             # les confondait avec les siens (skills, consignes). Cherchables à la demande.
             hits = [h for h in hits if not (h.meta or {}).get("author_is_bot")]
         self._last_memory_expansion = list(exp.added) if exp is not None else []
-        return self._adjust(hits, archive_weight)
+        hits = self._adjust(hits, archive_weight)
+        if not prefetch or self._config.get("rerank_in_recall", False):
+            hits, notes = self._rerank(query, hits)
+            for doc_id, note in notes.items():
+                self._last_why.setdefault(doc_id, {})["rerank"] = note
+        return hits
+
+    def _rerank(self, query: str, hits: list[Any]) -> tuple[list[Any], dict[str, float]]:
+        """Reclassement par cross-encoder (réglage ``rerank_model``), sinon inchangé."""
+        model = str(self._config.get("rerank_model") or "").strip()
+        if not model or len(hits) < 2:
+            return hits, {}
+
+        def text_of(hit: Any) -> str:
+            try:
+                with self._index_lock:
+                    doc = whoosh_open(str(self._index_dir), id=hit.doc_id,
+                                      max_chars=rerank.MAX_CHARS)
+            except Exception:
+                doc = None
+            content = (doc or {}).get("content") or hit.snippet or ""
+            return f"{hit.title or ''}. {content}"
+
+        return rerank.rerank(query, hits, text_of, model=model,
+                             candidates=int(self._config.get("rerank_candidates", 20) or 20))
 
     def _adjust(self, hits: list[Any], archive_weight: float) -> list[Any]:
         """Reclasse les souvenirs : score × archive × confiance (retours, épinglage) × récence ×
@@ -2463,6 +2488,9 @@ class WhooshMemoryProvider(MemoryProvider):
             if not query:
                 return {"error": "query est obligatoire"}
             limit = min(max(int(args.get("limit", 5)), 1), 20)
+            wanted = limit
+            if self._config.get("rerank_model"):  # plus de candidats pour le reclassement
+                limit = max(limit, int(self._config.get("rerank_candidates", 20) or 20))
             filters = self._search_filters(args)
             exp = self._memory_expansion(self._expansion_mode(args), allow_prf=True)
             period = None if (args.get("since") or args.get("until")) \
@@ -2483,7 +2511,12 @@ class WhooshMemoryProvider(MemoryProvider):
             hits = self._feedback.apply(hits)
             gone = self._expiry.expired()
             hits = [h for h in hits if h.doc_id not in gone]
-            out: dict[str, Any] = {"results": [_hit_dict(h) for h in hits]}
+            hits, notes = self._rerank(query, hits)
+            out: dict[str, Any] = {"results": [_hit_dict(h) for h in hits[:wanted]]}
+            if notes:
+                for item in out["results"]:
+                    if item.get("doc_id") in notes:
+                        item["rerank_score"] = notes[item["doc_id"]]
             if period is not None:
                 out["period"] = {"since": _iso_date(period[0]), "until": _iso_date(period[1])}
             if exp is not None and exp.added:
@@ -3363,6 +3396,34 @@ class WhooshMemoryProvider(MemoryProvider):
                 "plusieurs souvenirs (ce qui a changé, ce qui a été décidé, une chronologie), "
                 "avec les souvenirs utilisés et ce qui manque. Chaque usage fait un appel au "
                 "modèle auxiliaire de Hermes (tâche whoosh_memory_reflect).",
+                "type": "boolean",
+                "default": False,
+            },
+            {
+                "key": "rerank_model",
+                "label": "Modèle de reclassement",
+                "description": "Vide : aucun. Sinon un cross-encoder local de libembedding-ng "
+                "(ex. BAAI/bge-reranker-v2-m3) relit les premiers résultats "
+                "avec la question et les remet dans l'ordre. Plus précis, mais plus lent sur CPU "
+                "(voir BENCHMARKS.md) : appliqué aux outils de recherche et à la synthèse, au "
+                "rappel automatique seulement si « Reclasser aussi le rappel » est coché.",
+                "type": "string",
+                "default": "",
+            },
+            {
+                "key": "rerank_candidates",
+                "label": "Candidats à reclasser",
+                "description": "Nombre de premiers résultats relus par le modèle de reclassement.",
+                "type": "integer",
+                "default": 20,
+                "minimum": 5,
+                "maximum": 50,
+            },
+            {
+                "key": "rerank_in_recall",
+                "label": "Reclasser aussi le rappel automatique",
+                "description": "Applique le reclassement au rappel avant chaque message (ajoute "
+                "sa latence à chaque tour).",
                 "type": "boolean",
                 "default": False,
             },

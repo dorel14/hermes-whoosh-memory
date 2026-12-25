@@ -103,6 +103,23 @@ EN: dict[str, str] = {
     # -- réglages : sections ---------------------------------------------------------------
     "Modèle de vision (photos)": "Vision model (photos)",
     "Collections": "Collections",
+    "Modèle de reclassement": "Reranking model",
+    "Vide : aucun. Sinon un cross-encoder local de libembedding-ng (ex. "
+    "BAAI/bge-reranker-v2-m3) relit les premiers résultats avec la question et "
+    "les remet dans l'ordre. Plus précis, mais plus lent sur CPU (voir BENCHMARKS.md) : appliqué "
+    "aux outils de recherche et à la synthèse, au rappel automatique seulement si « Reclasser "
+    "aussi le rappel » est coché.":
+        "Empty: none. Otherwise a local libembedding-ng cross-encoder (e.g. "
+        "BAAI/bge-reranker-v2-m3) rereads the top results with the question "
+        "and reorders them. More precise but slower on CPU (see BENCHMARKS.md): applied to the "
+        "search tools and synthesis, to the automatic recall only if \"Rerank the automatic "
+        "recall too\" is checked.",
+    "Candidats à reclasser": "Candidates to rerank",
+    "Nombre de premiers résultats relus par le modèle de reclassement.":
+        "Number of top results reread by the reranking model.",
+    "Reclasser aussi le rappel automatique": "Rerank the automatic recall too",
+    "Applique le reclassement au rappel avant chaque message (ajoute sa latence à chaque tour).":
+        "Applies reranking to the recall before each message (adds its latency to every turn).",
     "Réécrire les messages longs pour le rappel": "Rewrite long messages for the recall",
     "Pour un message long (collage, consigne détaillée), le modèle auxiliaire de Hermes en tire "
     "une courte question de recherche avant le rappel (tâche memory_query_rewrite, la même pour "

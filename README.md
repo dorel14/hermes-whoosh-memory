@@ -827,6 +827,16 @@ ce qui a été décidé, une chronologie.
   extrait) et ce qui manque.
 - **Coût** : un appel au modèle par question, et rien n'est écrit en mémoire.
 
+### Reclassement par cross-encoder (optionnel)
+
+`rerank_model`, vide par défaut, désigne un cross-encoder local de libembedding-ng. Il relit les
+`rerank_candidates` premiers résultats (20) avec la question et les remet dans l'ordre.
+
+- **Où il s'applique** : à `whoosh_search` et à `whoosh_reflect`. Au rappel automatique,
+  seulement avec `rerank_in_recall`.
+- **Mesures** (`BENCHMARKS.md`) : sur CPU, les modèles disponibles n'améliorent pas le classement
+  hybride, ou sont trop lents. C'est pourquoi le réglage est désactivé par défaut.
+
 ### Classement : récence, importance, et pourquoi ce souvenir
 
 Le score de recherche de chaque souvenir rappelé est multiplié par plusieurs facteurs :

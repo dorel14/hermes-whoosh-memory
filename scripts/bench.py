@@ -99,6 +99,8 @@ def main() -> int:
                     help="libembedding | fastembed | sentence-transformers | ollama")
     ap.add_argument("--embedding-model", default="multilingual-e5-small")
     ap.add_argument("--embedding-dim", type=int, default=384)
+    ap.add_argument("--rerank-model", default="",
+                    help="cross-encoder libembedding-ng (ex. BAAI/bge-reranker-v2-m3)")
     args = ap.parse_args()
 
     c = _corpus(args.corpus)
@@ -107,12 +109,16 @@ def main() -> int:
     lang = "fr" if args.corpus == "fr" else "en"
     (home / "config.yaml").write_text(f"display:\n  language: {lang}\n", encoding="utf-8")
     use_vectors = args.embedding_provider not in ("", "none")
+    settings: dict = {}
     if use_vectors:
+        settings.update(embedding_provider=args.embedding_provider,
+                        embedding_model=args.embedding_model, embedding_dim=args.embedding_dim)
+    if args.rerank_model:
+        settings["rerank_model"] = args.rerank_model
+    if settings:
         (home / "whoosh-memory").mkdir(parents=True, exist_ok=True)
-        (home / "whoosh-memory" / "config.json").write_text(json.dumps({
-            "embedding_provider": args.embedding_provider,
-            "embedding_model": args.embedding_model, "embedding_dim": args.embedding_dim,
-        }), encoding="utf-8")
+        (home / "whoosh-memory" / "config.json").write_text(json.dumps(settings),
+                                                            encoding="utf-8")
     ctx = _Ctx()
     plugin.register(ctx)
     p = ctx.providers[0]
@@ -264,6 +270,7 @@ def main() -> int:
         "corpus": args.corpus, "distractors": len(noise), "documents": n_docs,
         "embeddings": ({"provider": args.embedding_provider, "model": args.embedding_model,
                         "dim": args.embedding_dim} if use_vectors else None),
+        "rerank_model": args.rerank_model or None,
         "queries": len(queries), "limit": args.limit,
         "retrieval": rows, "prefetch": auto, "cost": cost,
         "env": {"plugin": version or getattr(plugin, "__version__", ""),

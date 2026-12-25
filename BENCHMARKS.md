@@ -176,9 +176,36 @@ mécanisme : ATLAS propose une seule pensée, le plugin injecte un bloc de 3 sou
   - reclasser par la part de la question couverte : gain marginal ;
   - PRF : aucun gain et une latence multipliée par 2 à 3.
 
+## Reclassement par cross-encoder (`rerank_model`)
+
+On a relu les 20 premiers candidats avec un cross-encoder local de libembedding-ng, sur le même
+corpus et la même machine (2 vCPU, sans GPU), en recherche hybride e5-small. Le modèle note
+chaque paire question/passage, et l'ordre suit cette note.
+
+| Modèle | Corpus | R@1 | R@5 | MRR | Paraphrases au 1er rang | Latence p50 |
+|---|---|---|---|---|---|---|
+| sans reclassement (rappel) | EN | 0.76 | 0.84 | 0.789 | 0.45 | 42 ms |
+| `jinaai/jina-reranker-v1-turbo-en-quantized` (38 Mo) | EN | 0.72 | 0.80 | 0.750 | 0.35 | 133 ms |
+| sans reclassement (rappel) | FR | 0.76 | 0.86 | 0.80 | 0.40 | 42 ms |
+| `jinaai/jina-reranker-v1-turbo-en-quantized` | FR | 0.64 | 0.74 | 0.671 | 0.15 | 160 ms |
+
+Résultats bruts : `bench/results-{en,fr}-e5-rerank-jina-turbo.json`.
+
+Les autres modèles du registre ne sont pas utilisables ici :
+
+- **`BAAI/bge-reranker-v2-m3`** (multilingue, Apache-2.0, 2,2 Go) prend **7,7 s pour 20
+  passages** sur cette machine, ce qui est inutilisable à chaque recherche.
+- **`jinaai/jina-reranker-v2-base-multilingual`** est sous licence CC-BY-NC-4.0 (pas d'usage
+  commercial), et libembedding-ng refuse de le charger par défaut.
+
+**Conclusion :** aucun reclassement disponible sur CPU n'améliore le classement ici. Le petit
+modèle anglais fait moins bien que la fusion hybride, et nettement moins bien en français. Le
+modèle multilingue est trop lent. Le réglage reste donc **désactivé par défaut**. Il sert sur une
+machine plus puissante, ou avec un futur petit modèle multilingue. Il s'applique aux outils de
+recherche et à la synthèse, et au rappel automatique seulement si `rerank_in_recall` est coché.
+
 ## Pas encore mesuré
 
-- Reclassement (reranker) après la fusion.
 - Rappel unifié (`recall_mode: unified`) et collections : ce script ne mesure que l'index mémoire.
   Le seuil de pertinence ne s'applique qu'aux souvenirs, pas encore aux fiches de veille et aux
   collections injectées.
