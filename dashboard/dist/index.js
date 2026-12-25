@@ -15,6 +15,27 @@
   // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
   // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
   var WM_EN = {
+    "MEMORY.md (archives)": "MEMORY.md (archive)",
+    "Oublier ce souvenir ? Les faits qui n'ont que lui pour source seront retirés aussi.": "Forget this memory? Facts whose only source it is will be retracted too.",
+    "Oublié : {0} document(s), {1} fait(s) retiré(s)": "Forgotten: {0} document(s), {1} fact(s) retracted",
+    "Export : {0} lignes": "Export: {0} lines",
+    "Import : {0} souvenirs, {1} faits, {2} réglages ({3} lignes ignorées)": "Import: {0} memories, {1} facts, {2} settings ({3} lines skipped)",
+    "tours": "turns",
+    "faits": "facts",
+    "notes": "notes",
+    "Explorer la mémoire": "Explore memory",
+    "Télécharger toute la mémoire (souvenirs, faits, épinglages) au format JSONL.": "Download the whole memory (memories, facts, pins) as JSONL.",
+    "Exporter": "Export",
+    "Ajouter un export JSONL de whoosh-memory à cette mémoire.": "Add a whoosh-memory JSONL export to this memory.",
+    "Importer": "Import",
+    "mots à chercher": "words to search",
+    "tous les types": "all types",
+    "Chercher": "Search",
+    "{0} souvenir(s)": "{0} memory(ies)",
+    "Désépingler": "Unpin",
+    "Épingler": "Pin",
+    "Oublier": "Forget",
+    "Tous les souvenirs de l'index mémoire de ce profil : tours de conversation, faits, notes et entrées de MEMORY.md. Épingler un souvenir le place plus haut dans le rappel et le protège de la durée de conservation. Oublier le supprime, ainsi que les faits qui n'avaient que lui pour source. L'export (JSONL versionné) sert de sauvegarde ou à passer la mémoire sur une autre machine ; les vecteurs sont recalculés à l'arrivée.": "Every memory of this profile's memory index: conversation turns, facts, notes and MEMORY.md entries. Pinning a memory ranks it higher in recall and protects it from the retention period. Forgetting deletes it, along with the facts whose only source it was. The export (versioned JSONL) serves as a backup or to move memory to another machine; vectors are recomputed on arrival.",
     "Faits tirés des conversations : {0} actuels, {1} remplacés, {2} retirés ({3} conversations lues)": "Facts from conversations: {0} current, {1} replaced, {2} retracted ({3} conversations read)",
     "En fin de conversation, le modèle auxiliaire de Hermes en extrait les faits durables (préférences, décisions, engagements). Une nouvelle valeur remplace l'ancienne, qui reste dans l'historique. L'agent les consulte avec whoosh_facts.": "At the end of a conversation, Hermes' auxiliary model extracts its durable facts (preferences, decisions, commitments). A new value replaces the old one, which stays in the history. The agent reads them with whoosh_facts.",
     "Recherche par le sens indisponible : {0}": "Search by meaning unavailable: {0}",
@@ -554,6 +575,7 @@
       template_save: "Enregistre les champs ci-dessus (et la consigne pour des photos) comme modèle réutilisable par cet agent. Si le partage des modèles est activé dans la configuration, tu peux aussi le proposer à tous les agents de l'installation.",
       template_delete: "Supprime ce modèle enregistré. Les collections déjà créées avec lui ne changent pas.",
       prompt: "Texte ajouté à la consigne envoyée au modèle de vision : qui est sur les photos, langue, style, ce qu'il faut ignorer. Pour un serveur MCP, il faut aussi renseigner « Argument consigne de l'outil » dans les réglages, sinon la consigne n'est pas transmise.",
+      memory_explorer: "Tous les souvenirs de l'index mémoire de ce profil : tours de conversation, faits, notes et entrées de MEMORY.md. Épingler un souvenir le place plus haut dans le rappel et le protège de la durée de conservation. Oublier le supprime, ainsi que les faits qui n'avaient que lui pour source. L'export (JSONL versionné) sert de sauvegarde ou à passer la mémoire sur une autre machine ; les vecteurs sont recalculés à l'arrivée.",
       facts: "En fin de conversation, le modèle auxiliaire de Hermes en extrait les faits durables (préférences, décisions, engagements). Une nouvelle valeur remplace l'ancienne, qui reste dans l'historique. L'agent les consulte avec whoosh_facts.",
       vectors: "Chaque souvenir reçoit un vecteur calculé en arrière-plan par le modèle d'embeddings choisi dans Configuration › Mémoire. La recherche combine mots et sens une fois tous les souvenirs vectorisés ; avant, elle se fait par mots. Changer de modèle relance le calcul.",
       vision_tool: "Outil du serveur MCP qui décrit les fichiers de cette collection, par exemple un outil pour les vidéos (analyze_animation_json) à côté de celui des photos. Vide : l'outil choisi dans les réglages. Changer d'outil relance les descriptions. Son argument image est détecté (image_base64, video_base64…).",
@@ -1345,6 +1367,7 @@
             })) : h("div", { className: "text-sm" }, T("Chargement…")),
           data && data.memory ? h(MemoryDetail, { detail: data.memory, onChange: load }) : null,
           data ? h(RecallTest, null) : null,
+          data ? h(MemoryExplorer, null) : null,
           data ? h(WorkNotesPanel, null) : null,
           recent.length ? recent.map(function (j) { return h(ProgressRow, { key: j.job, job: j }); })
             : data ? h("div", { className: "text-xs text-muted-foreground" }, T("Aucune indexation récente.")) : null,
@@ -1388,6 +1411,95 @@
                 h("div", { className: "font-mono text-muted-foreground" }, n.id)),
               h("td", null, label(n.verdict || "none")));
           }))) : h("div", { className: "text-xs text-muted-foreground" }, T("Aucune note pour l'instant.")));
+    }
+
+    // Explorateur de la mémoire (étape 3) : parcourir, épingler, oublier, exporter, importer.
+    function MemoryExplorer() {
+      var _q = useState(""), q = _q[0], setQ = _q[1];
+      var _t = useState(""), type = _t[0], setType = _t[1];
+      var _o = useState(0), offset = _o[0], setOffset = _o[1];
+      var _d = useState(null), data = _d[0], setData = _d[1];
+      var _m = useState(""), msg = _m[0], setMsg = _m[1];
+      var _b = useState(false), busy = _b[0], setBusy = _b[1];
+      var PAGE = 25;
+      function load(off) {
+        var o = off === undefined ? offset : off;
+        setOffset(o);
+        api("/memory/docs?q=" + encodeURIComponent(q) + "&type=" + encodeURIComponent(type) +
+          "&offset=" + o + "&limit=" + PAGE).then(setData).catch(function (e) { setMsg(errText(e)); });
+      }
+      useEffect(function () { load(0); }, [type]);
+      function pin(d) {
+        api("/memory/pin", "POST", { id: d.id, pinned: !d.pinned }).then(function () { load(); })
+          .catch(function (e) { setMsg(errText(e)); });
+      }
+      function forget(d) {
+        if (!window.confirm(T("Oublier ce souvenir ? Les faits qui n'ont que lui pour source seront retirés aussi."))) return;
+        api("/memory/forget", "POST", { id: d.id }).then(function (r) {
+          setMsg(T("Oublié : {0} document(s), {1} fait(s) retiré(s)", r.removed, (r.facts_retracted || []).length));
+          load();
+        }).catch(function (e) { setMsg(errText(e)); });
+      }
+      function exportAll() {
+        setBusy(true); setMsg("");
+        api("/memory/export").then(function (r) {
+          var blob = new Blob([r.content], { type: "application/x-ndjson" });
+          var a = document.createElement("a");
+          a.href = URL.createObjectURL(blob); a.download = r.filename;
+          document.body.appendChild(a); a.click(); a.remove();
+          setMsg(T("Export : {0} lignes", r.lines));
+        }).catch(function (e) { setMsg(errText(e)); }).then(function () { setBusy(false); });
+      }
+      function importFile(ev) {
+        var file = ev.target.files && ev.target.files[0];
+        if (!file) return;
+        var reader = new FileReader();
+        reader.onload = function () {
+          setBusy(true);
+          api("/memory/import", "POST", { content: String(reader.result || "") }).then(function (r) {
+            setMsg(T("Import : {0} souvenirs, {1} faits, {2} réglages ({3} lignes ignorées)", r.docs, r.facts, r.feedback, r.skipped));
+            load(0);
+          }).catch(function (e) { setMsg(errText(e)); }).then(function () { setBusy(false); });
+        };
+        reader.readAsText(file);
+        ev.target.value = "";
+      }
+      var types = data ? Object.keys(data.types || {}) : [];
+      var labels = { session_turn: T("tours"), fact: T("faits"), explicit: T("notes"), memory: "MEMORY.md", memory_archive: T("MEMORY.md (archives)") };
+      return h("div", { className: "flex flex-col gap-2 rounded-md border border-border p-3" },
+        h("div", { className: "flex flex-wrap items-center justify-between gap-2" },
+          h("div", { className: "flex items-center text-sm font-medium" }, T("Explorer la mémoire"), h(Help, { text: HELP.memory_explorer })),
+          h("div", { className: "flex items-center gap-2" },
+            h(Btn, { onClick: exportAll, disabled: busy, help: T("Télécharger toute la mémoire (souvenirs, faits, épinglages) au format JSONL.") }, T("Exporter")),
+            h("label", { className: "cursor-pointer text-xs underline", title: T("Ajouter un export JSONL de whoosh-memory à cette mémoire.") },
+              T("Importer"), h("input", { type: "file", accept: ".jsonl,.json,.txt", style: { display: "none" }, onChange: importFile })))),
+        h("div", { className: "flex flex-wrap items-center gap-2" },
+          h("input", { className: inputCls, style: { maxWidth: "18rem" }, value: q, placeholder: T("mots à chercher"),
+            onChange: function (e) { setQ(e.target.value); },
+            onKeyDown: function (e) { if (e.key === "Enter") load(0); } }),
+          h("select", { className: inputCls, style: { maxWidth: "12rem" }, value: type, onChange: function (e) { setType(e.target.value); } },
+            h("option", { value: "" }, T("tous les types")),
+            types.map(function (t) { return h("option", { key: t, value: t }, (labels[t] || t || "—") + " (" + data.types[t] + ")"); })),
+          h(Btn, { onClick: function () { load(0); } }, T("Chercher"))),
+        msg ? h("div", { className: "text-xs text-muted-foreground" }, msg) : null,
+        data ? h("div", { className: "text-xs text-muted-foreground" }, T("{0} souvenir(s)", data.total)) : null,
+        data ? h("div", { className: "flex flex-col gap-1" }, data.docs.map(function (d) {
+          return h("div", { key: d.id, className: "rounded border border-border p-2 text-xs" },
+            h("div", { className: "flex flex-wrap items-center justify-between gap-2" },
+              h("span", { className: "font-medium" }, (d.pinned ? "📌 " : "") + (labels[d.type] || d.type) + " · " +
+                (d.created_at ? new Date(d.created_at * 1000).toLocaleString() : "") +
+                (d.platform ? " · " + d.platform : "") + (d.author ? " · " + d.author : "")),
+              h("span", { className: "flex gap-2" },
+                h(Btn, { onClick: function () { pin(d); } }, d.pinned ? T("Désépingler") : T("Épingler")),
+                h(Btn, { onClick: function () { forget(d); } }, T("Oublier")))),
+            d.title ? h("div", { className: "text-muted-foreground" }, d.title) : null,
+            h("div", { style: { whiteSpace: "pre-wrap" } }, d.text + (d.length > d.text.length ? "…" : "")),
+            h("div", { className: "font-mono text-muted-foreground" }, d.id));
+        })) : h("div", { className: "text-sm" }, T("Chargement…")),
+        data && data.total > PAGE ? h("div", { className: "flex items-center gap-2 text-xs" },
+          h(Btn, { disabled: offset <= 0, onClick: function () { load(Math.max(0, offset - PAGE)); } }, "‹"),
+          h("span", null, T("{0}–{1} sur {2}", offset + 1, Math.min(offset + PAGE, data.total), data.total)),
+          h(Btn, { disabled: offset + PAGE >= data.total, onClick: function () { load(offset + PAGE); } }, "›")) : null);
     }
 
     // Ce que le rappel automatique injecterait pour une requête (SPEC v0.17, phase C).

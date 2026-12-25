@@ -676,6 +676,24 @@ L'index est stocké dans `$HERMES_HOME/whoosh-memory/index/`, un index par profi
 - **Mode dégradé.** Sans whoosh-ng, le plugin bascule sur un BM25 en pur Python (`index_bm25.json`).
 - **Vie privée.** Aucun dossier personnel (documents, photos) n'est indexé par défaut.
 
+## Explorer, épingler, oublier, exporter
+
+L'écran État du tableau de bord a un panneau **Explorer la mémoire** :
+
+- **Parcourir** : tous les souvenirs du profil (tours, faits, notes, MEMORY.md), du plus récent au
+  plus ancien, filtrés par mots et par type.
+- **Épingler** : le souvenir monte dans le rappel (score × 1,5) et échappe à la durée de
+  conservation. L'agent peut aussi épingler, avec `whoosh_feedback` et le verdict `pin` / `unpin`.
+- **Oublier** : le souvenir, les faits qui n'avaient que lui pour source, leurs documents et leurs
+  réglages de confiance.
+- **Exporter / importer** : un fichier JSONL versionné (`whoosh-memory-export`, version 1) avec
+  les souvenirs, tous les faits (historique compris) et les épinglages. Les vecteurs ne sont pas
+  exportés : ils sont recalculés à l'arrivée. Un import ne double rien : même identifiant, même
+  souvenir.
+- **Durée de conservation** (`memory_retention_days`, Configuration › Mémoire) : au démarrage, les
+  tours de conversation plus anciens sont supprimés, sauf les épinglés. Les faits, notes et
+  entrées de MEMORY.md restent. Avec 0 (défaut), tout est gardé.
+
 ## Faits tirés des conversations (optionnel)
 
 Avec **Faits tirés des conversations** (`facts_extraction`) dans Configuration › Mémoire, le

@@ -300,6 +300,28 @@ class FactStore:
                 retracted.append(fact["id"])
         return retracted
 
+    def import_rows(self, rows: Iterable[dict[str, Any]]) -> int:
+        """Faits d'un export (tous états) ; un identifiant déjà connu est gardé tel quel."""
+        columns = ("id", "text", "kind", "subject", "attribute", "certainty", "status",
+                   "valid_from", "valid_to", "recorded_at", "updated_at", "confirmed_at",
+                   "superseded_by", "sources", "meta", "model")
+        added = 0
+        with self._lock, self._connect() as db:
+            for row in rows:
+                values = {k: row.get(k) for k in columns}
+                if not values["id"] or not values["text"]:
+                    continue
+                values["sources"] = json.dumps(list(values["sources"] or []))
+                values["meta"] = json.dumps(dict(values["meta"] or {}))
+                for key in ("recorded_at", "updated_at", "confirmed_at"):
+                    values[key] = int(values[key] or time.time())
+                values["model"] = values["model"] or ""
+                values["status"] = values["status"] or "active"
+                cur = db.execute(f"INSERT OR IGNORE INTO facts ({', '.join(columns)}) VALUES "
+                                 f"({', '.join('?' for _ in columns)})", tuple(values.values()))
+                added += cur.rowcount
+        return added
+
     def stats(self) -> dict[str, int]:
         with self._lock, self._connect() as db:
             rows = db.execute("SELECT status, COUNT(*) AS n FROM facts GROUP BY status").fetchall()

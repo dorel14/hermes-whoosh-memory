@@ -42,6 +42,7 @@ DEFAULTS: Dict[str, Any] = {
     "templates_shared": False,
     "photos_sensitive_display": "blur",  # blur | hide | show (dashboard)
     "photos_sensitive_rule": "niveau: nsfw",
+    "memory_retention_days": 0,  # 0 : tout garder
     "facts_extraction": False,  # faits extraits en fin de conversation (modèle auxiliaire)
     "facts_min_turns": 2,
     "work_notes": False,  # notes en cours de travail (façon Hindsight Thoughts)

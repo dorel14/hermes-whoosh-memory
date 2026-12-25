@@ -467,3 +467,29 @@ def test_status_shows_versions(client):
     versions = client.get("/api/plugins/whoosh-memory/status").json()["versions"]
     assert versions["plugin"] and versions["installed"] == versions["plugin"]
     assert versions["restart_needed"] is False and versions["whoosh_ng"]
+
+
+def test_memory_explorer_export_import_forget(client):
+    api = "/api/plugins/whoosh-memory"
+    client.module._engine()
+    tools = __import__("importlib").import_module(client.module._PKG + ".tools")
+    index = str(client.home / "whoosh-memory" / "index")
+    tools.whoosh_add(index, id="explicit:a", path="explicit:a", title="Note", type="explicit",
+                     content="Le NAS est un Synology.", meta={"created_at": 1700000000})
+    tools.whoosh_add(index, id="turn:s:1", path="session:s", title="cli", type="session_turn",
+                     content="On parle du NAS.", meta={"session_id": "s", "created_at": 1700000100})
+    page = client.get(f"{api}/memory/docs?q=nas").json()
+    assert page["total"] == 2 and page["docs"][0]["id"] == "turn:s:1"
+    assert client.post(f"{api}/memory/pin", json={"id": "explicit:a"}).json()["pinned"]
+    pinned = client.get(f"{api}/memory/docs?type=explicit").json()["docs"][0]
+    assert pinned["pinned"]
+    exported = client.get(f"{api}/memory/export").json()
+    assert exported["filename"].endswith(".jsonl") and exported["lines"] == 4
+    out = client.post(f"{api}/memory/forget", json={"id": "turn:s:1"}).json()
+    assert out["removed"] == 1
+    assert client.get(f"{api}/memory/docs").json()["total"] == 1
+    counts = client.post(f"{api}/memory/import", json={"content": exported["content"]}).json()
+    assert counts["docs"] == 2 and counts["feedback"] == 1
+    assert client.get(f"{api}/memory/docs").json()["total"] == 2
+    bad = client.post(f"{api}/memory/import", json={"content": '{"format": "x"}'})
+    assert bad.status_code == 400

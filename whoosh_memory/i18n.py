@@ -103,6 +103,11 @@ EN: dict[str, str] = {
     # -- réglages : sections ---------------------------------------------------------------
     "Modèle de vision (photos)": "Vision model (photos)",
     "Collections": "Collections",
+    "Durée de conservation des conversations (jours)": "Conversation retention (days)",
+    "Au démarrage, les tours de conversation plus anciens sont supprimés de la mémoire, sauf les "
+    "souvenirs épinglés. Les faits, notes et entrées de MEMORY.md restent. 0 : tout garder.":
+        "At start, older conversation turns are removed from memory, except pinned memories. "
+        "Facts, notes and MEMORY.md entries stay. 0: keep everything.",
     "Faits tirés des conversations": "Facts from conversations",
     "En fin de conversation, le modèle auxiliaire de Hermes (tâche whoosh_memory_facts) en "
     "extrait les faits durables : préférences, décisions, engagements. Chacun garde ses sources "

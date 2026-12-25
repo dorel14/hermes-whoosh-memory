@@ -296,6 +296,12 @@ class WhooshMemoryProvider(MemoryProvider):
             if self._embeddings_wanted():
                 # Chargement du modèle (parfois long) puis rattrapage, hors du tour.
                 self._submit(self._load_embeddings, lock=None)
+            days = int(self._config.get("memory_retention_days", 0) or 0)
+            if days > 0:
+                from .governance import purge_older_turns
+
+                self._submit(lambda: purge_older_turns(
+                    self._data_dir, days, keep=self._feedback.pinned()))
             if self._config.get("facts_extraction", False):
                 try:
                     self._facts = facts.FactStore(self._data_dir / "facts.db")
@@ -1438,14 +1444,16 @@ class WhooshMemoryProvider(MemoryProvider):
                 "name": "whoosh_feedback",
                 "description": (
                     "Say whether a recalled memory (by its id) helped: helpful, unhelpful or "
-                    "outdated. Ranking learns from it; outdated memories sink."
+                    "outdated. Ranking learns from it; outdated memories sink. pin / unpin: "
+                    "keep an important memory on top and out of the retention purge."
                 ),
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "id": {"type": "string", "description": "Memory id from a result."},
                         "verdict": {"type": "string",
-                                    "enum": ["helpful", "unhelpful", "outdated"]},
+                                    "enum": ["helpful", "unhelpful", "outdated", "pin",
+                                             "unpin"]},
                         "note": {"type": "string", "description": "Why (optional)."},
                     },
                     "required": ["id", "verdict"],
@@ -1917,6 +1925,9 @@ class WhooshMemoryProvider(MemoryProvider):
             verdict = str(args.get("verdict") or "").strip().lower()
             if not doc_id:
                 return {"error": "id est obligatoire"}
+            if verdict in ("pin", "unpin"):
+                entry = self._feedback.set_pinned(doc_id, verdict == "pin")
+                return {"ok": True, "id": doc_id, "pinned": bool(entry.get("pinned"))}
             try:
                 entry = self._feedback.record(doc_id, verdict, str(args.get("note") or ""))
             except ValueError as exc:
@@ -1994,6 +2005,8 @@ class WhooshMemoryProvider(MemoryProvider):
                     retracted = [str(args["id"])]
                 else:
                     retracted = self._forget_facts_of(turn_ids)
+            for doc_id in [*turn_ids, *retracted]:
+                self._feedback.forget(doc_id)
             out: dict[str, Any] = {"removed": removed}
             if retracted:
                 out["facts_retracted"] = retracted
@@ -2633,6 +2646,17 @@ class WhooshMemoryProvider(MemoryProvider):
                 "maximum": 1,
                 "when": {"embedding_provider": ["libembedding", "fastembed",
                                                 "sentence-transformers", "ollama"]},
+            },
+            {
+                "key": "memory_retention_days",
+                "label": "Durée de conservation des conversations (jours)",
+                "description": "Au démarrage, les tours de conversation plus anciens sont "
+                "supprimés de la mémoire, sauf les souvenirs épinglés. Les faits, notes et "
+                "entrées de MEMORY.md restent. 0 : tout garder.",
+                "type": "integer",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 36500,
             },
             {
                 "key": "facts_extraction",

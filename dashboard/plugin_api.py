@@ -924,6 +924,82 @@ def redescribe_photo(name: str, body: dict = Body(...)) -> dict[str, Any]:
 # -- Tester le rappel (SPEC v0.17, phase C) --
 
 
+# -- Explorateur, export et import de la mémoire --
+
+
+def _governance():
+    _engine()
+    return importlib.import_module(f"{_PKG}.governance")
+
+
+def _feedback_store():
+    _engine()
+    return importlib.import_module(f"{_PKG}.feedback").FeedbackStore(_data_dir() / "feedback.json")
+
+
+@router.get("/memory/docs")
+def memory_docs(q: str = Query(""), type: str = Query(""), offset: int = Query(0, ge=0),
+                limit: int = Query(50, ge=1, le=200)) -> dict[str, Any]:
+    """Souvenirs de l'index mémoire (tableau de bord : admin, tout est visible)."""
+    return _governance().list_docs(_data_dir(), query=q, doc_type=type, offset=offset,
+                                   limit=limit, pinned=_feedback_store().pinned())
+
+
+@router.post("/memory/pin")
+def memory_pin(body: dict = Body(...)) -> dict[str, Any]:
+    doc_id = str(body.get("id") or "").strip()
+    if not doc_id:
+        raise _http(400, "id est obligatoire")
+    return _feedback_store().set_pinned(doc_id, bool(body.get("pinned", True)))
+
+
+@router.post("/memory/forget")
+def memory_forget(body: dict = Body(...)) -> dict[str, Any]:
+    """Oubli complet : le souvenir, les faits qui n'avaient que lui pour source, leurs
+    documents et les réglages de confiance."""
+    doc_id = str(body.get("id") or "").strip()
+    if not doc_id:
+        raise _http(400, "id est obligatoire")
+    tools = importlib.import_module(f"{_PKG}.tools")
+    index_dir = str(_data_dir() / "index")
+    removed = tools.whoosh_forget(index_dir, id=doc_id)
+    retracted: list[str] = []
+    facts_db = _data_dir() / "facts.db"
+    if facts_db.exists():
+        store = importlib.import_module(f"{_PKG}.facts").FactStore(facts_db)
+        if doc_id.startswith("fact:"):
+            store.retract(doc_id)
+        else:
+            retracted = store.drop_source(doc_id)
+            for fact_id in retracted:
+                tools.whoosh_forget(index_dir, id=fact_id)
+    feedback = _feedback_store()
+    for item in (doc_id, *retracted):
+        feedback.forget(item)
+    return {"removed": removed, "facts_retracted": retracted}
+
+
+@router.get("/memory/export")
+def memory_export() -> dict[str, Any]:
+    """Export JSONL (format versionné, voir ``governance``), renvoyé en texte à télécharger."""
+    version = str((_versions() or {}).get("plugin") or "")
+    content = "\n".join(_governance().export_lines(_data_dir(), plugin_version=version)) + "\n"
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    return {"filename": f"whoosh-memory-{stamp}.jsonl", "content": content,
+            "lines": content.count("\n")}
+
+
+@router.post("/memory/import")
+def memory_import(body: dict = Body(...)) -> dict[str, Any]:
+    content = str(body.get("content") or "")
+    if not content.strip():
+        raise _http(400, "content est obligatoire")
+    try:
+        return _governance().import_lines(_data_dir(), content.splitlines())
+    except ValueError as exc:
+        raise _http(400, _t(str(exc))) from exc
+
+
 @router.post("/recall/test")
 def recall_test(body: dict = Body(...)) -> dict[str, Any]:
     """Ce que le rappel automatique injecterait pour une requête, vu d'une session locale

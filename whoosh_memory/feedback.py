@@ -15,11 +15,13 @@ import time
 from pathlib import Path
 from typing import Any
 
-__all__ = ["DELTAS", "FeedbackStore"]
+__all__ = ["DELTAS", "PIN_BOOST", "FeedbackStore"]
 
 #: Effet de chaque verdict sur le multiplicateur.
 DELTAS = {"helpful": 0.05, "used": 0.05, "unhelpful": -0.10, "outdated": -0.25}
 _MIN, _MAX = 0.3, 1.5
+#: Souvenir épinglé : son score est multiplié d'autant, et la durée de conservation l'épargne.
+PIN_BOOST = 1.5
 
 
 class FeedbackStore:
@@ -49,6 +51,37 @@ class FeedbackStore:
             entry = self._load().get(doc_id)
         return float(entry.get("weight", 1.0)) if isinstance(entry, dict) else 1.0
 
+    def _save(self, data: dict[str, dict[str, Any]]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, self.path)
+        self._data, self._mtime = data, self.path.stat().st_mtime
+
+    def pinned(self) -> set[str]:
+        with self._lock:
+            return {k for k, v in self._load().items() if isinstance(v, dict) and v.get("pinned")}
+
+    def set_pinned(self, doc_id: str, pinned: bool) -> dict[str, Any]:
+        with self._lock:
+            data = dict(self._load())
+            entry = dict(data.get(doc_id) or {"weight": 1.0, "votes": {}})
+            if pinned:
+                entry["pinned"] = True
+            else:
+                entry.pop("pinned", None)
+            entry["at"] = int(time.time())
+            data[doc_id] = entry
+            self._save(data)
+        return {"id": doc_id, **entry}
+
+    def forget(self, doc_id: str) -> None:
+        """Souvenir oublié : son réglage de confiance part avec lui."""
+        with self._lock:
+            data = dict(self._load())
+            if data.pop(doc_id, None) is not None:
+                self._save(data)
+
     def record(self, doc_id: str, verdict: str, note: str = "") -> dict[str, Any]:
         """Applique un verdict (``helpful`` | ``unhelpful`` | ``used`` | ``outdated``)."""
         if verdict not in DELTAS:
@@ -64,11 +97,7 @@ class FeedbackStore:
             if note:
                 entry["note"] = note[:200]
             data[doc_id] = entry
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp, self.path)
-            self._data, self._mtime = data, self.path.stat().st_mtime
+            self._save(data)
         return {"id": doc_id, **entry}
 
     def apply(self, hits: list[Any]) -> list[Any]:
@@ -81,6 +110,8 @@ class FeedbackStore:
         def score(hit: Any) -> float:
             entry = data.get(str(getattr(hit, "doc_id", "")))
             w = float(entry.get("weight", 1.0)) if isinstance(entry, dict) else 1.0
+            if isinstance(entry, dict) and entry.get("pinned"):
+                w *= PIN_BOOST
             return float(getattr(hit, "score", 0.0) or 0.0) * w
 
         return sorted(hits, key=score, reverse=True)
