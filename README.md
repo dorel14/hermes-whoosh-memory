@@ -735,6 +735,24 @@ dans les faits. Rien n'est effacé : les faits remplacés restent dans l'histori
   - il écrit un **résumé** du sujet, indexé comme souvenir. Un fait retiré ou remplacé supprime les
     résumés qui le citaient ; ils sont refaits au passage suivant.
 
+### Entités et relations
+
+Avec **Entités et relations** (`entities_extraction`, qui demande les faits), le même appel au
+modèle que les faits relève aussi les personnes, projets, organisations, lieux et outils nommés, et
+leurs liens (« Lina travaille sur whoosh-ng »). Cela ne coûte pas d'appel en plus.
+
+- **Provenance** : chaque entité et chaque relation garde ses tours sources et la visibilité de la
+  conversation. Une entité d'une conversation de groupe n'est jamais fusionnée avec celle d'une
+  autre conversation.
+- **Noms réutilisés** : les entités déjà connues sont données au modèle pour qu'il reprenne leur
+  nom ; un alias renvoie à la même entité.
+- **Recherche** : chaque entité est indexée comme souvenir, avec son nom, son type, ses alias et
+  ses relations. La recherche ordinaire la trouve.
+- **Outil `whoosh_entities`** : `list` (filtre par mots ou par type), `show` (une entité, ses
+  relations et les faits qui la concernent), `delete` (entité erronée).
+- **Oubli** : oublier les tours retire les relations qui n'avaient qu'eux pour source, puis les
+  entités devenues orphelines. L'export JSONL inclut entités et relations.
+
 ## Recherche par le sens (embeddings, optionnel)
 
 Par défaut, la mémoire cherche par les mots (BM25, synonymes). Avec un modèle d'embeddings local,

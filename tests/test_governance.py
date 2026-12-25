@@ -39,7 +39,8 @@ def test_export_then_import_roundtrip(tmp_path):
     kinds = [json.loads(line)["record"] for line in lines[1:]]
     assert kinds.count("doc") == 2 and kinds.count("fact") == 1 and kinds.count("feedback") == 1
     counts = governance.import_lines(dst, lines)
-    assert counts == {"docs": 2, "facts": 1, "feedback": 1, "skipped": 0}
+    assert counts == {"docs": 2, "facts": 1, "entities": 0, "feedback": 1,
+                      "skipped": 0}
     assert whoosh_open(str(dst / "index"), id="turn:s1:a")["meta"]["session_id"] == "s1"
     imported = FactStore(dst / "facts.db").active()[0]
     assert imported["sources"] == ["turn:s1:a"] and imported["kind"] == "fact"

@@ -421,12 +421,14 @@ class FactStore:
 # -- extraction ------------------------------------------------------------------
 
 
-def _default_llm(instructions: str, text: str) -> tuple[Any, str]:
+def _default_llm(instructions: str, text: str,
+                 schema: Optional[dict[str, Any]] = None) -> tuple[Any, str]:
     """Modèle auxiliaire de Hermes (``PluginLlm``, tâche ``whoosh_memory_facts``)."""
     from agent.plugin_llm import PluginLlm, PluginLlmTextInput
 
     result = PluginLlm(plugin_id="whoosh-memory").complete_structured(
-        instructions=instructions, input=[PluginLlmTextInput(text=text)], json_schema=SCHEMA,
+        instructions=instructions, input=[PluginLlmTextInput(text=text)],
+        json_schema=schema or SCHEMA,
         schema_name="memory_facts", task=AUX_TASK_KEY, timeout=120,
         purpose="whoosh-memory: faits d'une conversation",
     )
@@ -472,15 +474,20 @@ def _valid(fact: Any) -> Optional[dict[str, Any]]:
 def extract_session(store: FactStore, session_id: str, turns: list[dict[str, Any]], *,
                     llm: Optional[Callable[[str, str], tuple[Any, str]]] = None,
                     redact: Optional[Callable[[str], str]] = None,
-                    min_turns: int = 2) -> dict[str, Any]:
+                    min_turns: int = 2, graph: Optional[Any] = None) -> dict[str, Any]:
     """Extrait les faits des tours d'une conversation (``{id, text, meta}``) et les range.
+
+    Args:
+        graph: un :class:`whoosh_memory.entities.EntityStore` pour extraire aussi entités et
+            relations dans le même appel (rien de plus n'est demandé au modèle sinon).
 
     Returns:
         ``{"session_id", "added", "confirmed", "replaced", "facts": [faits actifs créés ou
-        confirmés], "retired": [ids remplacés], "error"}``.
+        confirmés], "retired": [ids remplacés], "entities": [entités créées ou modifiées],
+        "error"}``.
     """
     out: dict[str, Any] = {"session_id": session_id, "added": 0, "confirmed": 0, "replaced": 0,
-                           "facts": [], "retired": [], "error": ""}
+                           "facts": [], "retired": [], "entities": [], "error": ""}
     turns = [t for t in turns if t.get("text")]
     turns.sort(key=lambda t: t.get("meta", {}).get("created_at") or 0)
     if len(turns) < min_turns:
@@ -489,8 +496,23 @@ def extract_session(store: FactStore, session_id: str, turns: list[dict[str, Any
     keys = store.known_keys()
     known = "\n".join(f"- {s} / {a}" for s, a in keys) or "(none)"
     instructions = INSTRUCTIONS.format(max_facts=MAX_FACTS) + f"\n\nKNOWN KEYS:\n{known}"
+    meta = dict(turns[-1].get("meta") or {})
+    schema: Optional[dict[str, Any]] = None
+    if graph is not None:
+        from . import entities as ent
+
+        names = graph.known_names(owner_key(meta))
+        instructions += ent.INSTRUCTIONS.format(max_entities=ent.MAX_ENTITIES,
+                                                max_relations=ent.MAX_RELATIONS)
+        instructions += "\n\nKNOWN ENTITIES:\n" + (
+            "\n".join(f"- {n} ({t})" for n, t in names) or "(none)")
+        schema = {**SCHEMA, "properties": {**SCHEMA["properties"], **ent.SCHEMA_PROPERTIES}}
+
+    def call(instr: str, text: str) -> tuple[Any, str]:
+        return _default_llm(instr, text, schema)
+
     try:
-        payload, model = (llm or _default_llm)(instructions, _transcript(turns))
+        payload, model = (llm or call)(instructions, _transcript(turns))
     except Exception as exc:  # modèle indisponible : on réessaiera au prochain démarrage
         out["error"] = f"{type(exc).__name__}: {exc}"
         logger.info("whoosh-memory: faits non extraits pour %s : %s", session_id, out["error"])
@@ -500,7 +522,6 @@ def extract_session(store: FactStore, session_id: str, turns: list[dict[str, Any
     # Sources : tous les tours de la conversation ; visibilité : celle des tours (la plus
     # restrictive est celle d'une conversation partagée, recopiée telle quelle).
     sources = [t["id"] for t in turns]
-    meta = dict(turns[-1].get("meta") or {})
     for fact in candidates:
         if redact is not None:
             fact["text"] = redact(fact["text"])
@@ -508,6 +529,15 @@ def extract_session(store: FactStore, session_id: str, turns: list[dict[str, Any
         out[result["action"]] += 1
         out["facts"].append(result["fact"])
         out["retired"].extend(result["replaced"])
+    if graph is not None:
+        from .entities import valid_graph
+
+        found, links = valid_graph(payload)
+        if redact is not None:
+            for item in found:
+                item["name"] = redact(item["name"])
+        if found:
+            out["entities"] = graph.record(found, links, sources=sources, meta=meta)
     store.mark_processed(session_id, len(turns), len(candidates))
     return out
 

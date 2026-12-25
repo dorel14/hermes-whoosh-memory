@@ -19,6 +19,7 @@ capabilities:
   - whoosh_feedback
   - whoosh_recall
   - whoosh_facts
+  - whoosh_entities
   - whoosh_open
   - whoosh_add
   - whoosh_forget

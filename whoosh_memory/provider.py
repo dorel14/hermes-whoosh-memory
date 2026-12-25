@@ -34,7 +34,7 @@ from agent.memory_provider import (
     spawn_context_thread,
 )
 
-from . import builtin_memory, code_tools, consolidation, facts, notes, vision
+from . import builtin_memory, code_tools, consolidation, entities, facts, notes, vision
 from .collections import CollectionError, Collections
 from .config import load_config
 from .feedback import FeedbackStore
@@ -155,6 +155,7 @@ _COMPACT_DESCRIPTIONS = {
     ),
     "whoosh_recall": "One merged search over memory, research and recall collections.",
     "whoosh_facts": "Facts learned from conversations: list, history of one, or retract.",
+    "whoosh_entities": "People, projects, places named in conversations and how they relate.",
     "whoosh_feedback": "Rate a recalled memory: helpful, unhelpful or outdated.",
     "whoosh_open": "Read a memory document by id or path, page by page.",
     "whoosh_add": "Remember a note.",
@@ -248,6 +249,7 @@ class WhooshMemoryProvider(MemoryProvider):
         self._vec_scheduled = False
         self._lang_cache: Optional[str] = None
         self._facts: Optional[facts.FactStore] = None
+        self._entities: Optional[entities.EntityStore] = None
         self._facts_llm: Any = None  # tests : remplace le modèle auxiliaire
         self._consolidation_llm: Any = None
 
@@ -308,6 +310,11 @@ class WhooshMemoryProvider(MemoryProvider):
                     self._facts = facts.FactStore(self._data_dir / "facts.db")
                 except Exception as exc:
                     logger.warning("whoosh-memory: base des faits indisponible : %s", exc)
+                if self._facts is not None and self._config.get("entities_extraction", False):
+                    try:
+                        self._entities = entities.EntityStore(self._data_dir / "facts.db")
+                    except Exception as exc:
+                        logger.warning("whoosh-memory: entités indisponibles : %s", exc)
                 if self._facts is not None:  # conversations restées en attente, puis ménage
                     self._submit(self._facts_catch_up, lock=None)
                     self._submit(self._maybe_consolidate, lock=None)
@@ -576,7 +583,7 @@ class WhooshMemoryProvider(MemoryProvider):
                 return mask_secrets(text)[0]
         result = facts.extract_session(
             store, session_id, turns, llm=self._facts_llm, redact=redact,
-            min_turns=int(self._config.get("facts_min_turns", 2) or 2))
+            min_turns=int(self._config.get("facts_min_turns", 2) or 2), graph=self._entities)
         if result["error"]:
             return result
         with self._index_lock:
@@ -587,6 +594,7 @@ class WhooshMemoryProvider(MemoryProvider):
                 whoosh_add(str(self._index_dir), id=doc["id"], path=doc["path"],
                            title=doc["title"], content=doc["content"], type="fact",
                            meta=doc["meta"])
+            self._index_entities(refreshed=result.get("entities", []))
         self._schedule_vectors()
         return result
 
@@ -640,6 +648,53 @@ class WhooshMemoryProvider(MemoryProvider):
                         for w in words)]
         return {"facts": [public(f) for f in rows[:50]], "count": len(rows)}
 
+    def _entities_tool(self, args: dict[str, Any]) -> dict[str, Any]:
+        store = self._entities
+        if store is None:
+            return {"error": "entités désactivées (réglage entities_extraction)"}
+        action = str(args.get("action") or "list")
+        visible = [e for e in store.all() if self._visible(e["meta"])]
+
+        def public(ent: dict[str, Any]) -> dict[str, Any]:
+            out = {k: ent[k] for k in ("id", "name", "type")}
+            if ent["aliases"]:
+                out["aliases"] = ent["aliases"]
+            return out
+
+        if action == "show":
+            wanted = str(args.get("id") or "")
+            name = str(args.get("name") or "").strip().lower()
+            match = [e for e in visible if e["id"] == wanted or (name and (
+                e["norm"] == " ".join(name.split())
+                or name in (a.lower() for a in e["aliases"])))]
+            if not match:
+                return {"error": "entité introuvable"}
+            ent = match[0]
+            names = {ent["norm"], *(a.lower() for a in ent["aliases"])}
+            related = [f for f in (self._facts.active() if self._facts else [])
+                       if self._visible(f["meta"]) and (f["subject"] in names or any(
+                           n in f["subject"] for n in names if len(n) >= 3))]
+            return {**public(ent), "relations": entities.describe(store, ent, limit=30),
+                    "facts": [{"id": f["id"], "text": f["text"]} for f in related[:20]],
+                    "sources": ent["sources"][:5]}
+        if action == "delete":
+            ent = next((e for e in visible if e["id"] == str(args.get("id") or "")), None)
+            if ent is None:
+                return {"error": "entité introuvable"}
+            neighbours = {r["src"] for r in store.relations_of(ent["id"])} | {
+                r["dst"] for r in store.relations_of(ent["id"])}
+            store.delete(ent["id"])
+            self._flush()
+            with self._index_lock:
+                self._index_entities(removed=[ent["id"]],
+                                     refreshed=sorted(neighbours - {ent["id"]}))
+            return {"ok": True, "id": ent["id"]}
+        words = [w for w in str(args.get("query") or "").lower().split() if w]
+        kind = str(args.get("type") or "")
+        rows = [e for e in visible if (not kind or e["type"] == kind) and all(
+            w in (e["norm"] + " " + " ".join(e["aliases"]).lower()) for w in words)]
+        return {"entities": [public(e) for e in rows[:50]], "count": len(rows)}
+
     def _sync_fact_docs(self, *, removed: Iterable[str] = (), refreshed: Iterable[str] = (),
                         summaries: Iterable[str] = ()) -> None:
         """Reporte dans l'index les changements de la base des faits (appelant : sans verrou)."""
@@ -687,14 +742,33 @@ class WhooshMemoryProvider(MemoryProvider):
                              summaries=report.get("summaries", []))
         return report
 
+    def _index_entities(self, *, removed: Iterable[str] = (),
+                        refreshed: Iterable[str] = ()) -> None:
+        """Documents d'entités dans l'index (appelant : verrou de l'index pris)."""
+        store = self._entities
+        if store is None:
+            return
+        for ent_id in removed:
+            whoosh_forget(str(self._index_dir), id=ent_id)
+        for ent_id in refreshed:
+            ent = store.get(ent_id)
+            if ent is not None:
+                doc = entities.entity_document(store, ent)
+                whoosh_add(str(self._index_dir), id=doc["id"], path=doc["path"],
+                           title=doc["title"], content=doc["content"], type="entity",
+                           meta=doc["meta"])
+
     def _forget_facts_of(self, turn_ids: Iterable[str]) -> list[str]:
         """Un tour oublié : les faits qui n'avaient que lui (et d'autres tours oubliés) pour
-        source sont retirés, et leur document aussi."""
+        source sont retirés, et leur document aussi ; de même pour relations et entités."""
         if self._facts is None:
             return []
         retracted: list[str] = []
         for turn_id in turn_ids:
             retracted.extend(self._facts.drop_source(turn_id))
+            if self._entities is not None:
+                gone, touched = self._entities.drop_source(turn_id)
+                self._index_entities(removed=gone, refreshed=touched)
         for fact_id in [*retracted, *self._facts.pop_dropped_summaries()]:
             whoosh_forget(str(self._index_dir), id=fact_id)
         return retracted
@@ -1404,6 +1478,9 @@ class WhooshMemoryProvider(MemoryProvider):
             hidden.add("whoosh_recall")  # même recherche que les outils séparés : inutile
         if self._facts is None and not self._config.get("facts_extraction", False):
             hidden.add("whoosh_facts")
+        if self._entities is None and not (self._config.get("facts_extraction", False)
+                                           and self._config.get("entities_extraction", False)):
+            hidden.add("whoosh_entities")
         out = []
         for schema in schemas:
             if schema["name"] in hidden:
@@ -1550,6 +1627,28 @@ class WhooshMemoryProvider(MemoryProvider):
                         "attribute": {"type": "string", "description": "history"},
                         "id": {"type": "string", "description": "retract: fact id"},
                         "query": {"type": "string", "description": "list: filter words"},
+                    },
+                    "required": ["action"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "whoosh_entities",
+                "description": (
+                    "People, projects, organizations, places and tools named in past "
+                    "conversations, and how they relate. list: known entities (filter by words "
+                    "or type); show: one entity with its relations and facts; delete: remove a "
+                    "wrong entity and its relations."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "action": {"type": "string", "enum": ["list", "show", "delete"]},
+                        "name": {"type": "string", "description": "show: name or alias"},
+                        "id": {"type": "string", "description": "show/delete: entity id"},
+                        "query": {"type": "string", "description": "list: filter words"},
+                        "type": {"type": "string", "enum": list(entities.TYPES),
+                                 "description": "list: filter"},
                     },
                     "required": ["action"],
                     "additionalProperties": False,
@@ -1984,6 +2083,9 @@ class WhooshMemoryProvider(MemoryProvider):
 
         if tool_name == "whoosh_facts":
             return self._facts_tool(args)
+
+        if tool_name == "whoosh_entities":
+            return self._entities_tool(args)
 
         if tool_name == "whoosh_recall":
             query = str(args.get("query") or "").strip()
@@ -2725,6 +2827,17 @@ class WhooshMemoryProvider(MemoryProvider):
                 "engagements. Chacun garde ses sources et ses dates ; une nouvelle valeur remplace "
                 "l'ancienne sans l'effacer (historique avec whoosh_facts). Un appel au modèle par "
                 "conversation.",
+                "type": "boolean",
+                "default": False,
+            },
+            {
+                "key": "entities_extraction",
+                "label": "Entités et relations",
+                "description": "Avec les faits, le même appel au modèle relève les personnes, "
+                "projets, lieux et outils nommés et leurs liens (« Lina travaille sur "
+                "whoosh-ng »), avec leurs tours sources. Chaque entité devient un souvenir "
+                "cherchable ; l'agent les consulte avec whoosh_entities. Demande les faits "
+                "tirés des conversations.",
                 "type": "boolean",
                 "default": False,
             },

@@ -103,6 +103,15 @@ EN: dict[str, str] = {
     # -- réglages : sections ---------------------------------------------------------------
     "Modèle de vision (photos)": "Vision model (photos)",
     "Collections": "Collections",
+    "Entités et relations": "Entities and relations",
+    "Avec les faits, le même appel au modèle relève les personnes, projets, lieux et outils "
+    "nommés et leurs liens (« Lina travaille sur whoosh-ng »), avec leurs tours sources. Chaque "
+    "entité devient un souvenir cherchable ; l'agent les consulte avec whoosh_entities. Demande "
+    "les faits tirés des conversations.":
+        "Along with facts, the same model call picks out the people, projects, places and tools "
+        "named and how they relate (\"Lina works on whoosh-ng\"), with their source turns. Each "
+        "entity becomes a searchable memory; the agent reads them with whoosh_entities. Requires "
+        "facts learned from conversations.",
     "Consolidation des faits par le modèle": "Fact consolidation by the model",
     "Une fois par jour au démarrage, le modèle auxiliaire relit les faits de chaque sujet : il "
     "fusionne les doublons, remplace les valeurs périmées, signale les contradictions (« à "

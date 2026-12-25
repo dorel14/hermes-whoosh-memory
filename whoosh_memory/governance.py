@@ -3,7 +3,8 @@
 - **Export / import** dans un format JSONL stable et versionné (``FORMAT`` / ``VERSION``) :
   une ligne d'en-tête, puis une ligne par souvenir (``"record": "doc"``), par fait
   (``"record": "fact"``, tous les états, historique compris) et par réglage de confiance ou
-  d'épinglage (``"record": "feedback"``). Les
+  d'épinglage (``"record": "feedback"``), plus entités et relations (``"entity"``,
+  ``"relation"``). Les
   vecteurs ne sont pas exportés : le modèle de la machine d'arrivée les recalcule.
 - **Explorateur** : liste filtrée et paginée des souvenirs, pour le tableau de bord.
 - **Oubli complet** : un souvenir oublié emporte les faits qui n'avaient que lui pour source,
@@ -75,6 +76,10 @@ def export_lines(data_dir: Path, *, plugin_version: str = "") -> Iterator[str]:
                 yield json.dumps({"record": "fact", **store._row(row)}, ensure_ascii=False)
         finally:
             db.close()
+        from .entities import EntityStore
+
+        for kind, row in EntityStore(facts_db).export_rows():
+            yield json.dumps({"record": kind, **row}, ensure_ascii=False)
     feedback = data_dir / "feedback.json"
     if feedback.exists():
         try:
@@ -93,7 +98,7 @@ def import_lines(data_dir: Path, lines: Iterable[str]) -> dict[str, int]:
         ValueError: en-tête absent, autre format ou version plus récente.
     """
     data_dir = Path(data_dir)
-    counts = {"docs": 0, "facts": 0, "feedback": 0, "skipped": 0}
+    counts = {"docs": 0, "facts": 0, "entities": 0, "feedback": 0, "skipped": 0}
     it = iter(lines)
     try:
         header = json.loads(next(it))
@@ -105,6 +110,7 @@ def import_lines(data_dir: Path, lines: Iterable[str]) -> dict[str, int]:
         raise ValueError(f"export en version {header.get('version')} : mettre à jour le plugin")
     docs: list[dict[str, Any]] = []
     facts: list[dict[str, Any]] = []
+    graph: dict[str, list[dict[str, Any]]] = {"entity": [], "relation": []}
     feedback: dict[str, dict[str, Any]] = {}
     for line in it:
         line = line.strip()
@@ -120,6 +126,8 @@ def import_lines(data_dir: Path, lines: Iterable[str]) -> dict[str, int]:
             docs.append(item)
         elif kind == "fact" and str(item.get("id", "")).startswith("fact:"):
             facts.append(item)
+        elif kind in graph:
+            graph[kind].append(item)
         elif kind == "feedback" and item.get("doc_id"):
             feedback[str(item.pop("doc_id"))] = item
         else:
@@ -138,6 +146,11 @@ def import_lines(data_dir: Path, lines: Iterable[str]) -> dict[str, int]:
 
         store = FactStore(data_dir / "facts.db")
         counts["facts"] = store.import_rows(facts)
+    if graph["entity"] or graph["relation"]:
+        from .entities import EntityStore
+
+        counts["entities"] = EntityStore(data_dir / "facts.db").import_rows(
+            graph["entity"], graph["relation"])
     if feedback:
         path = data_dir / "feedback.json"
         try:

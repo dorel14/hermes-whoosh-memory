@@ -306,12 +306,16 @@ def _facts_status() -> dict[str, Any]:
         review = sum(1 for f in store.active(limit=5000) if f.get("review")) if store else 0
         last = int(store.get_state("last_consolidation", "0") or 0) if store else 0
         summaries = len(store.summaries()) if store else 0
+        graph = {}
+        if store is not None and _config().get("entities_extraction", False):
+            graph = importlib.import_module(f"{_PKG}.entities").EntityStore(path).stats()
     except Exception as exc:
         return {"enabled": enabled, "error": str(exc)}
     return {"enabled": enabled, "active": stats.get("active", 0),
             "superseded": stats.get("superseded", 0), "retracted": stats.get("retracted", 0),
             "sessions": stats.get("sessions", 0), "to_review": review, "summaries": summaries,
-            "last_consolidation": last}
+            "last_consolidation": last, "entities": graph.get("entities"),
+            "relations": graph.get("relations")}
 
 
 def _vectors_status() -> dict[str, Any]:

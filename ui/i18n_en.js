@@ -2,6 +2,8 @@
 // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
 // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
 var WM_EN = {
+  "{0} entité(s), {1} relation(s)": "{0} entity(ies), {1} relation(s)",
+  "entités": "entities",
   "résumés": "summaries",
   "{0} à revoir": "{0} to review",
   "{0} résumé(s)": "{0} summary(ies)",
