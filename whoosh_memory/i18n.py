@@ -103,6 +103,18 @@ EN: dict[str, str] = {
     # -- réglages : sections ---------------------------------------------------------------
     "Modèle de vision (photos)": "Vision model (photos)",
     "Collections": "Collections",
+    "Réécrire les messages longs pour le rappel": "Rewrite long messages for the recall",
+    "Pour un message long (collage, consigne détaillée), le modèle auxiliaire de Hermes en tire "
+    "une courte question de recherche avant le rappel (tâche memory_query_rewrite, la même pour "
+    "tous les fournisseurs de mémoire). Un appel au modèle par message long ; en cas d'échec, le "
+    "message est cherché tel quel.":
+        "For a long message (a paste, detailed instructions), Hermes' auxiliary model turns it "
+        "into a short search question before the recall (task memory_query_rewrite, shared by "
+        "all memory providers). One model call per long message; on failure, the message is "
+        "searched as is.",
+    "Longueur à partir de laquelle réécrire (caractères)":
+        "Length from which to rewrite (characters)",
+    "Les messages plus courts sont cherchés tels quels.": "Shorter messages are searched as is.",
     "Consolider dès N faits nouveaux": "Consolidate after N new facts",
     "La consolidation des faits passe une fois par jour ; elle passe aussi plus tôt quand au "
     "moins ce nombre de faits a été ajouté ou modifié depuis la dernière (au plus une fois par "

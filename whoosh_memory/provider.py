@@ -273,7 +273,9 @@ class WhooshMemoryProvider(MemoryProvider):
         self._shared: Optional[sharing.SharedCollections] = None
         self._last_why: dict[str, dict[str, Any]] = {}
         self._reflect_llm: Any = None  # tests : remplace le modèle auxiliaire
-        self._pending_media: list[Path] = []  # médias du dernier message (whoosh_media_keep)
+        self._pending_media: list[Path] = []
+        self._rewrites: dict[str, str] = {}
+        self._last_rewrite = ""  # médias du dernier message (whoosh_media_keep)
         self._media_describer: Any = None  # tests : remplace le modèle de vision
         self._profile = ""
         self._facts_llm: Any = None  # tests : remplace le modèle auxiliaire
@@ -1055,7 +1057,7 @@ class WhooshMemoryProvider(MemoryProvider):
                 self._pending_media = media.received(query, self._hermes_home)
             except Exception:
                 self._pending_media = []
-        block = self._prefetch_block(query, session_id=session_id)
+        block = self._prefetch_block(self._recall_query(query), session_id=session_id)
         if block and self._last_recall_count:
             self._log_access("recall", query=query, count=self._last_recall_count)
         if self._notes is not None:
@@ -1657,6 +1659,31 @@ class WhooshMemoryProvider(MemoryProvider):
             self._feedback.forget(doc_id)
         self._expiry.forget(gone)
         return len(gone)
+
+    def _recall_query(self, message: str) -> str:
+        """Requête du rappel : le message, ou — réglage ``query_rewrite`` — pour un message long,
+        la question de recherche écrite par le modèle auxiliaire de Hermes (tâche
+        ``memory_query_rewrite``, helper commun aux fournisseurs de mémoire). En cas d'échec ou de
+        réponse vide, le message tel quel."""
+        if not self._config.get("query_rewrite", False) or is_trivial_prompt(message):
+            return message
+        if len(message or "") < int(self._config.get("query_rewrite_min_chars", 280) or 0):
+            return message
+        cached = self._rewrites.get(message)
+        if cached is not None:
+            return cached or message
+        try:
+            from plugins.memory.query_rewrite import rewrite_memory_query
+
+            rewritten = str(rewrite_memory_query(message) or "").strip()
+        except Exception as exc:  # Hermes sans ce helper, modèle absent…
+            logger.debug("whoosh-memory: réécriture de la requête impossible : %s", exc)
+            rewritten = ""
+        if len(self._rewrites) > 64:
+            self._rewrites.clear()
+        self._rewrites[message] = rewritten
+        self._last_rewrite = rewritten
+        return rewritten or message
 
     def _media_mode(self) -> str:
         mode = str(self._config.get("media_memory", "off")).strip().lower()
@@ -3289,6 +3316,26 @@ class WhooshMemoryProvider(MemoryProvider):
                 "conversation.",
                 "type": "boolean",
                 "default": False,
+            },
+            {
+                "key": "query_rewrite",
+                "label": "Réécrire les messages longs pour le rappel",
+                "description": "Pour un message long (collage, consigne détaillée), le modèle "
+                "auxiliaire de Hermes en tire une courte question de recherche avant le rappel "
+                "(tâche memory_query_rewrite, la même pour tous les fournisseurs de mémoire). Un "
+                "appel au modèle par message long ; en cas d'échec, le message est cherché tel "
+                "quel.",
+                "type": "boolean",
+                "default": False,
+            },
+            {
+                "key": "query_rewrite_min_chars",
+                "label": "Longueur à partir de laquelle réécrire (caractères)",
+                "description": "Les messages plus courts sont cherchés tels quels.",
+                "type": "integer",
+                "default": 280,
+                "minimum": 50,
+                "maximum": 5000,
             },
             {
                 "key": "user_profile",

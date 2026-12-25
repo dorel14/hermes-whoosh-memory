@@ -789,6 +789,18 @@ La page d'état du tableau de bord montre **tous les souvenirs et leurs liens de
 - **Oubli** : oublier les tours retire les relations qui n'avaient qu'eux pour source, puis les
   entités devenues orphelines. L'export JSONL inclut entités et relations.
 
+### Réécrire les messages longs pour le rappel
+
+Réglage `query_rewrite`, désactivé par défaut. Pour un message long (`query_rewrite_min_chars`,
+280 caractères), le rappel cherche une courte question de recherche plutôt que le message entier.
+C'est utile pour un log collé ou une consigne détaillée, où les mots utiles sont noyés.
+
+- **Modèle** : la question est écrite par le modèle auxiliaire de Hermes, avec le helper commun
+  aux fournisseurs de mémoire (`plugins.memory.query_rewrite`, tâche `memory_query_rewrite`).
+- **Coût** : un appel au modèle par message long. La réponse est gardée en cache pour le même
+  message.
+- **Repli** : en cas d'échec, le message est cherché tel quel.
+
 ### Profil de l'utilisateur
 
 En conversation privée, le rappel commence par le **profil** de la personne qui écrit, réglage

@@ -52,6 +52,8 @@ DEFAULTS: Dict[str, Any] = {
     "media_video_tool": "",  # outil MCP pour les vidéos et GIF reçus (ex. analyze_animation_json)
     "index_actions": True,  # résumé des outils appelés à chaque tour (échecs rappelés)
     "index_delegations": True,
+    "query_rewrite": False,  # question de recherche tirée d'un message long (modèle auxiliaire)
+    "query_rewrite_min_chars": 280,
     "user_profile": True,  # profil (faits « user ») en tête du rappel, conversations privées
     "user_profile_max_chars": 500,
     "reflect_tool": False,  # outil whoosh_reflect (un appel au modèle auxiliaire par usage)
