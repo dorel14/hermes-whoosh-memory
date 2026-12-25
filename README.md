@@ -791,6 +791,16 @@ Le score de recherche de chaque souvenir rappelé est multiplié par plusieurs f
 La page « Tester le rappel » montre, pour chaque souvenir, **pourquoi** il est rappelé : part des
 mots trouvés, proximité de sens, épinglage, confiance, archive, récence, confirmations.
 
+### Notes qui expirent
+
+`whoosh_add(..., expires="2027-03-01")` crée une note qui n'est plus vraie après une date. On peut
+aussi donner une durée : `"30d"`, `"12h"`, `"2w"`. Exemples : un code provisoire, des travaux
+jusqu'à vendredi.
+
+- **Après la date** : la note n'est plus rappelée ni trouvée, puis elle est supprimée de l'index
+  au démarrage suivant.
+- **Registre** : `whoosh-memory/expiry.json`.
+
 ### Mémoire visuelle : médias reçus
 
 Hermes efface de son cache, au bout de 24 h, les photos, GIF et vidéos qu'on envoie à l'agent.

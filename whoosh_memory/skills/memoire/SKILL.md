@@ -77,6 +77,9 @@ follow the skill `whoosh-memory:faits`.
 - `whoosh_add(title="Photo server decision", content="...")` for durable information the user asks
   you to keep or that will be useful later (decision, setting, approved procedure).
 - Write a self-contained note: who, what, when, why, understandable without the conversation.
+- Information that stops being true at a known time (a temporary code, roadworks until Friday, a
+  trip next week): add `expires="2027-03-01"` or a duration (`"30d"`, `"12h"`, `"2w"`). After that
+  date the note is no longer recalled, then deleted.
 - Stable preferences and personal facts rather belong in `MEMORY.md` / `USER.md` (Hermes' memory
   tool): they are indexed automatically.
 - For a body of content (documents, summaries on a topic), use a collection

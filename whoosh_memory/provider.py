@@ -42,6 +42,7 @@ from . import (
     code_tools,
     consolidation,
     entities,
+    expiry,
     facts,
     media,
     notes,
@@ -318,12 +319,14 @@ class WhooshMemoryProvider(MemoryProvider):
         )
         self._writes_enabled = agent_context == "primary"
         self._vectors = VectorState(self._data_dir / "vectors.json")
+        self._expiry = expiry.ExpiryStore(self._data_dir / "expiry.json")
         if self._writes_enabled:
             self._worker = spawn_context_thread(self._drain, name="whoosh-memory-writer")
             self._worker.start()
             if self._embeddings_wanted():
                 # Chargement du modèle (parfois long) puis rattrapage, hors du tour.
                 self._submit(self._load_embeddings, lock=None)
+            self._submit(self._purge_expired)
             days = int(self._config.get("memory_retention_days", 0) or 0)
             if days > 0:
                 from .governance import purge_older_turns
@@ -1186,7 +1189,10 @@ class WhooshMemoryProvider(MemoryProvider):
         now = time.time()
         why: dict[str, dict[str, Any]] = {}
         scored = []
+        gone = self._expiry.expired() if getattr(self, "_expiry", None) is not None else set()
         for hit in hits:
+            if hit.doc_id in gone:
+                continue  # note expirée : supprimée au prochain démarrage
             base = float(getattr(hit, "score", 0.0) or 0.0)
             reason: dict[str, Any] = {"source": getattr(hit, "source", "bm25")}
             if getattr(hit, "coverage", None) is not None:
@@ -1611,6 +1617,15 @@ class WhooshMemoryProvider(MemoryProvider):
             )
         )
 
+    def _purge_expired(self) -> int:
+        """Supprime de l'index les notes expirées (thread d'écriture, verrou de l'index pris)."""
+        gone = sorted(self._expiry.expired())
+        for doc_id in gone:
+            whoosh_forget(str(self._index_dir), id=doc_id)
+            self._feedback.forget(doc_id)
+        self._expiry.forget(gone)
+        return len(gone)
+
     def _media_mode(self) -> str:
         mode = str(self._config.get("media_memory", "off")).strip().lower()
         return mode if mode in ("off", "auto", "tool") else "off"
@@ -1982,6 +1997,10 @@ class WhooshMemoryProvider(MemoryProvider):
                     "properties": {
                         "title": {"type": "string", "description": "Short title."},
                         "content": {"type": "string", "description": "Text to remember."},
+                        "expires": {"type": "string",
+                                    "description": "Optional: when the note stops being true "
+                                                   "(YYYY-MM-DD, or 30d, 12h, 2w). It is then "
+                                                   "no longer recalled, and deleted."},
                     },
                     "required": ["content"],
                     "additionalProperties": False,
@@ -2393,6 +2412,8 @@ class WhooshMemoryProvider(MemoryProvider):
                     hits = whoosh_search(index_dir, query, top_k=limit, filters=filters,
                                          expansion=exp, **extra)
             hits = self._feedback.apply(hits)
+            gone = self._expiry.expired()
+            hits = [h for h in hits if h.doc_id not in gone]
             out: dict[str, Any] = {"results": [_hit_dict(h) for h in hits]}
             if period is not None:
                 out["period"] = {"since": _iso_date(period[0]), "until": _iso_date(period[1])}
@@ -2474,6 +2495,9 @@ class WhooshMemoryProvider(MemoryProvider):
             content = str(args.get("content") or "").strip()
             if not content:
                 return {"error": "content est obligatoire"}
+            until = expiry.parse(args.get("expires")) if args.get("expires") else None
+            if args.get("expires") and until is None:
+                return {"error": "expires : date future AAAA-MM-JJ ou durée (30d, 12h, 2w)"}
             doc_id = f"explicit:{uuid.uuid4().hex[:16]}"
             self._flush()
             with self._index_lock:
@@ -2486,8 +2510,13 @@ class WhooshMemoryProvider(MemoryProvider):
                     type="explicit",
                     meta=self._meta(),
                 )
+            if until is not None:
+                self._expiry.set(doc_id, until)
             self._schedule_vectors()
-            return {"ok": True, "id": doc_id}
+            out_add: dict[str, Any] = {"ok": True, "id": doc_id}
+            if until is not None:
+                out_add["expires"] = time.strftime("%Y-%m-%d %H:%M", time.gmtime(until)) + " UTC"
+            return out_add
 
         if tool_name == "whoosh_forget":
             if not (args.get("id") or args.get("path")):
@@ -2515,6 +2544,7 @@ class WhooshMemoryProvider(MemoryProvider):
             for doc_id in [*turn_ids, *retracted]:
                 self._feedback.forget(doc_id)
                 media.remove_copy(doc_id, self._data_dir)
+            self._expiry.forget([*turn_ids, *retracted])
             out: dict[str, Any] = {"removed": removed}
             if retracted:
                 out["facts_retracted"] = retracted
