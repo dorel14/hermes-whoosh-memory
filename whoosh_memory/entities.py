@@ -144,15 +144,23 @@ def valid_graph(payload: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]
 class EntityStore:
     """Entités et relations, dans la même base SQLite que les faits."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, readonly: bool = False) -> None:
+        """``readonly`` : base d'un autre agent qui la partage, ouverte en lecture seule (aucune
+        création de table, aucune écriture possible)."""
         self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.readonly = readonly
         self._lock = threading.RLock()
+        if readonly:
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.executescript(_SCHEMA_SQL)
 
     def _connect(self) -> sqlite3.Connection:
-        db = sqlite3.connect(str(self.path), timeout=30)
+        if self.readonly:
+            db = sqlite3.connect(f"{self.path.resolve().as_uri()}?mode=ro", uri=True, timeout=30)
+        else:
+            db = sqlite3.connect(str(self.path), timeout=30)
         db.row_factory = sqlite3.Row
         return db
 

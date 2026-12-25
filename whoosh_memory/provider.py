@@ -723,11 +723,50 @@ class WhooshMemoryProvider(MemoryProvider):
             if result and result.get("error"):
                 break  # modèle indisponible : inutile d'insister
 
+    def _incoming_kinds(self) -> set[str]:
+        """``{"facts", "entities"}`` selon ce que d'autres agents partagent avec celui-ci."""
+        if self._shared is None:
+            return set()
+        try:
+            sources = self._shared.sources()
+        except Exception:
+            return set()
+        return {k for k in ("facts", "entities") if any(s.get(k) for s in sources)}
+
+    def _shared_stores(self, kind: str) -> list[tuple[dict[str, Any], Any]]:
+        """Bases de faits (``kind="facts"``) ou d'entités d'autres agents qui les partagent avec
+        celui-ci, en lecture seule. Une base illisible est ignorée."""
+        if self._shared is None:
+            return []
+        try:
+            return (self._shared.fact_stores() if kind == "facts"
+                    else self._shared.entity_stores())
+        except Exception as exc:
+            logger.debug("whoosh-memory: partage de %s illisible : %s", kind, exc)
+            return []
+
+    def _log_shared(self, tool: str, src: dict[str, Any], what: str, count: int,
+                    query: str = "") -> None:
+        self._log_access(tool, target=what, direction="in", query=query, count=count,
+                         data_dir=Path(src["home"]) / PROVIDER_NAME)
+
     def _facts_tool(self, args: dict[str, Any]) -> dict[str, Any]:
         store = self._facts
-        if store is None:
+        shared = self._shared_stores("facts")
+        if store is None and not shared:
             return {"error": "faits désactivés (réglage facts_extraction)"}
         action = str(args.get("action") or "list")
+        fact_id = str(args.get("id") or "")
+        if "/" in fact_id:  # fait d'un autre agent : « agent/id », en lecture seule
+            if action == "retract":
+                return {"error": "fait partagé par un autre agent : lecture seule"}
+            agent, _, fact_id = fact_id.partition("/")
+            shared = [(src, st) for src, st in shared if src["agent"] == agent]
+            if not shared:
+                return {"error": "fait introuvable"}
+            store = None
+        stores: list[tuple[Optional[dict[str, Any]], Any]] = (
+            ([(None, store)] if store is not None else []) + list(shared))
 
         def public(fact: dict[str, Any]) -> dict[str, Any]:
             keys = ("id", "text", "kind", "subject", "attribute", "certainty", "status",
@@ -738,25 +777,47 @@ class WhooshMemoryProvider(MemoryProvider):
             out["sources"] = out.get("sources", [])[:5]
             return out
 
+        def tagged(src: Optional[dict[str, Any]], fact: dict[str, Any]) -> dict[str, Any]:
+            out = public(fact)
+            if src is not None:  # partagé : id qualifié, agent d'origine
+                out["id"], out["agent"] = f"{src['agent']}/{fact['id']}", src["agent"]
+            return out
+
+        def gather(read: Any) -> list[dict[str, Any]]:
+            """Faits visibles de chaque base (la sienne, puis celles partagées), accès partagés
+            écrits dans le journal du propriétaire."""
+            out: list[dict[str, Any]] = []
+            for src, st in stores:
+                try:
+                    rows = [f for f in read(st) if self._visible(f["meta"])]
+                except Exception as exc:  # base partagée illisible (verrou, absente)
+                    logger.debug("whoosh-memory: faits illisibles : %s", exc)
+                    continue
+                if src is not None:
+                    self._log_shared("whoosh_facts", src, "facts", len(rows),
+                                     query=str(args.get("query") or ""))
+                out.extend(tagged(src, f) for f in rows)
+            return out
+
         subject, attribute = str(args.get("subject") or ""), str(args.get("attribute") or "")
-        if action in ("history", "at") and args.get("id") and not subject:
-            known = store.get(str(args["id"]))  # l'id d'un fait donne son sujet et son attribut
-            if known is not None and self._visible(known["meta"]):
-                subject, attribute = known["subject"], attribute or known["attribute"]
+        if action in ("history", "at") and fact_id and not subject:
+            for _src, st in stores:  # l'id d'un fait donne son sujet et son attribut
+                known = st.get(fact_id)
+                if known is not None and self._visible(known["meta"]):
+                    subject, attribute = known["subject"], attribute or known["attribute"]
+                    break
         if action == "at":
             day = str(args.get("date") or "")[:10]
             if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) or not subject:
                 return {"error": "date (AAAA-MM-JJ) et subject (ou id) sont obligatoires"}
-            rows = [f for f in facts.values_at(store, subject, day, attribute=attribute or None)
-                    if self._visible(f["meta"])]
-            return {"date": day, "facts": [public(f) for f in rows]}
+            return {"date": day, "facts": gather(lambda st: facts.values_at(
+                st, subject, day, attribute=attribute or None))}
         if action == "history":
             if not subject or not attribute:
                 return {"error": "subject et attribute (ou id) sont obligatoires"}
-            rows = [f for f in store.history(subject, attribute) if self._visible(f["meta"])]
-            return {"facts": [public(f) for f in rows]}
+            return {"facts": gather(lambda st: st.history(subject, attribute))}
         if action == "retract":
-            fact = store.get(str(args.get("id") or ""))
+            fact = store.get(fact_id) if store is not None else None
             if fact is None or not self._visible(fact["meta"]):
                 return {"error": "fait introuvable"}
             store.retract(fact["id"])
@@ -764,22 +825,40 @@ class WhooshMemoryProvider(MemoryProvider):
             self._sync_fact_docs(removed=[fact["id"]])
             return {"ok": True, "id": fact["id"]}
         words = [w for w in str(args.get("query") or "").lower().split() if w]
-        rows = [f for f in store.active() if self._visible(f["meta"])
-                and all(w in (f["text"] + " " + f["subject"] + " " + f["attribute"]).lower()
-                        for w in words)]
-        return {"facts": [public(f) for f in rows[:50]], "count": len(rows)}
+        rows = gather(lambda st: [f for f in st.active() if all(
+            w in (f["text"] + " " + f["subject"] + " " + f["attribute"]).lower() for w in words)])
+        return {"facts": rows[:50], "count": len(rows)}
 
     def _entities_tool(self, args: dict[str, Any]) -> dict[str, Any]:
-        store = self._entities
-        if store is None:
+        own = self._entities
+        shared = self._shared_stores("entities")
+        if own is None and not shared:
             return {"error": "entités désactivées (réglage entities_extraction)"}
         action = str(args.get("action") or "list")
-        visible = [e for e in store.all() if self._visible(e["meta"])]
+        # Chaque entité garde sa base (``_store``) et, si elle est partagée, son agent
+        # (``_src``) ; son id devient alors « agent/id ».
+        visible: list[dict[str, Any]] = []
+        for src, st in ([(None, own)] if own is not None else []) + list(shared):
+            try:
+                rows = [e for e in st.all() if self._visible(e["meta"])]
+            except Exception as exc:  # base partagée illisible
+                logger.debug("whoosh-memory: entités illisibles : %s", exc)
+                continue
+            for e in rows:
+                e["_store"], e["_src"], e["_id"] = st, src, e["id"]
+                if src is not None:
+                    e["id"] = f"{src['agent']}/{e['id']}"
+            visible.extend(rows)
+            if src is not None and action in ("list", "show", "path"):
+                self._log_shared("whoosh_entities", src, "entities", len(rows),
+                                 query=str(args.get("query") or args.get("name") or ""))
 
         def public(ent: dict[str, Any]) -> dict[str, Any]:
             out = {k: ent[k] for k in ("id", "name", "type")}
             if ent["aliases"]:
                 out["aliases"] = ent["aliases"]
+            if ent.get("_src") is not None:
+                out["agent"] = ent["_src"]["agent"]
             return out
 
         if action == "show":
@@ -792,11 +871,24 @@ class WhooshMemoryProvider(MemoryProvider):
                 return {"error": "entité introuvable"}
             ent = match[0]
             names = {ent["norm"], *(a.lower() for a in ent["aliases"])}
-            related = [f for f in (self._facts.active() if self._facts else [])
+            src = ent["_src"]
+            if src is None:
+                fact_store, prefix = self._facts, ""
+            else:  # faits de l'agent d'origine, s'il les partage aussi
+                fact_store = next((st for s2, st in self._shared_stores("facts")
+                                   if s2["agent"] == src["agent"]), None)
+                prefix = f"{src['agent']}/"
+            try:
+                pool = fact_store.active() if fact_store is not None else []
+            except Exception:
+                pool = []
+            related = [f for f in pool
                        if self._visible(f["meta"]) and (f["subject"] in names or any(
                            n in f["subject"] for n in names if len(n) >= 3))]
-            return {**public(ent), "relations": entities.describe(store, ent, limit=30),
-                    "facts": [{"id": f["id"], "text": f["text"]} for f in related[:20]],
+            original = {**ent, "id": ent["_id"]}
+            return {**public(ent),
+                    "relations": entities.describe(ent["_store"], original, limit=30),
+                    "facts": [{"id": prefix + f["id"], "text": f["text"]} for f in related[:20]],
                     "sources": ent["sources"][:5]}
         if action == "path":
             def find(value: str) -> Optional[dict[str, Any]]:
@@ -808,7 +900,9 @@ class WhooshMemoryProvider(MemoryProvider):
             b = find(str(args.get("to") or ""))
             if a is None or b is None:
                 return {"error": "entité introuvable (name et to)"}
-            steps = entities.path_between(store, a["id"], b["id"], self._visible)
+            if a["_store"] is not b["_store"]:
+                return {"error": "les deux entités viennent de mémoires différentes (agents)"}
+            steps = entities.path_between(a["_store"], a["_id"], b["_id"], self._visible)
             if steps is None:
                 return {"from": a["name"], "to": b["name"], "path": [],
                         "note": "aucun lien connu en 3 relations ou moins"}
@@ -817,6 +911,9 @@ class WhooshMemoryProvider(MemoryProvider):
             ent = next((e for e in visible if e["id"] == str(args.get("id") or "")), None)
             if ent is None:
                 return {"error": "entité introuvable"}
+            if ent["_src"] is not None or own is None:
+                return {"error": "entité partagée par un autre agent : lecture seule"}
+            store = own
             neighbours = {r["src"] for r in store.relations_of(ent["id"])} | {
                 r["dst"] for r in store.relations_of(ent["id"])}
             store.delete(ent["id"])
@@ -1842,14 +1939,17 @@ class WhooshMemoryProvider(MemoryProvider):
             hidden.add("whoosh_veille_add")
         if self._recall_mode() != "unified":
             hidden.add("whoosh_recall")  # même recherche que les outils séparés : inutile
-        if self._facts is None and not self._config.get("facts_extraction", False):
+        incoming = self._incoming_kinds()  # faits ou entités partagés par d'autres agents
+        if (self._facts is None and not self._config.get("facts_extraction", False)
+                and "facts" not in incoming):
             hidden.add("whoosh_facts")
         if not self._config.get("reflect_tool", False):
             hidden.add("whoosh_reflect")
         if self._media_mode() == "off":
             hidden.add("whoosh_media_keep")
-        if self._entities is None and not (self._config.get("facts_extraction", False)
-                                           and self._config.get("entities_extraction", False)):
+        if self._entities is None and "entities" not in incoming and not (
+                self._config.get("facts_extraction", False)
+                and self._config.get("entities_extraction", False)):
             hidden.add("whoosh_entities")
         out = []
         for schema in schemas:
@@ -1988,7 +2088,7 @@ class WhooshMemoryProvider(MemoryProvider):
                     "commitments), each with its source turns and dates. list: current facts; "
                     "history: every value an attribute had, newest first (e.g. what the user "
                     "used before); at: what was true on a given date; retract: mark a fact as "
-                    "wrong."
+                    "wrong. Facts shared by another agent have an agent/... id (read-only)."
                 ),
                 "parameters": {
                     "type": "object",
@@ -2055,7 +2155,8 @@ class WhooshMemoryProvider(MemoryProvider):
                     "conversations, and how they relate. list: known entities (filter by words "
                     "or type); show: one entity with its relations and facts; path: how two "
                     "entities are linked (name and to); delete: remove a wrong entity and its "
-                    "relations."
+                    "relations. Entities shared by another agent have an agent/... id "
+                    "(read-only)."
                 ),
                 "parameters": {
                     "type": "object",

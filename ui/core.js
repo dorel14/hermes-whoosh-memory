@@ -101,7 +101,7 @@ function createWhooshMemoryUI(env) {
     kind: "Photos : chaque image est envoyée au modèle de vision, qui remplit les champs ci-dessous ; la fiche est ensuite indexée. Fichiers : le texte des documents est indexé, les champs sont lus dans leurs métadonnées. Veille : sources enregistrées par l'agent. Fiches : entrées remplies par l'agent selon tes champs (contacts, lectures, recettes, matériel…).",
     sessions: "Chaque conversation retenue par la mémoire, avec dans l'ordre : les échanges, les rappels automatiques et les outils de mémoire utilisés (journal des accès), les notes envoyées pendant le travail et leur verdict, les actions et échecs d'outils, les médias reçus, et les faits tirés de la conversation.",
     memory_graph: "Tous les souvenirs et leurs liens de provenance : un fait relié aux conversations dont il vient, un résumé aux faits qu'il résume, une entité à ses relations et aux souvenirs qui la citent. Molette : zoom ; glisser : déplacer ; survol : voisins ; clic : texte, liens, épingler, oublier ; « Vue locale » : un souvenir et ses voisins.",
-    sharing: "Cochez les agents (profils Hermes) avec qui partager, puis les collections partagées. Ils les voient en lecture seule, sous le nom agent/collection, dans leurs outils de recherche (pas dans le rappel automatique). Chacun de leurs accès est noté dans le journal des accès de cet agent. Une collection privée ne se partage pas.",
+    sharing: "Cochez les agents (profils Hermes) avec qui partager, puis les collections partagées. Ils les voient en lecture seule, sous le nom agent/collection, dans leurs outils de recherche (pas dans le rappel automatique). Chacun de leurs accès est noté dans le journal des accès de cet agent. Une collection privée ne se partage pas. Les faits et les entités se partagent aussi, au choix, en lecture seule dans whoosh_facts et whoosh_entities.",
     access_log: "Chaque lecture de la mémoire : outils de recherche, rappel automatique, et accès des autres agents aux collections partagées (↘). Les secrets sont masqués dans les requêtes. Réglage « Journal des accès ».",
     private: "Une collection privée n'est visible que des admins et des agents autorisés (cron, sous-agents). Les autres utilisateurs ne la voient pas et ne peuvent pas y chercher.",
     description: "Affichée à l'agent dans son prompt : c'est elle qui lui dit quand chercher dans cette collection. Dis quoi et quand.",
@@ -977,6 +977,11 @@ function createWhooshMemoryUI(env) {
       api("/sharing", "PUT", { share_with: list }).then(function () { setMsg(""); load(); })
         .catch(function (e) { setMsg(errText(e)); });
     }
+    function toggleFlag(key) {
+      var body = {}; body[key] = !data[key];
+      api("/sharing", "PUT", body).then(function () { setMsg(""); load(); })
+        .catch(function (e) { setMsg(errText(e)); });
+    }
     function toggleCollection(c) {
       api("/sharing/collections/" + encodeURIComponent(c.name), "PUT", { shared: !c.shared })
         .then(function () { setMsg(""); load(); }).catch(function (e) { setMsg(errText(e)); });
@@ -1001,13 +1006,22 @@ function createWhooshMemoryUI(env) {
               h("input", { type: "checkbox", checked: c.shared, disabled: c.private && !c.shared, onChange: function () { toggleCollection(c); } }),
               c.name + (c.private ? " (" + T("privée") + ")" : ""));
           })) : h("div", { className: "text-xs text-muted-foreground" }, T("Aucune collection pour l'instant."))),
-        data.share_with.length && !data.collections.some(function (c) { return c.shared; })
-          ? h("div", { className: "text-xs text-muted-foreground" }, T("Aucune collection cochée : rien n'est partagé.")) : null,
+        h("div", { className: "flex flex-col gap-1" },
+          h("div", { className: "font-medium" }, T("Faits et entités")),
+          h("div", { className: "flex flex-wrap gap-3" },
+            h("label", { className: "flex items-center gap-1" },
+              h("input", { type: "checkbox", checked: !!data.share_facts, onChange: function () { toggleFlag("share_facts"); } }), T("Partager les faits")),
+            h("label", { className: "flex items-center gap-1" },
+              h("input", { type: "checkbox", checked: !!data.share_entities, onChange: function () { toggleFlag("share_entities"); } }), T("Partager les entités"))),
+          h("div", { className: "text-xs text-muted-foreground" }, T("En lecture seule. L'autre agent n'en voit que ce que ses propres règles de visibilité autorisent (conversation, auteur)."))),
+        data.share_with.length && !data.share_facts && !data.share_entities && !data.collections.some(function (c) { return c.shared; })
+          ? h("div", { className: "text-xs text-muted-foreground" }, T("Rien de coché : rien n'est partagé.")) : null,
         h("div", { className: "flex flex-col gap-1" },
           h("div", { className: "font-medium" }, T("Partagé avec cet agent")),
           data.incoming.length ? data.incoming.map(function (s) {
             return h("div", { key: s.agent, className: "text-xs" },
-              h("strong", null, s.agent), " : " + s.collections.map(function (n) { return s.agent + "/" + n; }).join(", "));
+              h("strong", null, s.agent), " : " + s.collections.map(function (n) { return s.agent + "/" + n; })
+                .concat(s.facts ? [T("faits")] : []).concat(s.entities ? [T("entités")] : []).join(", "));
           }) : h("div", { className: "text-xs text-muted-foreground" }, T("Rien pour l'instant.")))));
   }
 

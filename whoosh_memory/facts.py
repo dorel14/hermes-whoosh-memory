@@ -210,11 +210,16 @@ def _date(value: Any) -> Optional[str]:
 class FactStore:
     """Base SQLite des faits : ajout, remplacement, historique, retrait."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, readonly: bool = False) -> None:
+        """``readonly`` : base d'un autre agent qui la partage, ouverte en lecture seule (aucune
+        création de table, aucune écriture possible)."""
         self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.readonly = readonly
         self._lock = threading.RLock()
         self._dropped_summaries: list[str] = []
+        if readonly:
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.executescript(_SCHEMA_SQL)
             columns = {r[1] for r in db.execute("PRAGMA table_info(facts)")}
@@ -222,7 +227,10 @@ class FactStore:
                 db.execute("ALTER TABLE facts ADD COLUMN review TEXT NOT NULL DEFAULT ''")
 
     def _connect(self) -> sqlite3.Connection:
-        db = sqlite3.connect(str(self.path), timeout=10)
+        if self.readonly:
+            db = sqlite3.connect(f"{self.path.resolve().as_uri()}?mode=ro", uri=True, timeout=10)
+        else:
+            db = sqlite3.connect(str(self.path), timeout=10)
         db.row_factory = sqlite3.Row
         return db
 

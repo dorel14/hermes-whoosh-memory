@@ -50,6 +50,18 @@ conversations", `whoosh_entities` needs "Entities and relations", and `whoosh_re
 - `whoosh_entities(action="delete", id="entity:…")` removes a wrong entity and its relations, when
   the user asks.
 
+## Facts and entities shared by another agent
+
+Another agent (Hermes profile) may share its facts and entities with you, if its owner chose to.
+They show up in `whoosh_facts` and `whoosh_entities` with an `agent` field and an id written
+`agent/…` (e.g. `default/fact:…`).
+
+- They are **read-only**: `retract` and `delete` refuse them. If one looks wrong, tell the user
+  that it comes from the other agent's memory.
+- `history` and `at` accept their `agent/…` id. `path` only links entities from the same memory.
+- Say where a shared fact comes from ("from Lina's memory") rather than presenting it as
+  something the user told you.
+
 ## An answer from several memories: `whoosh_reflect`
 
 Use it when the answer needs **several** memories put together: what changed over time, what was

@@ -1078,27 +1078,41 @@ def get_sharing() -> dict[str, Any]:
         "profile": sharing.profile_name(home),
         "profiles": sorted(sharing.profiles(exclude=home)),
         "share_with": sharing.share_with(config),
+        "share_facts": sharing.shares_facts(config),
+        "share_entities": sharing.shares_entities(config),
         "collections": [{"name": n, "shared": bool(e.get("shared")),
                          "private": bool(e.get("private")), "kind": e.get("kind", "files")}
                         for n, e in sorted(registry.items()) if isinstance(e, dict)],
-        "incoming": [{"agent": s["agent"], "collections": s["collections"]}
+        "incoming": [{"agent": s["agent"], "collections": s["collections"],
+                      "facts": s["facts"], "entities": s["entities"]}
                      for s in sharing.incoming(home)],
     }
 
 
 @router.put("/sharing")
 def put_sharing(body: dict = Body(...)) -> dict[str, Any]:
-    """Corps : ``{"share_with": [agents]}`` (profils Hermes existants)."""
-    wanted = body.get("share_with")
-    if not isinstance(wanted, list):
-        raise _http(400, "share_with est une liste")
-    known = set(_sharing().profiles(exclude=_home()))
-    names = sorted({str(n).strip() for n in wanted if str(n).strip()})
-    unknown = [n for n in names if n not in known]
-    if unknown:
-        raise _http(400, f"agent(s) inconnu(s) : {', '.join(unknown)}")
-    _provider().save_config({"share_with": names}, str(_home()))
-    return {"share_with": names}
+    """Corps : ``{"share_with": [agents]}`` (profils Hermes existants) et/ou
+    ``{"share_facts": bool, "share_entities": bool}`` (faits et entités en lecture seule)."""
+    values: dict[str, Any] = {}
+    if "share_with" in body:
+        wanted = body.get("share_with")
+        if not isinstance(wanted, list):
+            raise _http(400, "share_with est une liste")
+        known = set(_sharing().profiles(exclude=_home()))
+        names = sorted({str(n).strip() for n in wanted if str(n).strip()})
+        unknown = [n for n in names if n not in known]
+        if unknown:
+            raise _http(400, f"agent(s) inconnu(s) : {', '.join(unknown)}")
+        values["share_with"] = names
+    for key in ("share_facts", "share_entities"):
+        if key in body:
+            if not isinstance(body[key], bool):
+                raise _http(400, f"{key} est un booléen")
+            values[key] = body[key]
+    if not values:
+        raise _http(400, "rien à changer (share_with, share_facts, share_entities)")
+    _provider().save_config(values, str(_home()))
+    return values
 
 
 @router.put("/sharing/collections/{name}")

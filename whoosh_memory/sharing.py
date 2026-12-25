@@ -11,6 +11,11 @@ partagée. Rien n'est copié : B lit l'index de A. Le rappel automatique de B ne
 seuls les outils de recherche le font, et chaque accès est écrit dans le journal de A
 (:mod:`access_log`).
 
+Faits et entités (au choix du propriétaire) : ``share_facts`` et ``share_entities`` (config.json,
+désactivés par défaut) ouvrent ses faits et ses entités, en lecture seule, aux mêmes agents. B les
+lit dans la base de A, ouverte en lecture seule, filtrés par ses propres règles de visibilité
+(conversation, auteur) ; chaque accès est écrit dans le journal de A.
+
 Les profils viennent de Hermes (``hermes_cli.profiles``) ; hors de Hermes, aucun partage.
 """
 
@@ -81,6 +86,14 @@ def share_with(config: dict[str, Any]) -> list[str]:
     return sorted({str(x).strip() for x in raw if str(x).strip()})
 
 
+def shares_facts(config: dict[str, Any]) -> bool:
+    return bool(config.get("share_facts"))
+
+
+def shares_entities(config: dict[str, Any]) -> bool:
+    return bool(config.get("share_entities"))
+
+
 def shared_names(registry: dict[str, Any]) -> list[str]:
     """Collections partageables d'un registre : marquées ``shared`` et pas privées."""
     return sorted(n for n, e in registry.items()
@@ -89,16 +102,21 @@ def shared_names(registry: dict[str, Any]) -> list[str]:
 
 def incoming(home: Path) -> list[dict[str, Any]]:
     """Ce que les autres agents partagent avec celui de ``home`` :
-    ``[{"agent", "home", "collections": [noms]}]``."""
+    ``[{"agent", "home", "collections": [noms], "facts": bool, "entities": bool}]``."""
     me = profile_name(home)
     out = []
     for name, other in profiles(exclude=home).items():
         data_dir = other / "whoosh-memory"
-        if me not in share_with(_read_json(data_dir / "config.json")):
+        config = _read_json(data_dir / "config.json")
+        if me not in share_with(config):
             continue
         names = shared_names(_read_json(data_dir / "collections" / "registry.json"))
-        if names:
-            out.append({"agent": name, "home": other, "collections": names})
+        has_db = (data_dir / "facts.db").is_file()
+        facts_on = has_db and shares_facts(config)
+        entities_on = has_db and shares_entities(config)
+        if names or facts_on or entities_on:
+            out.append({"agent": name, "home": other, "collections": names,
+                        "facts": facts_on, "entities": entities_on})
     return out
 
 
@@ -155,6 +173,26 @@ class SharedCollections:
                 return src, name, self._collections(src)
         return None
 
+    def fact_stores(self) -> list[tuple[dict[str, Any], Any]]:
+        """``[(source, FactStore en lecture seule)]`` des agents qui partagent leurs faits."""
+        from .facts import FactStore
+
+        return [(src, self._store("facts", src, FactStore)) for src in self.sources()
+                if src.get("facts")]
+
+    def entity_stores(self) -> list[tuple[dict[str, Any], Any]]:
+        """``[(source, EntityStore en lecture seule)]`` des agents qui partagent leurs entités."""
+        from .entities import EntityStore
+
+        return [(src, self._store("entities", src, EntityStore)) for src in self.sources()
+                if src.get("entities")]
+
+    def _store(self, kind: str, src: dict[str, Any], cls: Any) -> Any:
+        key = f"{kind}:{src['home']}"
+        if key not in self._colls:
+            self._colls[key] = cls(Path(src["home"]) / "whoosh-memory" / "facts.db", readonly=True)
+        return self._colls[key]
+
     def _collections(self, src: dict[str, Any]) -> Any:
         key = str(src["home"])
         if key not in self._colls:
@@ -169,5 +207,4 @@ class SharedCollections:
 
 
 __all__ = ["SharedCollections", "incoming", "profile_name", "profiles", "rename_everywhere",
-           "share_with",
-           "shared_names"]
+           "share_with", "shared_names", "shares_entities", "shares_facts"]

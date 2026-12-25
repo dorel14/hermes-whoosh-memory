@@ -949,13 +949,24 @@ Un agent avec qui l'on partage voit ces collections en lecture seule, sous le no
 partage jamais. Rien n'est copié : l'index du propriétaire est lu directement. Retirer un agent ou
 décocher une collection coupe l'accès en moins de 30 secondes.
 
+**Faits et entités** (au choix, désactivés par défaut). Deux cases de la même section,
+« Partager les faits » et « Partager les entités » (`share_facts`, `share_entities`), les ouvrent
+aux mêmes agents :
+- ils apparaissent dans `whoosh_facts` et `whoosh_entities` de l'autre agent, avec un champ
+  `agent` et un id `agent/…` ; `retract` et `delete` les refusent ;
+- l'autre agent n'en voit que ce que **ses propres** règles de visibilité autorisent (dans un
+  groupe, ce qui a été dit dans ce groupe ; en privé, les échanges de l'utilisateur) ;
+- la base du propriétaire est ouverte en lecture seule (SQLite `mode=ro`), rien n'est copié ;
+- chaque lecture est écrite dans le journal du propriétaire ; le rappel automatique de l'autre
+  agent ne s'en sert pas.
+
 **Journal des accès** (réglage `access_log`, actif par défaut). Une ligne par lecture de la
 mémoire : outils de recherche, rappel automatique (quand il injecte quelque chose) et outils de
 collections. Chaque ligne donne la date, l'agent, l'action, la cible, la requête (secrets masqués),
 le nombre de résultats, l'utilisateur et la conversation. Les accès d'un autre agent à une
-collection partagée sont écrits dans le journal du propriétaire (↘ dans le tableau de bord). Le
-journal se consulte et se filtre dans le tableau de bord. Fichier `access.jsonl`, limité à 2 Mo,
-avec un ancien fichier gardé.
+collection, à des faits ou à des entités partagés sont écrits dans le journal du propriétaire
+(↘ dans le tableau de bord). Le journal se consulte et se filtre dans le tableau de bord.
+Fichier `access.jsonl`, limité à 2 Mo, avec un ancien fichier gardé.
 
 ## Recherche par le sens (embeddings, optionnel)
 

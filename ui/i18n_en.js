@@ -2,6 +2,11 @@
 // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
 // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
 var WM_EN = {
+  "Faits et entités": "Facts and entities",
+  "Partager les faits": "Share facts",
+  "Partager les entités": "Share entities",
+  "En lecture seule. L'autre agent n'en voit que ce que ses propres règles de visibilité autorisent (conversation, auteur).": "Read-only. The other agent only sees what its own visibility rules allow (conversation, author).",
+  "Rien de coché : rien n'est partagé.": "Nothing checked: nothing is shared.",
   "échange": "exchange",
   "échec d'outil": "tool failure",
   "média reçu": "received media",
@@ -44,7 +49,6 @@ var WM_EN = {
   "Aucun autre agent (profil Hermes).": "No other agent (Hermes profile).",
   "Collections partagées": "Shared collections",
   "Une collection privée ne se partage pas.": "A private collection cannot be shared.",
-  "Aucune collection cochée : rien n'est partagé.": "No collection checked: nothing is shared.",
   "Partagé avec cet agent": "Shared with this agent",
   "Rien pour l'instant.": "Nothing yet.",
   "Journal des accès": "Access log",
@@ -64,7 +68,7 @@ var WM_EN = {
   "mémoire": "memory",
   "erreur": "error",
   "Aucun accès enregistré.": "No access recorded.",
-  "Cochez les agents (profils Hermes) avec qui partager, puis les collections partagées. Ils les voient en lecture seule, sous le nom agent/collection, dans leurs outils de recherche (pas dans le rappel automatique). Chacun de leurs accès est noté dans le journal des accès de cet agent. Une collection privée ne se partage pas.": "Check the agents (Hermes profiles) to share with, then the shared collections. They see them read-only, named agent/collection, in their search tools (not in automatic recall). Each of their accesses is written to this agent's access log. A private collection cannot be shared.",
+  "Cochez les agents (profils Hermes) avec qui partager, puis les collections partagées. Ils les voient en lecture seule, sous le nom agent/collection, dans leurs outils de recherche (pas dans le rappel automatique). Chacun de leurs accès est noté dans le journal des accès de cet agent. Une collection privée ne se partage pas. Les faits et les entités se partagent aussi, au choix, en lecture seule dans whoosh_facts et whoosh_entities.": "Check the agents (Hermes profiles) to share with, then the shared collections. They see them read-only, named agent/collection, in their search tools (not in automatic recall). Each of their accesses is written to this agent's access log. A private collection cannot be shared. Facts and entities can be shared too, if you choose, read-only in whoosh_facts and whoosh_entities.",
   "Chaque lecture de la mémoire : outils de recherche, rappel automatique, et accès des autres agents aux collections partagées (↘). Les secrets sont masqués dans les requêtes. Réglage « Journal des accès ».": "Every read of the memory: search tools, automatic recall, and other agents' accesses to shared collections (↘). Secrets are masked in queries. Setting \"Access log\".",
   "{0} entité(s), {1} relation(s)": "{0} entity(ies), {1} relation(s)",
   "entités": "entities",
