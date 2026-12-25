@@ -418,5 +418,5 @@ def entity_document(store: EntityStore, ent: dict[str, Any]) -> dict[str, Any]:
             "meta": {**ent.get("meta", {}), "created_at": ent.get("updated_at")}}
 
 
-__all__ = ["EntityStore", "graph", "path_between", "INSTRUCTIONS", "SCHEMA_PROPERTIES", "TYPES", "describe",
-           "entity_document", "entity_id", "valid_graph"]
+__all__ = ["EntityStore", "INSTRUCTIONS", "SCHEMA_PROPERTIES", "TYPES", "describe",
+           "entity_document", "entity_id", "graph", "path_between", "valid_graph"]
