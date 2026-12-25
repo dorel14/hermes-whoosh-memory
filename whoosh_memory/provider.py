@@ -117,6 +117,7 @@ BUNDLED_SKILLS = {
     "veille": "Save and find research sources (veille), often from a cron job.",
     "recherche-skills": "Find the right skill and section through the skills index.",
     "faits": "Facts, their history, related entities and answers built from several memories.",
+    "recap": "Daily or weekly brief from memory: decisions, changes, open items; cron setup.",
     "diagnostic": "Check whoosh-memory's state and set up or troubleshoot the vision model.",
     "code-mode": "Batch MCP calls and searches in one codemode script to save tokens.",
 }
@@ -727,6 +728,8 @@ class WhooshMemoryProvider(MemoryProvider):
             keys = ("id", "text", "kind", "subject", "attribute", "certainty", "status",
                     "valid_from", "valid_to", "sources", "superseded_by", "review")
             out = {k: fact.get(k) for k in keys if fact.get(k) not in (None, "", [])}
+            if fact.get("recorded_at"):  # date d'enregistrement (récapitulatifs, « depuis quand »)
+                out["recorded"] = time.strftime("%Y-%m-%d", time.gmtime(int(fact["recorded_at"])))
             out["sources"] = out.get("sources", [])[:5]
             return out
 
