@@ -526,8 +526,13 @@ def codemode_connect() -> dict[str, Any]:
 
 
 @router.get("/settings")
-def get_settings() -> dict[str, Any]:
-    sections = _provider().tab_settings_schema(_LANG.get())
+def get_settings(view: str = Query("")) -> dict[str, Any]:
+    """Réglages et valeurs. ``view=all`` : tous les réglages, rangés pour les onglets Réglages et
+    Vision de la page ; sinon les sections de la page de réglages du plugin (vision, collections,
+    affichage)."""
+    provider = _provider()
+    sections = (provider.grouped_settings_schema(_LANG.get()) if view == "all"
+                else provider.tab_settings_schema(_LANG.get()))
     config = _config()
     values: dict[str, Any] = {}
     secrets: dict[str, bool] = {}
@@ -543,12 +548,12 @@ def get_settings() -> dict[str, Any]:
 
 @router.put("/settings")
 def put_settings(body: dict = Body(...)) -> dict[str, Any]:
-    """Enregistre les réglages de l'onglet.
+    """Enregistre des réglages (tous les réglages du plugin).
 
     Corps : ``{"values": {clé: valeur}, "secrets": {clé: valeur}, "clear_secrets": [clé]}``.
     """
     provider = _provider()
-    fields = {f["key"]: f for s in provider.tab_settings_schema() for f in s["fields"]}
+    fields = {f["key"]: f for s in provider.grouped_settings_schema() for f in s["fields"]}
     values = body.get("values") or {}
     secrets = body.get("secrets") or {}
     clear = body.get("clear_secrets") or []
@@ -556,7 +561,7 @@ def put_settings(body: dict = Body(...)) -> dict[str, Any]:
         raise _http(400, "values et secrets sont des objets, clear_secrets une liste")
     unknown = sorted((set(values) | set(secrets) | set(clear)) - set(fields))
     if unknown:
-        raise _http(400, f"réglage(s) inconnu(s) ou hors de l'onglet : {', '.join(unknown)}")
+        raise _http(400, f"réglage(s) inconnu(s) : {', '.join(unknown)}")
     plain = {}
     for key, value in values.items():
         if fields[key].get("secret"):

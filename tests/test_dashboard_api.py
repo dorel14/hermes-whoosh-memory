@@ -196,7 +196,16 @@ def test_settings_tab(client, monkeypatch):
     stored = json.loads((client.home / "whoosh-memory" / "config.json").read_text())
     assert stored["vision_backend"] == "openai" and stored["photos_batch_size"] == 50
     assert stored["vision_openai_json_mode"] is False
-    assert client.put(api, json={"values": {"index_sessions": False}}).status_code == 400
+    assert client.put(api, json={"values": {"index_sessions": False}}).status_code == 200
+    stored = json.loads((client.home / "whoosh-memory" / "config.json").read_text())
+    assert stored["index_sessions"] is False  # tous les réglages s'enregistrent depuis la page
+    assert client.put(api, json={"values": {"inconnu": 1}}).status_code == 400
+    grouped = client.get(api, params={"view": "all"}).json()
+    areas = {s["id"]: s["area"] for s in grouped["sections"]}
+    assert areas["recall"] == "settings" and areas["vision-mcp"] == "vision"
+    recall = next(s for s in grouped["sections"] if s["id"] == "recall")
+    assert "recall_indicator" in [f["key"] for f in recall["fields"]]
+    assert grouped["values"]["index_sessions"] is False
     assert client.put(api, json={"values": {"vision_backend": "autre"}}).status_code == 400
     assert client.put(api, json={"values": {"photos_batch_size": 0}}).status_code == 400
     assert client.put(api, json={"values": {"vision_token": "x"}}).status_code == 400

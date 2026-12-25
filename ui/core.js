@@ -849,7 +849,8 @@ function createWhooshMemoryUI(env) {
       h("div", { className: "truncate text-xs text-muted-foreground" }, status));
   }
 
-  function IndexingPanel() {
+  // État des index (/status), relu régulièrement (plus souvent pendant un passage).
+  function useStatus() {
     var lang = useLang();
     var _s = useState(null), data = _s[0], setData = _s[1];
     var _e = useState(""), error = _e[0], setError = _e[1];
@@ -864,6 +865,11 @@ function createWhooshMemoryUI(env) {
       return function () { clearInterval(t); };
     }, [load, active]);
     useEffect(function () { return env.onProgress(load); }, [load]);
+    return { data: data, error: error, load: load };
+  }
+
+  function IndexingPanel() {
+    var st = useStatus(), data = st.data, error = st.error, load = st.load;
     var recent = data ? data.jobs.filter(function (j) {
       return j.state !== "done" || Date.now() / 1000 - (j.updated_at || 0) < 86400;
     }) : [];
@@ -1552,6 +1558,21 @@ function createWhooshMemoryUI(env) {
     return T("Non proposés : {0}.", unusable.map(function (x) { return x.name + " (" + x.reason + ")"; }).join(", "));
   }
 
+  // Interrupteur (réglages oui / non). Styles en ligne : la page de réglages de Hermes n'a pas
+  // toutes les classes utilitaires du plugin.
+  function Switch(props) {
+    var on = !!props.checked;
+    return h("label", { style: { display: "inline-flex", alignItems: "center", gap: "0.5rem", cursor: "pointer" },
+      className: "py-2 text-sm" },
+      h("button", { type: "button", role: "switch", "aria-checked": on, "aria-label": props.label,
+        onClick: function () { props.onChange(!on); },
+        style: { position: "relative", width: "40px", height: "22px", borderRadius: "999px", border: "0",
+          padding: 0, flex: "none", cursor: "pointer", background: on ? "#3b5bdb" : "#a8a8a3" } },
+        h("span", { "aria-hidden": "true", style: { position: "absolute", top: "3px", left: on ? "21px" : "3px",
+          width: "16px", height: "16px", borderRadius: "999px", background: "#fff", transition: "left .15s" } })),
+      h("span", null, on ? T("activé") : T("désactivé")));
+  }
+
   function settingControl(f, v, props) {
     if (f.secret) {
       return h("div", { className: "flex items-center gap-2" },
@@ -1566,12 +1587,7 @@ function createWhooshMemoryUI(env) {
         withMissing(f.choices.map(function (c) { return { value: String(c), label: choiceLabel(f, c) }; }), v)
           .map(function (o) { return h("option", { key: o.value, value: o.value }, o.label); }));
     }
-    if (f.type === "boolean") {
-      return h("label", { className: "flex items-center gap-2 py-2 text-sm" },
-        h("input", { type: "checkbox", checked: !!v, "aria-label": f.label || f.key,
-          onChange: function (e) { props.onChange(e.target.checked); } }),
-        v ? T("activé") : T("désactivé"));
-    }
+    if (f.type === "boolean") return h(Switch, { checked: !!v, label: f.label || f.key, onChange: props.onChange });
     if (f.type === "integer" || f.type === "number") {
       return h("input", { className: inputCls, type: "number", min: f.minimum, max: f.maximum,
         value: v === undefined || v === null ? "" : v, "aria-label": f.label || f.key,
@@ -1843,20 +1859,36 @@ function createWhooshMemoryUI(env) {
     var _t = useState(""), tab = _t[0], setTab = _t[1];
     var _m = useState(""), msg = _m[0], setMsg = _m[1];
     var _b = useState(false), busy = _b[0], setBusy = _b[1];
-    var stacked = !!env.SettingRow;  // page de réglages Webapp / Desktop : sections les unes sous les autres
+    var _q = useState(""), query = _q[0], setQuery = _q[1];
+    // view : « groups » (onglet Réglages) ou « vision » (onglet Vision) ; sans view, page de
+    // réglages du plugin. Page de réglages Webapp / Desktop : sections les unes sous les autres.
+    var view = props.view || "";
+    var stacked = !view && !!env.SettingRow;
 
     var load = useCallback(function () {
-      return api("/settings").then(function (d) {
+      return api(view ? "/settings?view=all" : "/settings").then(function (d) {
+        if (view) {
+          var area = view === "vision" ? "vision" : "settings";
+          d = Object.assign({}, d, { sections: d.sections.filter(function (x) { return x.area === area; }) });
+        }
         setData(d); setValues(Object.assign({}, d.values)); setSecrets({});
         setTab(function (cur) { return cur || (d.sections[0] && d.sections[0].id) || ""; });
       }).catch(function (e) { setMsg(errText(e)); });
     }, [LANG]);
     useEffect(function () { load(); }, [load]);
+    useEffect(function () { if (props.requestTab) setTab(props.requestTab.id); }, [props.requestTab]);
     if (!data) return h(Card, null, h(CardHeader, null, h(CardTitle, null, T("Réglages"))),
       h(CardContent, null, msg || T("Chargement…")));
+    var q = query.trim().toLowerCase();
     var shown = stacked ? data.sections
+      : view === "groups" && q ? [{ id: "search", title: T("Résultats pour « {0} »", query), description: "",
+        fields: [].concat.apply([], data.sections.map(function (x) {
+          return x.fields.filter(function (f) {
+            return [f.key, f.label || "", f.description || ""].join(" ").toLowerCase().indexOf(q) >= 0;
+          });
+        })) }]
       : data.sections.filter(function (s) { return s.id === tab; }).slice(0, 1);
-    if (!shown.length) shown = data.sections.slice(0, 1);
+    if (!shown.length && !(props.extraTab && tab === props.extraTab.id)) shown = data.sections.slice(0, 1);
     var byKey = {};
     data.sections.forEach(function (s) { s.fields.forEach(function (f) { byKey[f.key] = f; }); });
 
@@ -1872,7 +1904,8 @@ function createWhooshMemoryUI(env) {
       api("/settings", "PUT", body)
         .then(function (r) {
           setMsg((r.saved.length || r.secrets.length) ? T("Enregistré.") + " " + r.note : T("Rien à enregistrer."));
-          props.onSaved(); return load();
+          if (props.onSaved) props.onSaved();
+          return load();
         })
         .catch(function (e) { setMsg(errText(e)); })
         .then(function () { setBusy(false); });
@@ -1913,6 +1946,40 @@ function createWhooshMemoryUI(env) {
 
     var profileLine = data.profile ? h("div", { className: "text-sm" },
       T("Profil : {0} — réglages et serveurs MCP de ce profil (agent sélectionné).", data.profile)) : null;
+    if (view === "groups") {
+      var current = shown[0];
+      return h("div", { className: "flex flex-wrap items-start gap-4" },
+        h("nav", { "aria-label": T("Groupes de réglages"), className: "flex flex-col gap-1 rounded-md border border-border p-2",
+          style: { flex: "1 1 220px", minWidth: 0 } },
+          h("input", { className: inputCls, value: query, placeholder: T("Chercher un réglage…"),
+            "aria-label": T("Chercher un réglage"), onChange: function (e) { setQuery(e.target.value); } }),
+          data.sections.map(function (x) {
+            return h(Btn, { key: x.id, active: !q && x.id === current.id,
+              onClick: function () { setTab(x.id); setQuery(""); setMsg(""); } },
+              x.title + " (" + x.fields.length + ")");
+          })),
+        h("div", { className: "flex flex-col gap-3 rounded-md border border-border p-4", style: { flex: "999 1 560px", minWidth: 0 } },
+          h("div", null, h("div", { className: "text-base font-semibold" }, current.title),
+            current.description ? h("div", { className: "text-sm text-muted-foreground" }, current.description) : null),
+          profileLine,
+          current.fields.length ? h("div", { className: "grid gap-4 md:grid-cols-2" }, fieldsOf(current))
+            : h("div", { className: "text-sm text-muted-foreground" }, T("Aucun réglage ne correspond.")),
+          actions));
+    }
+    if (view === "vision") {
+      var extra = props.extraTab;
+      var onExtra = extra && tab === extra.id;
+      return h("div", { className: "flex flex-col gap-3" },
+        h("div", { role: "tablist", "aria-label": T("Réglages de vision"), className: "flex flex-wrap gap-2 border-b border-border pb-2" },
+          data.sections.map(function (x) {
+            return h(Btn, { key: x.id, active: !onExtra && x.id === (shown[0] && shown[0].id),
+              onClick: function () { setTab(x.id); setMsg(""); } }, x.title);
+          }).concat(extra ? [h(Btn, { key: extra.id, active: onExtra, onClick: function () { setTab(extra.id); } }, extra.title)] : [])),
+        onExtra ? extra.render() : h("div", { className: "flex flex-col gap-3 rounded-md border border-border p-4" },
+          profileLine,
+          h("div", { className: "grid gap-4 md:grid-cols-2" }, fieldsOf(shown[0])),
+          actions));
+    }
     if (stacked) {
       return h("div", { className: "flex flex-col gap-6" },
         h("div", { className: "text-sm text-muted-foreground" }, HELP.settings),
@@ -2192,6 +2259,11 @@ function createWhooshMemoryUI(env) {
     var _x = useState({}), limits = _x[0], setLimits = _x[1];
     var _v = useState(""), previewed = _v[0], setPreviewed = _v[1];
     var formRef = useRef(null);
+    var _t = useState(_lastTab), tab = _t[0], setTabState = _t[1];
+    function setTab(id) { _lastTab = id; setTabState(id); }
+    var _o = useState(false), formOpen = _o[0], setFormOpen = _o[1];
+    var _q = useState(""), filter = _q[0], setFilter = _q[1];
+    var status = useStatus();
 
     var refresh = useCallback(function () {
       return api("/collections").then(setData).catch(function (e) { setError(errText(e)); });
@@ -2239,6 +2311,7 @@ function createWhooshMemoryUI(env) {
         private: !!c.private, limit: "",
         settings: Object.assign({}, VEILLE_DEFAULTS, c.settings || {})
       });
+      setFormOpen(true); setTab("overview");
       env.later(function () {
         if (formRef.current && formRef.current.scrollIntoView) {
           formRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -2247,67 +2320,229 @@ function createWhooshMemoryUI(env) {
     }
 
     var list = data ? data.collections : [];
-    return h("div", { className: "flex flex-col gap-4" },
-      h(IndexingPanel, null),
-      h(SharingPanel, { version: list.length }),
-      h(Card, null,
-        h(CardHeader, null, h("div", { className: "flex flex-wrap items-center justify-between gap-2" },
-          h(CardTitle, null, T("Collections whoosh-memory")),
-          env.openSettings ? h(Btn, { help: HELP.settings, onClick: env.openSettings }, T("Réglages…")) : null)),
-        h(CardContent, { className: "flex flex-col gap-3" },
-          data ? h("div", { className: "flex flex-wrap items-center text-xs text-muted-foreground" },
-            h(Help, { text: HELP.backend }), " " + T("Modèle de vision : {0}", data.vision_backend) +
-            (data.vision_backend === "none" ? " " + T("(à régler dans {0} pour décrire les photos)", T(env.settingsWhere)) : "") +
-            " · " + T("lot par défaut : {0} images", data.photos_batch_size)) : null,
-          message ? h("div", { className: "rounded bg-muted px-3 py-2 text-sm" }, message) : null,
-          error ? h("div", { className: "rounded border border-destructive px-3 py-2 text-sm text-destructive" }, error) : null,
-          !data ? h("div", { className: "text-sm" }, T("Chargement…")) :
-            list.length === 0 ? h("div", { className: "text-sm text-muted-foreground" }, T("Aucune collection pour l'instant.")) :
-              list.map(function (c) {
-                return h("div", { key: c.name, className: "flex flex-col gap-2 rounded-md border border-border p-3" },
-                  h("div", { className: "flex flex-wrap items-center gap-2" },
-                    h("strong", null, c.name),
-                    h(Badge, null, c.kind === "photos" ? T("photos") : c.kind === "veille" ? T("veille")
-                      : c.kind === "records" ? T("fiches") : T("fichiers")),
-                    c.private ? h(Badge, null, T("privée")) : null,
-                    h("span", { className: "text-xs text-muted-foreground" },
-                      T("{0} document(s)", c.documents) + " · " + scanText(c))),
-                  h("div", { className: "text-sm text-muted-foreground" }, c.description),
-                  h("div", { className: "font-mono text-xs text-muted-foreground" }, (c.sources || []).join(" · ")),
-                  c.kind === "veille" && c.top_topics ? h("div", { className: "text-xs" },
-                    T("Thèmes : {0}", Object.keys(c.top_topics).slice(0, 10).join(", "))) : null,
-                  c.fields && c.fields.length ? h("div", { className: "text-xs" },
-                    T("Champs : {0}", c.fields.map(function (x) { return x.name + " (" + T(typeLabel(x.type)) + ")"; }).join(", "))) : null,
-                  c.semantic_search ? h("div", { className: "text-xs text-muted-foreground" },
-                    T("Recherche par le sens : enregistrée, active quand whoosh-ng la proposera.")) : null,
-                  h("div", { className: "flex flex-wrap items-center gap-2" },
-                    c.kind === "photos" ? h("input", {
-                      className: inputCls + " w-28", type: "number", min: 0, placeholder: "lot", title: HELP.lot,
-                      value: limits[c.name] || "",
-                      onChange: function (e) { var n = Object.assign({}, limits); n[c.name] = e.target.value; setLimits(n); }
-                    }) : null,
-                    c.kind === "records" ? null : c.kind === "veille"
-                      ? h(Btn, { help: HELP.purge, disabled: c.running, onClick: function () { index(c, false); } }, T("Purger les anciennes"))
-                      : h(Btn, { help: HELP.index, disabled: c.running, onClick: function () { index(c, false); } }, T("Indexer")),
-                    c.kind !== "veille" && c.kind !== "records" ? h(Btn, { help: HELP.rebuild, disabled: c.running, onClick: function () { index(c, true); } }, T("Tout reconstruire")) : null,
-                    h(Btn, { help: HELP.preview, active: previewed === c.name,
-                      onClick: function () { setPreviewed(previewed === c.name ? "" : c.name); } }, T("Aperçu")),
-                    h(Btn, { help: HELP.edit, onClick: function () { edit(c); } }, T("Modifier")),
-                    h(Btn, { help: HELP.drop, onClick: function () { drop(c); } }, T("Supprimer"))),
-                  previewed === c.name ? h(CollectionPreview, { collection: c, onMessage: flash, onError: fail }) : null);
-              }))),
-      env.inlineSettings ? h(SettingsPanel, { onSaved: refresh }) : null,
-      h("div", { ref: formRef }, h(CollectionForm, {
-        // Remonté seulement quand on change de collection modifiée : une clé qui suit la
-        // saisie du nom remonterait le champ à chaque lettre (perte du focus).
-        key: form.mode === "edit" ? "edit:" + form.name : "create",
-        form: form, setForm: setForm,
-        veilleFields: data && data.veille_fields, types: types, templates: data && data.templates, templatesShared: !!(data && data.templates_shared),
-        onMessage: flash,
-        onDone: function (msg) { setForm(emptyForm(types)); flash(msg); },
-        onError: fail,
-        onCancel: function () { setForm(emptyForm(types)); }
-      })));
+    var st = status.data;
+    function count(v) { return v === null || v === undefined ? "—" : String(v); }
+    function openNew() {
+      setForm(emptyForm(types)); setFormOpen(true);
+      env.later(function () { if (formRef.current && formRef.current.scrollIntoView) formRef.current.scrollIntoView({ behavior: "smooth", block: "start" }); });
+    }
+    var tabs = [["overview", T("Vue d'ensemble")], ["memory", T("Mémoire")], ["sharing", T("Partage & journal")],
+      ["settings", T("Réglages")], ["vision", T("Vision")]];
+    var nav = h("div", { role: "tablist", "aria-label": T("Vues"), className: "flex flex-wrap gap-2 rounded-md border border-border p-1" },
+      tabs.map(function (t) {
+        return h(Btn, { key: t[0], role: "tab", "aria-selected": tab === t[0], active: tab === t[0],
+          onClick: function () { setTab(t[0]); } }, t[1]);
+      }));
+    var header = h("div", { className: "flex flex-wrap items-center justify-between gap-2" },
+      h("div", null, h("div", { className: "text-lg font-semibold" }, "Whoosh Memory"),
+        st && st.versions ? h("div", { className: "flex flex-wrap gap-2 text-xs text-muted-foreground" },
+          h("span", null, "whoosh-memory v" + (st.versions.plugin || "?")),
+          st.versions.whoosh_ng ? h("span", null, "· whoosh-ng " + st.versions.whoosh_ng) : null,
+          st.versions.restart_needed ? h("span", { className: "font-medium text-destructive", role: "alert" },
+            T("· v{0} installée : redémarre Hermes pour l'utiliser", st.versions.installed)) : null) : null),
+      st && st.vectors && st.vectors.enabled ? h("span", { className: "rounded-full border border-border px-3 py-1 text-xs " +
+        (st.vectors.error ? "text-destructive" : "text-muted-foreground"), title: HELP.vectors },
+        st.vectors.error ? T("Recherche par le sens indisponible : {0}", st.vectors.error)
+          : st.vectors.ready ? T("Recherche par le sens active ({0}, {1} souvenirs)", st.vectors.model, count(st.vectors.done))
+            : T("Recherche par le sens : calcul des vecteurs {0} / {1} ; recherche par mots en attendant", count(st.vectors.done), count(st.vectors.total)))
+        : null);
+    var banners = [
+      message ? h("div", { key: "m", className: "rounded bg-muted px-3 py-2 text-sm" }, message) : null,
+      error ? h("div", { key: "e", className: "rounded border border-destructive px-3 py-2 text-sm text-destructive" }, error) : null,
+      status.error ? h("div", { key: "s", className: "text-sm text-destructive" }, status.error) : null,
+      st && st.dependencies && st.dependencies.ok === false
+        ? h("div", { key: "d", className: "rounded-md border border-destructive p-3 text-sm text-destructive", role: "alert" },
+          h("div", { className: "font-medium" }, T("Dépendance manquante : whoosh-ng")), h("div", null, st.dependencies.message)) : null];
+
+    var content;
+    if (tab === "memory") content = h(MemoryTab, { status: status });
+    else if (tab === "sharing") {
+      content = h("div", { className: "flex flex-wrap items-start gap-4" },
+        h("div", { style: { flex: "1 1 420px", minWidth: 0 } }, h(SharingPanel, { version: list.length })),
+        h("div", { style: { flex: "2 1 520px", minWidth: 0 } }, h(AccessLogPanel, null)));
+    } else if (tab === "settings") content = h(SettingsPanel, { view: "groups", onSaved: refresh });
+    else if (tab === "vision") content = h(VisionTab, { collections: list, data: data, onSaved: refresh, onMessage: flash, onError: fail });
+    else content = overview();
+
+    function overview() {
+      var f = filter.trim().toLowerCase();
+      var shownList = list.filter(function (c) {
+        return !f || (c.name + " " + (c.description || "")).toLowerCase().indexOf(f) >= 0;
+      });
+      var docs = list.reduce(function (n, c) { return n + (c.documents || 0); }, 0);
+      var facts = st && st.facts;
+      var stats = [
+        [T("Mémoire"), st ? count(st.indexes.memory) : "…", T("souvenirs"), HELP.idx_memory],
+        [T("Faits"), facts && facts.enabled ? count(facts.active || 0) : "—",
+          facts && facts.enabled ? T("{0} remplacés · {1} à revoir", facts.superseded || 0, facts.to_review || 0) : T("extraction désactivée"), HELP.facts],
+        [T("Entités"), facts && facts.entities != null ? count(facts.entities) : "—",
+          facts && facts.entities != null ? T("{0} relation(s)", facts.relations || 0) : T("extraction désactivée"), null],
+        [T("Collections"), data ? String(list.length) : "…", T("{0} document(s)", docs), null],
+        [T("Skills"), st ? count(st.indexes.skills) : "…", T("documents"), HELP.idx_skills]];
+      var recent = st ? st.jobs.filter(function (j) {
+        return j.state !== "done" || Date.now() / 1000 - (j.updated_at || 0) < 86400;
+      }) : [];
+      var cards = shownList.map(function (c) {
+        return h("div", { key: c.name, className: "flex flex-col gap-2 rounded-md border border-border p-3" },
+          h("div", { className: "flex flex-wrap items-center gap-2" },
+            h("strong", null, c.name),
+            h(Badge, null, c.kind === "photos" ? T("photos") : c.kind === "veille" ? T("veille")
+              : c.kind === "records" ? T("fiches") : T("fichiers")),
+            c.private ? h(Badge, null, T("privée")) : null,
+            c.running ? h("span", { className: "text-xs font-medium" }, T("en cours")) : null),
+          h("div", { className: "text-sm text-muted-foreground" }, c.description),
+          h("div", { className: "text-xs text-muted-foreground" }, T("{0} document(s)", c.documents) + " · " + scanText(c)),
+          h("div", { className: "break-all font-mono text-xs text-muted-foreground" }, (c.sources || []).join(" · ")),
+          c.kind === "veille" && c.top_topics ? h("div", { className: "text-xs" },
+            T("Thèmes : {0}", Object.keys(c.top_topics).slice(0, 10).join(", "))) : null,
+          c.fields && c.fields.length ? h("div", { className: "text-xs" },
+            T("Champs : {0}", c.fields.map(function (x) { return x.name + " (" + T(typeLabel(x.type)) + ")"; }).join(", "))) : null,
+          c.semantic_search ? h("div", { className: "text-xs text-muted-foreground" },
+            T("Recherche par le sens : enregistrée, active quand whoosh-ng la proposera.")) : null,
+          h("div", { className: "flex flex-wrap items-center gap-2" },
+            c.kind === "photos" ? h("input", {
+              className: inputCls + " w-28", type: "number", min: 0, placeholder: "lot", title: HELP.lot,
+              value: limits[c.name] || "",
+              onChange: function (e) { var n = Object.assign({}, limits); n[c.name] = e.target.value; setLimits(n); }
+            }) : null,
+            c.kind === "records" ? null : c.kind === "veille"
+              ? h(Btn, { help: HELP.purge, disabled: c.running, onClick: function () { index(c, false); } }, T("Purger les anciennes"))
+              : h(Btn, { help: HELP.index, disabled: c.running, onClick: function () { index(c, false); } }, T("Indexer")),
+            c.kind !== "veille" && c.kind !== "records" ? h(Btn, { help: HELP.rebuild, disabled: c.running, onClick: function () { index(c, true); } }, T("Tout reconstruire")) : null,
+            h(Btn, { help: HELP.preview, active: previewed === c.name,
+              onClick: function () { setPreviewed(previewed === c.name ? "" : c.name); } }, T("Aperçu")),
+            h(Btn, { help: HELP.edit, onClick: function () { edit(c); } }, T("Modifier")),
+            h(Btn, { help: HELP.drop, onClick: function () { drop(c); } }, T("Supprimer"))));
+      });
+      var previewC = list.filter(function (c) { return c.name === previewed; })[0];
+      return h("div", { className: "flex flex-col gap-4" },
+        h("div", { className: "grid gap-2", style: { gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))" } },
+          stats.map(function (x) {
+            return h("div", { key: x[0], className: "rounded-md border border-border p-3", title: x[3] || undefined },
+              h("div", { className: "text-xs text-muted-foreground" }, x[0]),
+              h("div", { className: "text-2xl font-semibold" }, x[1]),
+              h("div", { className: "text-xs text-muted-foreground" }, x[2]));
+          })),
+        h("div", { className: "flex flex-wrap items-start gap-4" },
+          h("div", { className: "flex flex-col gap-3", style: { flex: "999 1 620px", minWidth: 0 } },
+            h("div", { className: "flex flex-wrap items-center justify-between gap-2" },
+              h("div", { className: "text-base font-semibold" }, T("Collections") + (data ? " · " + list.length : "")),
+              h("div", { className: "flex flex-wrap items-center gap-2" },
+                list.length > 3 ? h("input", { className: inputCls + " w-44", value: filter, placeholder: T("Filtrer…"),
+                  "aria-label": T("Filtrer les collections"), onChange: function (e) { setFilter(e.target.value); } }) : null,
+                h(Btn, { onClick: openNew, active: formOpen && form.mode === "create" }, T("+ Nouvelle collection")))),
+            formOpen ? h("div", { ref: formRef, className: "flex flex-col gap-2" },
+              h(CollectionForm, {
+                // Remonté seulement quand on change de collection modifiée : une clé qui suit la
+                // saisie du nom remonterait le champ à chaque lettre (perte du focus).
+                key: form.mode === "edit" ? "edit:" + form.name : "create",
+                form: form, setForm: setForm,
+                veilleFields: data && data.veille_fields, types: types, templates: data && data.templates, templatesShared: !!(data && data.templates_shared),
+                onMessage: flash,
+                onDone: function (msg) { setForm(emptyForm(types)); setFormOpen(false); flash(msg); },
+                onError: fail,
+                onCancel: function () { setForm(emptyForm(types)); setFormOpen(false); }
+              })) : null,
+            !data ? h("div", { className: "text-sm" }, T("Chargement…"))
+              : !list.length ? h("div", { className: "text-sm text-muted-foreground" }, T("Aucune collection pour l'instant."))
+              : h("div", { className: "grid gap-3", style: { gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" } }, cards),
+            previewC ? h("div", { className: "flex flex-col gap-2 rounded-md border border-border p-3" },
+              h("div", { className: "flex items-center justify-between gap-2" },
+                h("div", { className: "font-medium" }, T("Aperçu de {0}", previewC.name)),
+                h(Btn, { onClick: function () { setPreviewed(""); } }, T("Fermer"))),
+              h(CollectionPreview, { collection: previewC, onMessage: flash, onError: fail })) : null),
+          h("div", { className: "flex flex-col gap-3", style: { flex: "1 1 300px", minWidth: 0 } },
+            h(IndexSummary, { status: status }),
+            h("div", { className: "flex flex-col gap-2 rounded-md border border-border p-3" },
+              h("div", { className: "font-medium" }, T("Activité récente")),
+              recent.length ? recent.map(function (j) { return h(ProgressRow, { key: j.job, job: j }); })
+                : h("div", { className: "text-xs text-muted-foreground" }, T("Aucune indexation récente."))),
+            st && st.codemode ? h(CodemodeLine, { status: st.codemode, onChange: status.load }) : null)));
+    }
+
+    return h("div", { className: "flex flex-col gap-4" }, header, nav, banners, content);
+  }
+
+  var _lastTab = "overview";  // onglet gardé quand on change d'agent (la page est remontée)
+
+  // Index internes : nombre de documents, vecteurs, faits, skills (colonne de la vue d'ensemble).
+  function IndexSummary(props) {
+    var st = props.status.data, load = props.status.load;
+    var _k = useState(""), skillsMsg = _k[0], setSkillsMsg = _k[1];
+    function count(v) { return v === null || v === undefined ? "—" : String(v); }
+    function indexSkills(full) {
+      setSkillsMsg("");
+      api("/skills/index", "POST", { full: !!full })
+        .then(function (r) { setSkillsMsg(r.running ? T("Un passage est déjà en cours.") : ""); load(); })
+        .catch(function (e) { setSkillsMsg(errText(e)); });
+    }
+    if (!st) return h("div", { className: "rounded-md border border-border p-3 text-sm" }, T("Chargement…"));
+    function docs(v) { return v === null || v === undefined ? "—" : T("{0} documents", v); }
+    var rows = [[T("Mémoire"), docs(st.indexes.memory), HELP.idx_memory],
+      [T("Skills"), docs(st.indexes.skills), HELP.idx_skills],
+      [T("Veille"), docs(st.indexes.veille), HELP.idx_veille]];
+    if (st.vectors && st.vectors.enabled) {
+      rows.push([T("Vecteurs"), st.vectors.error ? T("indisponibles") : (st.vectors.model || "") + " · " + count(st.vectors.done) + " / " + count(st.vectors.total), HELP.vectors]);
+    }
+    if (st.facts && st.facts.last_consolidation) {
+      rows.push([T("Dernière consolidation"), new Date(st.facts.last_consolidation * 1000).toLocaleString(), HELP.facts]);
+    }
+    var ix = st.memory && st.memory.index;
+    if (ix && ix.disk_bytes !== undefined) rows.push([T("Taille de l'index"), fmtBytes(ix.disk_bytes), null]);
+    return h("div", { className: "flex flex-col gap-2 rounded-md border border-border p-3" },
+      h("div", { className: "flex items-center font-medium" }, T("Index internes"), h(Help, { text: HELP.indexing })),
+      rows.map(function (r) {
+        return h("div", { key: r[0], className: "flex justify-between gap-2 border-b border-border py-1 text-sm", title: r[2] || undefined },
+          h("span", null, r[0]), h("span", { className: "text-muted-foreground" }, r[1]));
+      }),
+      h("div", { className: "flex flex-wrap gap-2" },
+        h(Btn, { help: HELP.skills_update, onClick: function () { indexSkills(false); } }, T("Mettre à jour les skills")),
+        h(Btn, { help: HELP.skills_rebuild, onClick: function () { indexSkills(true); } }, T("Reconstruire"))),
+      skillsMsg ? h("div", { className: "text-xs text-muted-foreground" }, skillsMsg) : null);
+  }
+
+  // Onglet Mémoire : un panneau à la fois.
+  function MemoryTab(props) {
+    var st = props.status.data;
+    var _p = useState("explorer"), pane = _p[0], setPane = _p[1];
+    var panes = [["explorer", T("Explorateur")], ["graph", T("Graphe")], ["sessions", T("Conversations")],
+      ["recall", T("Tester le rappel")], ["notes", T("Notes de travail")], ["hermes", T("Mémoire de Hermes")]];
+    var body = pane === "graph" ? h(MemoryGraph, null) : pane === "sessions" ? h(SessionsPanel, null)
+      : pane === "recall" ? h(RecallTest, null) : pane === "notes" ? h(WorkNotesPanel, null)
+      : pane === "hermes" ? (st && st.memory ? h(MemoryDetail, { detail: st.memory, onChange: props.status.load }) : T("Chargement…"))
+      : h(MemoryExplorer, null);
+    return h("div", { className: "flex flex-col gap-3" },
+      h("div", { className: "flex flex-wrap gap-2" }, panes.map(function (x) {
+        return h(Btn, { key: x[0], active: pane === x[0], onClick: function () { setPane(x[0]); } }, x[1]);
+      })),
+      body);
+  }
+
+  // Onglet Vision : état du modèle, réglages en sous-onglets, test sur une image.
+  function VisionTab(props) {
+    var data = props.data;
+    var photos = (props.collections || []).filter(function (c) { return c.kind === "photos"; });
+    var _c = useState(""), chosen = _c[0], setChosen = _c[1];
+    var _r = useState(null), request = _r[0], setRequest = _r[1];
+    var coll = photos.filter(function (c) { return c.name === chosen; })[0] || photos[0];
+    var backendLabel = { none: T("aucun"), hermes: T("vision de Hermes"), mcp: T("serveur MCP"), openai: T("API compatible OpenAI") };
+    var extra = { id: "test", title: T("Tester"), render: function () {
+      if (!coll) return h("div", { className: "rounded-md border border-border p-4 text-sm text-muted-foreground" },
+        T("Crée d'abord une collection de photos : le test utilise sa consigne et ses champs."));
+      return h("div", { className: "flex flex-col gap-2 rounded-md border border-border p-4" },
+        h(Field, { label: T("Collection de photos"), help: HELP.describe_test },
+          h("select", { className: inputCls, value: coll.name, onChange: function (e) { setChosen(e.target.value); } },
+            photos.map(function (c) { return h("option", { key: c.name, value: c.name }, c.name); }))),
+        h(DescribeTest, { key: coll.name, data: coll, onError: props.onError }));
+    } };
+    return h("div", { className: "flex flex-col gap-3" },
+      data ? h("div", { className: "flex flex-wrap items-center justify-between gap-2 rounded-md border border-border p-3" },
+        h("div", null,
+          h("div", { className: "font-medium" }, T("Modèle de vision : {0}", backendLabel[data.vision_backend] || data.vision_backend)),
+          h("div", { className: "text-xs text-muted-foreground" },
+            T("lot par défaut : {0} images", data.photos_batch_size) + " · " + T("{0} collection(s) de photos", photos.length))),
+        h(Btn, { onClick: function () { setRequest({ id: "test", n: Date.now() }); } }, T("Tester sur une image"))) : null,
+      h(SettingsPanel, { view: "vision", onSaved: props.onSaved, extraTab: extra, requestTab: request }));
   }
 
   // -- agent (profil Hermes) dont la page montre les données ---------------------

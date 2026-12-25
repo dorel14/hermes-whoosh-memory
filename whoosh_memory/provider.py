@@ -169,6 +169,52 @@ TAB_SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 )
 
 
+# Onglets Réglages et Vision de la page : chaque réglage dans un groupe (ordre d'affichage).
+# ``(id, titre, description, clés)`` ; une clé absente de toutes les listes va dans « content ».
+SETTING_GROUPS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+    ("recall", "Rappel automatique", "Ce qui est injecté avant chaque tour.", (
+        "prefetch_top_k", "prefetch_max_chars", "prefetch_min_coverage", "prefetch_min_similarity",
+        "recall_mode", "recall_weights", "recall_dates", "recall_indicator", "user_profile",
+        "user_profile_max_chars", "query_rewrite", "query_rewrite_min_chars", "prefetch_bot_turns",
+        "prefetch_current_session", "pre_compress_hints")),
+    ("search", "Recherche", "Mots, sens, synonymes et classement.", (
+        "embedding_provider", "embedding_model", "query_expansion", "query_variations",
+        "rerank_model", "rerank_candidates", "rerank_in_recall", "recency_boost",
+        "recency_half_life_days", "memory_archive_weight")),
+    ("facts", "Faits et entités",
+     "Extraction en fin de conversation par le modèle auxiliaire de Hermes.", (
+         "facts_extraction", "entities_extraction", "facts_consolidation",
+         "consolidation_min_new_facts", "reflect_tool")),
+    ("content", "Contenu indexé", "Ce qui entre dans la mémoire.", (
+        "index_sessions", "builtin_memory_sync", "memory_archive", "index_actions",
+        "index_delegations", "work_notes", "work_notes_per_turn", "media_memory",
+        "media_video_tool", "memory_retention_days", "skills_index", "skills_max_file_kb",
+        "skills_project_dirs")),
+    ("collections", "Collections", "Limites et options des collections.", (
+        "collection_summaries", "collection_summaries_per_run", "collections_allowed_roots",
+        "collections_manager_contexts", "collections_max_file_mb", "collections_max_files",
+        "collections_prefetch_max_chars", "templates_shared")),
+    ("privacy", "Confidentialité et accès", "Qui voit quoi.", (
+        "recall_scope", "admin_user_ids", "admin_platforms", "redact_secrets", "access_log")),
+    ("tools", "Outils et intégrations", "Ce que l'agent reçoit.", (
+        "tools_profile", "diagnostic_tools", "codemode_integration")),
+)
+
+VISION_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("provider", "Fournisseur", (
+        "vision_backend", "vision_mcp_server", "vision_mcp_url", "vision_mcp_transport",
+        "vision_openai_base_url", "vision_openai_model", "vision_openai_json_mode",
+        "vision_timeout")),
+    ("auth", "Authentification", (
+        "vision_auth", "vision_auth_header", "vision_auth_username", "vision_token")),
+    ("mcp", "Outil MCP", (
+        "vision_mcp_tool", "vision_mcp_image_arg", "vision_mcp_image_mode", "vision_mcp_prompt_arg",
+        "vision_mcp_schema_arg", "vision_mcp_prompt", "vision_mcp_extra_args",
+        "vision_mcp_path_map", "vision_mcp_url_base")),
+    ("photos", "Photos et vidéos", ("photos_",)),
+)
+
+
 def _is_tab_key(key: str) -> bool:
     return any(key.startswith(prefixes) for _id, _title, prefixes in TAB_SECTIONS)
 
@@ -3340,16 +3386,52 @@ class WhooshMemoryProvider(MemoryProvider):
                                  "fields": chosen})
         return sections
 
+    def grouped_settings_schema(self, lang: str = "fr") -> list[dict[str, Any]]:
+        """Tous les réglages, rangés pour les onglets Réglages et Vision de la page :
+        ``[{id, area, title, description, fields}]``, ``area`` valant ``settings`` ou
+        ``vision``. Libellés en ``lang`` (fr, sinon anglais)."""
+        from . import i18n
+
+        fields = i18n.localize_fields(self._all_settings(), lang)
+        by_key = {f["key"]: f for f in fields}
+        placed: set[str] = set()
+        out: list[dict[str, Any]] = []
+
+        def take(keys: tuple[str, ...]) -> list[dict[str, Any]]:
+            chosen = []
+            for key in keys:
+                matches = ([f for f in fields if f["key"].startswith(key)] if key.endswith("_")
+                           else [by_key[key]] if key in by_key else [])
+                for f in matches:
+                    if f["key"] not in placed:
+                        placed.add(f["key"])
+                        chosen.append(f)
+            return chosen
+
+        for group_id, title, keys in VISION_GROUPS:
+            out.append({"id": "vision-" + group_id, "area": "vision", "title": i18n.tr(title, lang),
+                        "description": "", "fields": take(keys)})
+        for group_id, title, text, keys in SETTING_GROUPS:
+            out.append({"id": group_id, "area": "settings", "title": i18n.tr(title, lang),
+                        "description": i18n.tr(text, lang), "fields": take(keys)})
+        rest = [f for f in fields if f["key"] not in placed]
+        if rest:
+            content = next(g for g in out if g["id"] == "content")
+            content["fields"].extend(rest)
+        return [g for g in out if g["fields"]]
+
     def _all_settings(self) -> list[dict[str, Any]]:
         return [
             {
                 "key": "index_sessions",
+                "label": "Indexer les conversations",
                 "description": "Indexer chaque tour de conversation.",
                 "type": "boolean",
                 "default": True,
             },
             {
                 "key": "builtin_memory_sync",
+                "label": "Synchroniser MEMORY.md et USER.md",
                 "description": "Au démarrage, indexer les entrées de MEMORY.md et USER.md "
                 "absentes de l'index (écrites avant le plugin ou à la main).",
                 "type": "boolean",
@@ -3357,6 +3439,7 @@ class WhooshMemoryProvider(MemoryProvider):
             },
             {
                 "key": "memory_archive",
+                "label": "Archiver les entrées retirées",
                 "description": "Garder dans l'index, comme archive, les entrées retirées de "
                 "MEMORY.md et USER.md (condensation, remplacement) au lieu de les effacer.",
                 "type": "boolean",
@@ -3364,6 +3447,7 @@ class WhooshMemoryProvider(MemoryProvider):
             },
             {
                 "key": "memory_archive_weight",
+                "label": "Poids des archives au rappel",
                 "description": "Poids des entrées archivées au rappel automatique "
                 "(1 : comme les autres souvenirs).",
                 "type": "number",
@@ -3371,6 +3455,7 @@ class WhooshMemoryProvider(MemoryProvider):
             },
             {
                 "key": "prefetch_top_k",
+                "label": "Souvenirs injectés au plus",
                 "description": "Nombre de souvenirs injectés avant chaque tour.",
                 "type": "integer",
                 "default": 3,
@@ -3391,6 +3476,7 @@ class WhooshMemoryProvider(MemoryProvider):
             },
             {
                 "key": "prefetch_max_chars",
+                "label": "Taille max du rappel (caractères)",
                 "description": "Budget de caractères du contexte injecté.",
                 "type": "integer",
                 "default": 3000,
@@ -3786,6 +3872,7 @@ class WhooshMemoryProvider(MemoryProvider):
             },
             {
                 "key": "tools_profile",
+                "label": "Profil d'outils",
                 "description": "compact : descriptions courtes et outils selon le contexte "
                 "(≈ 45 % de tokens en moins à chaque tour) ; full : tout, descriptions longues.",
                 "type": "string",
@@ -3794,6 +3881,7 @@ class WhooshMemoryProvider(MemoryProvider):
             },
             {
                 "key": "diagnostic_tools",
+                "label": "Outils de diagnostic",
                 "description": "Outils de diagnostic (test vision, liste MCP, réindexation) : "
                 "auto = sessions locales seulement ; always ; never.",
                 "type": "string",
@@ -3802,6 +3890,7 @@ class WhooshMemoryProvider(MemoryProvider):
             },
             {
                 "key": "codemode_integration",
+                "label": "Intégration codemode",
                 "description": "auto : si le plugin codemode est activé, les outils de recherche "
                 "whoosh-memory lui sont ajoutés (extra_tools) ; off : ne rien toucher.",
                 "type": "string",
@@ -3810,12 +3899,14 @@ class WhooshMemoryProvider(MemoryProvider):
             },
             {
                 "key": "skills_index",
+                "label": "Indexer les skills",
                 "description": "Indexer le contenu des skills (outil whoosh_skill_search).",
                 "type": "boolean",
                 "default": True,
             },
             {
                 "key": "skills_max_file_kb",
+                "label": "Taille max d'un fichier de skill (Ko)",
                 "description": "Taille maximale d'un fichier annexe de skill indexé (Ko).",
                 "type": "integer",
                 "default": 256,
@@ -3824,6 +3915,7 @@ class WhooshMemoryProvider(MemoryProvider):
             },
             {
                 "key": "recall_scope",
+                "label": "Portée du rappel",
                 "description": (
                     "auto : en groupe, seuls les souvenirs de ce groupe ; en privé, un "
                     "non-admin ne voit que les siens. all : aucune restriction."
@@ -3833,6 +3925,7 @@ class WhooshMemoryProvider(MemoryProvider):
             },
             {
                 "key": "admin_user_ids",
+                "label": "Utilisateurs admin",
                 "description": "ID des utilisateurs admin (ex. ID Telegram), séparés par , ",
                 "default": "",
             },

@@ -564,7 +564,20 @@ seule source (`ui/core.js`, `python scripts/build_ui.py`) et servies par le mêm
 | Webapp et Hermes Desktop | `desktop/plugin.js` (Desktop Plugin SDK) | bouton **Whoosh Memory** dans la barre latérale (page `/whoosh-memory`) ; réglages dans **Paramètres › Plugins › Whoosh Memory** |
 | Ancien dashboard | `dashboard/dist/index.js` | entrée **Whoosh Memory** de la section « Plugins » du menu, réglages en bas de l'onglet |
 
-Contenu de la page :
+La page est rangée en cinq onglets, toujours visibles en haut :
+
+| Onglet | Contenu |
+|---|---|
+| **Vue d'ensemble** (par défaut) | chiffres (souvenirs, faits, entités, collections, skills) ; les collections en cartes, avec filtre, « + Nouvelle collection » (le formulaire s'ouvre au-dessus des cartes) et l'aperçu ; à droite les index internes (mémoire, skills, veille, vecteurs, dernière consolidation, taille) et l'activité récente |
+| **Mémoire** | explorateur, graphe, conversations, test du rappel, notes de travail, mémoire de Hermes (MEMORY.md / USER.md), un panneau à la fois |
+| **Partage & journal** | grille « quoi × à qui » et journal des accès |
+| **Réglages** | tous les réglages généraux en 7 groupes (rappel automatique, recherche, faits et entités, contenu indexé, collections, confidentialité et accès, outils et intégrations), avec une recherche ; les réglages oui / non sont des interrupteurs (dont `recall_indicator`, groupe Rappel) |
+| **Vision** | état du modèle de vision, réglages en sous-onglets (fournisseur, authentification, outil MCP, photos et vidéos) et **Tester** sur une image d'une collection de photos |
+
+Les réglages restent aussi déclarés à Hermes (`get_config_schema`) : `hermes memory setup` et la
+page de réglages de Hermes les montrent toujours, avec le même fichier `config.json` derrière.
+
+Détail :
 
 - **Indexations** : nombre de documents des index mémoire, skills et veille, et une barre d'avancement
   par tâche en cours (index des skills, scan d'une collection, description de photos), avec l'élément en

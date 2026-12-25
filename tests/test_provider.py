@@ -693,3 +693,15 @@ def test_prefetch_skips_memories_sharing_a_single_common_word(provider):
     assert _call(provider, "whoosh_search", query=off_topic)["results"]
     provider._config["prefetch_min_coverage"] = 0
     assert provider.prefetch(off_topic, **later)
+
+
+def test_every_setting_is_in_exactly_one_group(plugin):
+    p = plugin.WhooshMemoryProvider()
+    groups = p.grouped_settings_schema("fr")
+    keys = [f["key"] for g in groups for f in g["fields"]]
+    assert sorted(keys) == sorted(f["key"] for f in p._all_settings())
+    assert len(keys) == len(set(keys))
+    by_area = {g["area"] for g in groups}
+    assert by_area == {"settings", "vision"}
+    vision = [f["key"] for g in groups if g["area"] == "vision" for f in g["fields"]]
+    assert all(k.startswith(("vision_", "photos_")) for k in vision)
