@@ -25,10 +25,12 @@ conversations", `whoosh_entities` needs "Entities and relations", and `whoosh_re
 
 ## Current value and history: `whoosh_facts`
 
-- `whoosh_facts(action="list", subject="whoosh-ng")` lists the active facts. Without `subject`, it
-  lists the most recent ones.
-- `whoosh_facts(action="history", id="fact:…")` shows how a value changed (dates, replaced
-  values). Use it for "what was it before?" or "since when?".
+- `whoosh_facts(action="list", query="whoosh-ng")` lists the active facts whose text, subject or
+  attribute contain those words. Without `query`, it lists the most recent ones.
+- `whoosh_facts(action="history", id="fact:…")` (or `subject` and `attribute`) shows how a value
+  changed (dates, replaced values). Use it for "what was it before?" or "since when?".
+- `whoosh_facts(action="at", subject="user", date="2026-03-01")` gives what was true on that day,
+  one value per attribute (`attribute` to narrow it). Use it for "where did I live in March?".
 - `whoosh_facts(action="retract", id="fact:…")` removes a **wrong** fact, when the user says so.
   The fact stays out of the recall; its source turns are not deleted (use `whoosh_forget` for that).
 - A fact marked "(supposé)" was inferred, not stated: say so if you rely on it.

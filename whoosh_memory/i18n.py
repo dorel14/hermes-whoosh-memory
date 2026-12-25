@@ -103,6 +103,12 @@ EN: dict[str, str] = {
     # -- réglages : sections ---------------------------------------------------------------
     "Modèle de vision (photos)": "Vision model (photos)",
     "Collections": "Collections",
+    "Consolider dès N faits nouveaux": "Consolidate after N new facts",
+    "La consolidation des faits passe une fois par jour ; elle passe aussi plus tôt quand au "
+    "moins ce nombre de faits a été ajouté ou modifié depuis la dernière (au plus une fois par "
+    "heure). 0 = seulement une fois par jour.":
+        "Fact consolidation runs once a day; it also runs earlier when at least this many facts "
+        "were added or changed since the last run (at most once an hour). 0 = once a day only.",
     "Mémoire visuelle (médias reçus)": "Visual memory (received media)",
     "Photos, GIF et vidéos qu'un utilisateur envoie à l'agent. Hermes les efface de son cache au "
     "bout de 24 h. auto : chaque média reçu est copié, décrit par le modèle de vision et gardé "

@@ -189,11 +189,16 @@ def consolidate(store: FactStore, *, llm: Optional[Callable[[str, str], tuple[An
     return report
 
 
-def due(store: FactStore, interval_hours: float, *, now: Optional[int] = None) -> bool:
-    if interval_hours <= 0:
-        return False
+def due(store: FactStore, interval_hours: float, *, now: Optional[int] = None,
+        min_new: int = 0) -> bool:
+    """Passage dû : délai écoulé depuis le dernier, ou au moins ``min_new`` faits nouveaux ou
+    modifiés depuis (façon « dreaming » de Honcho : seuil de conclusions), mais jamais deux
+    passages à moins d'une heure."""
     last = int(store.get_state("last_consolidation", "0") or 0)
-    return int(now or time.time()) - last >= interval_hours * 3600
+    elapsed = int(now or time.time()) - last
+    if interval_hours > 0 and elapsed >= interval_hours * 3600:
+        return True
+    return bool(min_new > 0 and elapsed >= 3600 and store.changed_since(last) >= min_new)
 
 
 def summary_document(summary: dict[str, Any]) -> dict[str, Any]:

@@ -690,6 +690,11 @@ class WhooshMemoryProvider(MemoryProvider):
                            meta=doc["meta"])
             self._index_entities(refreshed=result.get("entities", []))
         self._schedule_vectors()
+        if result.get("added") or result.get("replaced"):
+            try:  # assez de faits nouveaux : consolidation sans attendre le délai
+                self._maybe_consolidate()
+            except Exception as exc:
+                logger.debug("whoosh-memory: consolidation reportée : %s", exc)
         return result
 
     def _facts_catch_up(self, limit: int = 5) -> None:
@@ -722,10 +727,21 @@ class WhooshMemoryProvider(MemoryProvider):
             out["sources"] = out.get("sources", [])[:5]
             return out
 
+        subject, attribute = str(args.get("subject") or ""), str(args.get("attribute") or "")
+        if action in ("history", "at") and args.get("id") and not subject:
+            known = store.get(str(args["id"]))  # l'id d'un fait donne son sujet et son attribut
+            if known is not None and self._visible(known["meta"]):
+                subject, attribute = known["subject"], attribute or known["attribute"]
+        if action == "at":
+            day = str(args.get("date") or "")[:10]
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) or not subject:
+                return {"error": "date (AAAA-MM-JJ) et subject (ou id) sont obligatoires"}
+            rows = [f for f in facts.values_at(store, subject, day, attribute=attribute or None)
+                    if self._visible(f["meta"])]
+            return {"date": day, "facts": [public(f) for f in rows]}
         if action == "history":
-            subject, attribute = str(args.get("subject") or ""), str(args.get("attribute") or "")
             if not subject or not attribute:
-                return {"error": "subject et attribute sont obligatoires"}
+                return {"error": "subject et attribute (ou id) sont obligatoires"}
             rows = [f for f in store.history(subject, attribute) if self._visible(f["meta"])]
             return {"facts": [public(f) for f in rows]}
         if action == "retract":
@@ -823,7 +839,8 @@ class WhooshMemoryProvider(MemoryProvider):
         if store is None:
             return None
         interval = float(self._config.get("consolidation_interval_hours", 24) or 0)
-        if not force and not consolidation.due(store, interval):
+        min_new = int(self._config.get("consolidation_min_new_facts", 30) or 0)
+        if not force and not consolidation.due(store, interval, min_new=min_new):
             return None
         report = consolidation.consolidate(
             store, llm=self._consolidation_llm,
@@ -1893,15 +1910,21 @@ class WhooshMemoryProvider(MemoryProvider):
                     "Facts learned from past conversations (preferences, decisions, "
                     "commitments), each with its source turns and dates. list: current facts; "
                     "history: every value an attribute had, newest first (e.g. what the user "
-                    "used before); retract: mark a fact as wrong."
+                    "used before); at: what was true on a given date; retract: mark a fact as "
+                    "wrong."
                 ),
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "action": {"type": "string", "enum": ["list", "history", "retract"]},
-                        "subject": {"type": "string", "description": "history: e.g. user"},
-                        "attribute": {"type": "string", "description": "history"},
-                        "id": {"type": "string", "description": "retract: fact id"},
+                        "action": {"type": "string",
+                                   "enum": ["list", "history", "at", "retract"]},
+                        "subject": {"type": "string", "description": "history, at: e.g. user"},
+                        "attribute": {"type": "string",
+                                      "description": "history; at: optional (all if empty)"},
+                        "id": {"type": "string",
+                               "description": "retract: fact id; history, at: instead of "
+                                              "subject and attribute"},
+                        "date": {"type": "string", "description": "at: YYYY-MM-DD"},
                         "query": {"type": "string", "description": "list: filter words"},
                     },
                     "required": ["action"],
@@ -3320,6 +3343,17 @@ class WhooshMemoryProvider(MemoryProvider):
                 "description.",
                 "type": "string",
                 "default": "",
+            },
+            {
+                "key": "consolidation_min_new_facts",
+                "label": "Consolider dès N faits nouveaux",
+                "description": "La consolidation des faits passe une fois par jour ; elle passe "
+                "aussi plus tôt quand au moins ce nombre de faits a été ajouté ou modifié depuis "
+                "la dernière (au plus une fois par heure). 0 = seulement une fois par jour.",
+                "type": "integer",
+                "default": 30,
+                "minimum": 0,
+                "maximum": 1000,
             },
             {
                 "key": "index_actions",

@@ -226,3 +226,55 @@ def test_prefetch_does_not_repeat_the_source_turns_of_a_fact(make):
     p._flush()
     context = p.prefetch("Rust nouveaux projets ?", session_id="autre")
     assert "Fait" in context and "noté" not in context
+
+
+def test_values_at_a_date_and_threshold_consolidation(tmp_path):
+    import time as _t
+
+    from whoosh_memory import consolidation
+    from whoosh_memory.facts import FactStore, values_at
+
+    store = FactStore(tmp_path / "f.db")
+    meta = {"author_id": "42"}
+    store.upsert({"text": "David habite à Caen.", "kind": "fact", "subject": "user",
+                  "attribute": "ville", "certainty": "stated", "valid_from": "2025-01-10"},
+                 sources=["t1"], meta=meta)
+    store.upsert({"text": "David habite à Vire.", "kind": "fact", "subject": "user",
+                  "attribute": "ville", "certainty": "stated", "valid_from": "2026-06-01"},
+                 sources=["t2"], meta=meta)
+    assert [f["text"] for f in values_at(store, "user", "2026-03-01")] == ["David habite à Caen."]
+    assert [f["text"] for f in values_at(store, "user", "2026-07-01")] == ["David habite à Vire."]
+    assert values_at(store, "user", "2024-01-01") == []
+    now = int(_t.time())
+    store.set_state("last_consolidation", str(now - 7200))
+    assert not consolidation.due(store, 24, now=now, min_new=3)
+    assert consolidation.due(store, 24, now=now, min_new=2)
+    store.set_state("last_consolidation", str(now - 60))
+    assert not consolidation.due(store, 24, now=now, min_new=1)  # pas deux passages par heure
+
+
+def test_facts_tool_at_and_history_by_id(tmp_path, plugin):
+    import json as _j
+
+    (tmp_path / "whoosh-memory").mkdir()
+    (tmp_path / "whoosh-memory" / "config.json").write_text(_j.dumps({"facts_extraction": True}))
+    p = plugin.WhooshMemoryProvider()
+    p.initialize("s", hermes_home=str(tmp_path), platform="cli")
+    try:
+        meta = p._meta()
+        old = p._facts.upsert({"text": "Le NAS est un DS218.", "kind": "fact", "subject": "nas",
+                               "attribute": "modèle", "certainty": "stated",
+                               "valid_from": "2025-02-01"}, sources=["t1"], meta=meta)["fact"]
+        p._facts.upsert({"text": "Le NAS est un DS920.", "kind": "fact", "subject": "nas",
+                         "attribute": "modèle", "certainty": "stated",
+                         "valid_from": "2026-05-01"}, sources=["t2"], meta=meta)
+
+        def call(**a):
+            return _j.loads(p.handle_tool_call("whoosh_facts", a))
+
+        assert call(action="at", subject="nas", date="2025-12-25")["facts"][0]["text"] == \
+            "Le NAS est un DS218."
+        assert len(call(action="history", id=old["id"])["facts"]) == 2
+        assert "error" in call(action="at", subject="nas", date="hier")
+    finally:
+        p.shutdown()

@@ -131,6 +131,37 @@ CREATE TABLE IF NOT EXISTS sessions (
 """
 
 
+def values_at(store: "FactStore", subject: str, day: str, *,
+              attribute: Optional[str] = None) -> list[dict[str, Any]]:
+    """Valeurs vraies le ``day`` (AAAA-MM-JJ) pour un sujet : une par attribut, la plus récente
+    commencée ce jour-là ou avant et pas encore remplacée. Début : ``valid_from``, sinon la date
+    d'enregistrement ; fin : ``valid_to``, sinon la date du remplacement. Faits retirés exclus."""
+    def as_day(ts: Any) -> str:
+        return time.strftime("%Y-%m-%d", time.gmtime(int(ts))) if ts else ""
+
+    best: dict[str, dict[str, Any]] = {}
+    with store._lock, store._connect() as db:
+        query = "SELECT * FROM facts WHERE subject = ? AND status != 'retracted'"
+        params: list[Any] = [_norm(subject)]
+        if attribute:
+            query += " AND attribute = ?"
+            params.append(_norm(attribute))
+        rows = [store._row(r) for r in db.execute(query, params).fetchall()]
+    for fact in rows:
+        start = fact.get("valid_from") or as_day(fact.get("recorded_at"))
+        end = fact.get("valid_to") or (as_day(fact.get("updated_at"))
+                                       if fact["status"] == "superseded" else "")
+        if start and start > day:
+            continue
+        if end and end <= day:
+            continue
+        key = fact["attribute"]
+        if key not in best or start > (best[key].get("valid_from")
+                                       or as_day(best[key].get("recorded_at"))):
+            best[key] = fact
+    return sorted(best.values(), key=lambda f: f["attribute"])
+
+
 def register_aux_task(ctx: Any) -> bool:
     """Déclare la tâche auxiliaire (``auxiliary.whoosh_memory_facts`` dans config.yaml)."""
     try:
@@ -347,6 +378,12 @@ class FactStore:
             rows = db.execute("SELECT * FROM summaries ORDER BY updated_at DESC").fetchall()
         return [{**dict(r), "sources": json.loads(r["sources"]), "meta": json.loads(r["meta"])}
                 for r in rows]
+
+    def changed_since(self, ts: int) -> int:
+        """Faits créés ou modifiés depuis ``ts``."""
+        with self._lock, self._connect() as db:
+            return int(db.execute("SELECT COUNT(*) FROM facts WHERE updated_at > ?",
+                                  (int(ts),)).fetchone()[0])
 
     def put_summary(self, summary_id: str, subject: str, text: str, sources: list[str],
                     meta: dict[str, Any]) -> None:

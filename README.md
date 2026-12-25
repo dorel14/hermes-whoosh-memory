@@ -718,10 +718,22 @@ préférences, décisions, engagements, faits sur les projets et les personnes.
   `auxiliary.whoosh_memory_facts` de config.yaml. Les faits sont rangés dans
   `$HERMES_HOME/whoosh-memory/facts.db` (SQLite).
 
+### Ce qui était vrai à une date
+
+`whoosh_facts(action="at", subject="user", date="2026-03-01")` donne, pour chaque attribut, la
+valeur vraie ce jour-là.
+
+- **Début** d'une valeur : sa date de validité, sinon sa date d'enregistrement.
+- **Fin** : quand elle a été remplacée.
+- **Raccourci** : `history` et `at` acceptent aussi l'`id` d'un fait à la place du sujet et de
+  l'attribut.
+
 ### Consolidation des faits
 
 Au démarrage, au plus une fois par jour (`consolidation_interval_hours`), le plugin fait le ménage
-dans les faits. Rien n'est effacé : les faits remplacés restent dans l'historique.
+dans les faits. Il le fait aussi plus tôt, après une extraction, dès que
+`consolidation_min_new_facts` faits (30 par défaut) ont été ajoutés ou modifiés depuis le dernier
+passage, au plus une fois par heure. Rien n'est effacé : les faits remplacés restent dans l'historique.
 
 - **Toujours, sans modèle** : deux faits du même propriétaire et du même sujet dont les mots se
   recouvrent presque entièrement sont fusionnés. Le plus récemment confirmé est gardé, avec les
