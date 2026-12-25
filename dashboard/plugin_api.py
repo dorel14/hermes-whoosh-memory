@@ -1224,3 +1224,50 @@ def vision_mcp_tools(body: dict = Body(default={})) -> dict[str, Any]:
                 "backend": backend_kind}
     return {"tools": tools, "backend": backend_kind,
             "default_tool": str(saved.get("vision_mcp_tool") or "")}
+
+
+@router.post("/settings/options")
+def settings_options(body: dict = Body(default={})) -> dict[str, Any]:
+    """Choix d'un réglage qui dépend de ce qui est disponible. Corps :
+    ``{"key": "embedding_model" | "rerank_model" | "vision_openai_model", "values": {...}}``
+    (``values`` : réglages en cours de saisie, pas encore enregistrés). Renvoie
+    ``{"options": [{"value", "label", "installed"}], "source", "error"}``."""
+    _engine()
+    options = importlib.import_module(f"{_PKG}.setting_options")
+    key = str(body.get("key") or "")
+    config = {**_config(), **{k: v for k, v in (body.get("values") or {}).items()
+                              if k in _OPTION_KEYS}}
+    cache = config.get("embedding_cache_dir") or (_data_dir() / "embeddings_cache")
+    cache_dir = Path(os.path.expanduser(str(cache)))
+    if key == "embedding_model":
+        return options.embedding_models(
+            str(config.get("embedding_provider") or "none"), cache_dir=cache_dir,
+            ollama_host=str(config.get("ollama_host") or "http://localhost:11434"))
+    if key == "rerank_model":
+        return options.rerank_models(cache_dir=cache_dir)
+    if key == "vision_openai_model":
+        vision = importlib.import_module(f"{_PKG}.vision")
+        headers = vision.auth_headers(
+            str(config.get("vision_auth") or "none"), token=vision._secret(),
+            header=str(config.get("vision_auth_header") or ""),
+            username=str(config.get("vision_auth_username") or ""))
+        return options.openai_models(str(config.get("vision_openai_base_url") or ""), headers)
+    raise _http(400, f"réglage sans liste : {key}")
+
+
+_OPTION_KEYS = ("embedding_provider", "ollama_host", "vision_openai_base_url", "vision_auth",
+                "vision_auth_header", "vision_auth_username")
+
+
+@router.get("/dirs")
+def get_dirs(path: str = Query("")) -> dict[str, Any]:
+    """Sous-dossiers d'un dossier (navigateur des dossiers autorisés) : ni fichiers, ni dossiers
+    cachés, ni dossiers d'identifiants."""
+    _engine()
+    options = importlib.import_module(f"{_PKG}.setting_options")
+    try:
+        return options.list_dirs(path)
+    except FileNotFoundError as exc:
+        raise _http(404, "dossier introuvable") from exc
+    except OSError as exc:
+        raise _http(403, f"lecture impossible : {exc}") from exc

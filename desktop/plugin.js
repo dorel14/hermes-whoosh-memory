@@ -253,6 +253,25 @@ function SmallBadge(props) {
 // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
 // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
 var WM_EN = {
+  "aucun (vidéos gardées sans description)": "none (videos kept without description)",
+  "Ajouter {0}": "Add {0}",
+  "Dossiers seulement ; dossiers cachés et d'identifiants masqués.": "Folders only; hidden and credential folders are not shown.",
+  "Aucun sous-dossier.": "No subfolder.",
+  "Accueil": "Home",
+  "Parcourir…": "Browse…",
+  "Aucun dossier en plus de HERMES_HOME.": "No folder besides HERMES_HOME.",
+  "Retirer ce dossier.": "Remove this folder.",
+  "Outil {0} introuvable sur le serveur.": "Tool {0} not found on the server.",
+  "Paramètres de l'outil {0}": "Parameters of the {0} tool",
+  "jamais envoyé (none)": "never sent (none)",
+  "détection automatique": "automatic detection",
+  "aucun": "none",
+  "● déjà téléchargé": "● already downloaded",
+  "{0} choix · {1}": "{0} choices · {1}",
+  "Liste indisponible : {0}": "List unavailable: {0}",
+  "Relire la liste.": "Read the list again.",
+  "aucun choix disponible": "no choice available",
+  "{0} (introuvable)": "{0} (not found)",
   "Partagé avec {0}": "Shared with {0}",
   "{0} avec {1}": "{0} with {1}",
   "personnes, projets, lieux et leurs liens": "people, projects, places and their links",
@@ -2333,7 +2352,8 @@ function createWhooshMemoryUI(env) {
     if (f.choices) {
       return h("select", { className: inputCls, value: v === undefined || v === null ? "" : String(v),
         "aria-label": f.label || f.key, onChange: function (e) { props.onChange(e.target.value); } },
-        f.choices.map(function (c) { return h("option", { key: String(c), value: String(c) }, choiceLabel(f, c)); }));
+        withMissing(f.choices.map(function (c) { return { value: String(c), label: choiceLabel(f, c) }; }), v)
+          .map(function (o) { return h("option", { key: o.value, value: o.value }, o.label); }));
     }
     if (f.type === "boolean") {
       return h("label", { className: "flex items-center gap-2 py-2 text-sm" },
@@ -2371,11 +2391,9 @@ function createWhooshMemoryUI(env) {
     var _k = useState(""), backend = _k[0], setBackend = _k[1];
     var _d = useState(""), defTool = _d[0], setDefTool = _d[1];
     var key = [vals.vision_mcp_server, vals.vision_mcp_url, vals.vision_mcp_transport].join("|");
-    function load() {
+    function load(force) {
       setBusy(true); setErr("");
-      api("/vision/mcp/tools", "POST", { values: {
-        vision_mcp_server: vals.vision_mcp_server, vision_mcp_url: vals.vision_mcp_url,
-        vision_mcp_transport: vals.vision_mcp_transport, vision_mcp_headers: vals.vision_mcp_headers } })
+      mcpTools(vals, force === true)
         .then(function (r) {
           setTools(r.tools || []); setErr(r.error || "");
           setBackend(r.backend || ""); setDefTool(r.default_tool || "");
@@ -2388,7 +2406,7 @@ function createWhooshMemoryUI(env) {
       return function () { clearTimeout(timer); };
     }, [key]);
     var list = tools || [];
-    var shown = v || (opts.emptyLabel !== undefined ? defTool : "");
+    var shown = v || (opts.emptyLabel !== undefined && !opts.emptyText ? defTool : "");
     var chosen = list.filter(function (t) { return t.name === shown; })[0];
     // Styles en ligne : la page de réglages de Hermes n'a pas toutes les classes utilitaires du
     // plugin ; sans largeur bornée, la liste s'étalait par-dessus le libellé.
@@ -2404,19 +2422,19 @@ function createWhooshMemoryUI(env) {
           t ? n : T("{0} (absent du serveur)", n));
       });
       if (opts.emptyLabel !== undefined) {
-        options.unshift(h("option", { key: "", value: "" }, T("Outil des réglages ({0})", defTool || "—")));
+        options.unshift(h("option", { key: "", value: "" }, opts.emptyText || T("Outil des réglages ({0})", defTool || "—")));
       }
       control = h("div", { style: row },
         h("select", { className: inputCls, style: grow, value: v, "aria-label": opts.label,
           onChange: function (e) { opts.onChange(e.target.value); } }, options),
-        h(Btn, { onClick: load, disabled: busy, help: T("Relire la liste des outils du serveur.") }, busy ? "…" : "↻"),
+        h(Btn, { onClick: function () { load(true); }, disabled: busy, help: T("Relire la liste des outils du serveur.") }, busy ? "…" : "↻"),
         h(Btn, { onClick: function () { setManual(true); }, help: T("Saisir le nom de l'outil à la main.") }, T("Saisir")));
     } else {
       control = h("div", { style: row },
         h("input", { className: inputCls, style: grow, value: v, "aria-label": opts.label,
           placeholder: opts.emptyLabel !== undefined ? T("vide : outil des réglages") : "",
           onChange: function (e) { opts.onChange(e.target.value); } }),
-        h(Btn, { onClick: function () { setManual(false); load(); }, disabled: busy,
+        h(Btn, { onClick: function () { setManual(false); load(true); }, disabled: busy,
           help: T("Lister les outils du serveur MCP choisi.") }, busy ? T("Lecture…") : T("Lister les outils")));
     }
     var hint = err ? T("Outils indisponibles : {0}", err)
@@ -2444,17 +2462,162 @@ function createWhooshMemoryUI(env) {
     return h(Field, { label: T("Outil MCP de la collection"), help: HELP.vision_tool, hint: picked.hint }, picked.control);
   }
 
+  // Outils du serveur MCP de vision, partagés par les champs qui en ont besoin (outil, arguments) :
+  // un seul appel par serveur, gardé une minute.
+  var _mcpCache = {};
+  function mcpTools(vals, force) {
+    var values = { vision_mcp_server: vals.vision_mcp_server, vision_mcp_url: vals.vision_mcp_url,
+      vision_mcp_transport: vals.vision_mcp_transport, vision_mcp_headers: vals.vision_mcp_headers };
+    var key = JSON.stringify(values), hit = _mcpCache[key];
+    if (!force && hit && Date.now() - hit.at < 60000) return hit.promise;
+    var promise = api("/vision/mcp/tools", "POST", { values: values });
+    _mcpCache[key] = { at: Date.now(), promise: promise };
+    promise.catch(function () { delete _mcpCache[key]; });
+    return promise;
+  }
+
+  // Une valeur enregistrée absente de la liste reste affichée, marquée, jamais effacée.
+  function withMissing(options, v) {
+    if (v === undefined || v === null || v === "") return options;
+    var known = options.some(function (o) { return String(o.value) === String(v); });
+    return known ? options : [{ value: String(v), label: T("{0} (introuvable)", v) }].concat(options);
+  }
+
+  // Choix lus sur ce qui est disponible (modèles du fournisseur, rerankers, modèles d'une API).
+  function DynamicChoice(props) {
+    var _o = useState(null), res = _o[0], setRes = _o[1];
+    var _b = useState(false), busy = _b[0], setBusy = _b[1];
+    var vals = props.values || {};
+    var deps = props.optionKey === "embedding_model" ? [vals.embedding_provider, vals.ollama_host]
+      : props.optionKey === "vision_openai_model" ? [vals.vision_openai_base_url, vals.vision_auth]
+      : [];
+    function load() {
+      setBusy(true);
+      api("/settings/options", "POST", { key: props.optionKey, values: vals })
+        .then(setRes).catch(function (e) { setRes({ options: [], error: errText(e) }); })
+        .then(function () { setBusy(false); });
+    }
+    useEffect(function () { var t = setTimeout(load, 300); return function () { clearTimeout(t); }; }, deps);
+    var v = props.value === undefined || props.value === null ? "" : String(props.value);
+    var options = withMissing((res && res.options) || [], v);
+    if (!options.length) options = [{ value: "", label: busy ? T("Lecture…") : T("aucun choix disponible") }];
+    var row = { display: "flex", alignItems: "center", gap: "0.5rem", width: "100%", maxWidth: "26rem" };
+    var control = h("div", { style: row },
+      h("select", { className: inputCls, style: { flex: "1 1 auto", minWidth: 0 }, value: v, "aria-label": props.label,
+        onChange: function (e) { props.onChange(e.target.value); } },
+        options.map(function (o) { return h("option", { key: o.value, value: o.value }, o.value === "" && res && !res.error ? T("aucun") : o.label); })),
+      h(Btn, { onClick: load, disabled: busy, help: T("Relire la liste.") }, busy ? "…" : "↻"));
+    var hint = !res ? null : res.error ? T("Liste indisponible : {0}", res.error)
+      : T("{0} choix · {1}", res.options.length, res.source) +
+        (res.options.some(function (o) { return o.installed; }) && props.optionKey !== "vision_openai_model"
+          ? " · " + T("● déjà téléchargé") : "");
+    return { control: control, hint: hint };
+  }
+
+  // Argument d'un outil MCP : les paramètres de l'outil choisi.
+  function ToolParamPicker(props) {
+    var _t = useState(null), tools = _t[0], setTools = _t[1];
+    var vals = props.values || {};
+    var key = [vals.vision_mcp_server, vals.vision_mcp_url, vals.vision_mcp_transport].join("|");
+    useEffect(function () {
+      mcpTools(vals, false).then(function (r) { setTools(r.tools || []); }).catch(function () { setTools([]); });
+    }, [key]);
+    var tool = (tools || []).filter(function (t) { return t.name === (vals.vision_mcp_tool || "caption"); })[0];
+    var v = props.value === undefined || props.value === null ? "" : String(props.value);
+    var options = [{ value: "", label: props.fieldKey === "vision_mcp_prompt_arg" ? T("aucun") : T("détection automatique") }];
+    if (props.fieldKey === "vision_mcp_schema_arg") options.push({ value: "none", label: T("jamais envoyé (none)") });
+    (tool ? tool.params : []).forEach(function (p) {
+      options.push({ value: p.name, label: p.name + (p.type ? " (" + p.type + ")" : "") + (p.required ? " *" : "") });
+    });
+    var control = h("select", { className: inputCls, value: v, "aria-label": props.label,
+      onChange: function (e) { props.onChange(e.target.value); } },
+      withMissing(options, v).map(function (o) { return h("option", { key: o.value, value: o.value }, o.label); }));
+    var hint = tools === null ? T("Lecture des outils du serveur…")
+      : tool ? T("Paramètres de l'outil {0}", tool.name) : T("Outil {0} introuvable sur le serveur.", vals.vision_mcp_tool || "caption");
+    return { control: control, hint: hint };
+  }
+
+  function csvList(v) {
+    return String(v || "").split(",").map(function (x) { return x.trim(); }).filter(Boolean);
+  }
+
+  // Plusieurs choix dans une liste fermée (valeur enregistrée : « a,b,c »).
+  function MultiChoice(props) {
+    var chosen = csvList(props.value);
+    var all = props.choices.slice();
+    chosen.forEach(function (c) { if (all.indexOf(c) < 0) all.push(c); });
+    function toggle(c) {
+      var next = chosen.indexOf(c) >= 0 ? chosen.filter(function (x) { return x !== c; }) : chosen.concat([c]);
+      props.onChange(next.join(","));
+    }
+    return h("div", { className: "flex flex-wrap gap-2" }, all.map(function (c) {
+      var known = props.choices.indexOf(c) >= 0;
+      return h("label", { key: c, className: "flex items-center gap-1 rounded-full border border-border px-2 py-1 text-xs" },
+        h("input", { type: "checkbox", checked: chosen.indexOf(c) >= 0, onChange: function () { toggle(c); } }),
+        known ? choiceLabel(props.field, c) : T("{0} (introuvable)", c));
+    }));
+  }
+
+  // Dossiers choisis en naviguant (valeur enregistrée : « /a,/b »).
+  function FolderList(props) {
+    var folders = csvList(props.value);
+    var _o = useState(false), open = _o[0], setOpen = _o[1];
+    var _d = useState(null), dir = _d[0], setDir = _d[1];
+    var _e = useState(""), err = _e[0], setErr = _e[1];
+    function go(path) {
+      setErr("");
+      api("/dirs?path=" + encodeURIComponent(path || "")).then(setDir).catch(function (e) { setErr(errText(e)); });
+    }
+    function add(path) {
+      if (folders.indexOf(path) < 0) props.onChange(folders.concat([path]).join(","));
+      setOpen(false);
+    }
+    return h("div", { className: "flex flex-col gap-2", style: { width: "100%", maxWidth: "36rem" } },
+      folders.length ? folders.map(function (f) {
+        return h("div", { key: f, className: "flex items-center gap-2 rounded border border-border px-2 py-1 font-mono text-xs" },
+          h("span", { className: "flex-1 break-all" }, f),
+          h(Btn, { onClick: function () { props.onChange(folders.filter(function (x) { return x !== f; }).join(",")); },
+            help: T("Retirer ce dossier.") }, "✕"));
+      }) : h("div", { className: "text-xs text-muted-foreground" }, T("Aucun dossier en plus de HERMES_HOME.")),
+      h("div", null, h(Btn, { onClick: function () { setOpen(!open); if (!dir) go(""); } }, open ? T("Fermer") : T("Parcourir…"))),
+      open ? h("div", { className: "flex flex-col gap-2 rounded border border-border p-2" },
+        err ? h("div", { className: "text-xs text-destructive" }, err) : null,
+        dir ? h("div", { className: "flex flex-wrap items-center gap-1 text-xs" }, dir.crumbs.map(function (c, i) {
+          return h("span", { key: c.path, className: "flex items-center gap-1" },
+            i > 1 ? h("span", { className: "text-muted-foreground" }, "/") : null,
+            h("button", { type: "button", className: "underline", onClick: function () { go(c.path); } }, c.name));
+        }), h("button", { type: "button", className: "ml-2 underline", onClick: function () { go(dir.home); } }, T("Accueil"))) : null,
+        dir ? h("div", { className: "flex flex-wrap gap-1" }, dir.dirs.length ? dir.dirs.map(function (d) {
+          return h(Btn, { key: d.path, onClick: function () { go(d.path); } }, "📁 " + d.name);
+        }) : h("div", { className: "text-xs text-muted-foreground" }, T("Aucun sous-dossier."))) : T("Chargement…"),
+        dir ? h("div", { className: "flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2" },
+          h("span", { className: "text-xs text-muted-foreground" }, T("Dossiers seulement ; dossiers cachés et d'identifiants masqués.")),
+          h(Btn, { onClick: function () { add(dir.path); } }, T("Ajouter {0}", dir.path))) : null) : null);
+  }
+
   function SettingField(props) {
     var f = props.field, v = props.value;
     var hint = null;
     if (f.secret) hint = props.secretSet ? T("défini (laisser vide pour le garder)") : T("non défini");
     if (f.key === "vision_mcp_server") hint = serverHint(f, v === undefined || v === null ? f.default : v);
-    var control = null;
-    if (f.key === "vision_mcp_tool") {
-      var picked = McpToolPicker({ value: v === undefined || v === null ? f.default : v,
-        onChange: props.onChange, values: props.values, label: f.label || f.key });
-      control = picked.control; hint = picked.hint;
+    var control = null, picked = null;
+    var cur = v === undefined || v === null ? f.default : v;
+    if (f.key === "vision_mcp_tool" || f.mcp_tool) {
+      picked = McpToolPicker({ value: cur, onChange: props.onChange, values: props.values,
+        label: f.label || f.key, emptyLabel: f.mcp_tool ? "" : undefined,
+        emptyText: f.mcp_tool ? T("aucun (vidéos gardées sans description)") : undefined });
+    } else if (f.options) {
+      picked = DynamicChoice({ optionKey: f.options, value: cur, onChange: props.onChange,
+        values: Object.assign({}, props.values || {}), label: f.label || f.key });
+    } else if (f.tool_param) {
+      picked = ToolParamPicker({ fieldKey: f.key, value: cur, onChange: props.onChange,
+        values: props.values, label: f.label || f.key });
+    } else if (f.multi_choices) {
+      control = h(MultiChoice, { field: f, choices: f.multi_choices, value: cur, onChange: props.onChange });
+    } else if (f.folders) {
+      control = h(FolderList, { value: cur, onChange: props.onChange });
     }
+    if (picked) { control = picked.control; hint = picked.hint || hint; }
     var row = { label: f.label || f.key, help: f.description || (f.secret ? HELP.secret : null), hint: hint,
       wide: !!f.multiline, control: control || settingControl(f, v, props) };
     if (env.SettingRow) return h(env.SettingRow, row);

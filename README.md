@@ -669,6 +669,21 @@ de la page Whoosh Memory ; les réglages de veille sont propres à chaque collec
 
 L'index est stocké dans `$HERMES_HOME/whoosh-memory/index/`, un index par profil Hermes.
 
+**Listes fermées dans le tableau de bord.** Un réglage à choix se règle dans une liste, jamais en
+texte libre. Une valeur enregistrée absente de la liste reste affichée, marquée « introuvable ».
+- **Modèles** : la liste vient de ce qui est disponible, avec un bouton pour la relire. Modèles
+  d'embeddings du fournisseur choisi (registre libembedding-ng, fastembed, cache Hugging Face pour
+  sentence-transformers, modèles installés dans Ollama) ; rerankers de libembedding-ng ; modèles
+  d'une API de vision compatible OpenAI (`GET /models`). ● marque un modèle déjà téléchargé. Les
+  modèles que libembedding-ng refuse pour leur licence ne sont pas proposés (sauf
+  `LIBEMBEDDING_ALLOW_RESTRICTED_LICENSES=1`).
+- **Serveur MCP de vision** : outil et arguments (image, consigne, schéma) choisis parmi ce que le
+  serveur expose ; idem pour l'outil des vidéos reçues.
+- **Plusieurs choix** : plateformes admin (celles de Hermes) et contextes gestionnaires
+  (`primary`, `subagent`, `cron`, `flush`) se cochent.
+- **Dossiers autorisés** : choisis en naviguant (« Parcourir… »), dossiers seulement ; dossiers
+  cachés et dossiers d'identifiants (`.ssh`, `.hermes`…) jamais montrés.
+
 ## Comportement
 
 - **Sans blocage.** Les écritures passent par une file traitée par un thread unique (`spawn_context_thread`).

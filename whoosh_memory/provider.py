@@ -50,6 +50,7 @@ from . import (
     profile,
     reflect,
     rerank,
+    setting_options,
     sharing,
     vision,
 )
@@ -3459,6 +3460,7 @@ class WhooshMemoryProvider(MemoryProvider):
                 "tous les vecteurs ; la recherche reste par mots pendant ce temps.",
                 "type": "string",
                 "default": "multilingual-e5-small",
+                "options": "embedding_model",
                 "when": {"embedding_provider": ["libembedding", "fastembed",
                                                 "sentence-transformers", "ollama"]},
             },
@@ -3567,6 +3569,7 @@ class WhooshMemoryProvider(MemoryProvider):
                 "rappel automatique seulement si « Reclasser aussi le rappel » est coché.",
                 "type": "string",
                 "default": "",
+                "options": "rerank_model",
             },
             {
                 "key": "rerank_candidates",
@@ -3649,6 +3652,7 @@ class WhooshMemoryProvider(MemoryProvider):
                 "description.",
                 "type": "string",
                 "default": "",
+                "mcp_tool": True,
             },
             {
                 "key": "consolidation_min_new_facts",
@@ -3834,8 +3838,10 @@ class WhooshMemoryProvider(MemoryProvider):
             },
             {
                 "key": "admin_platforms",
+                "label": "Plateformes admin",
                 "description": "Plateformes considérées comme admin (sessions locales).",
                 "default": "cli,tui,desktop",
+                "multi_choices": setting_options.platforms(),
             },
             {
                 "key": "collections_manager_contexts",
@@ -3843,6 +3849,7 @@ class WhooshMemoryProvider(MemoryProvider):
                 "description": "Contextes d'agent qui gèrent les collections (hors suppression). "
                 "Ajouter subagent pour que les agents délégués le puissent aussi.",
                 "default": "cron",
+                "multi_choices": list(setting_options.AGENT_CONTEXTS),
             },
             {
                 "key": "templates_shared",
@@ -3856,9 +3863,10 @@ class WhooshMemoryProvider(MemoryProvider):
             {
                 "key": "collections_allowed_roots",
                 "label": "Dossiers indexables (en plus de HERMES_HOME)",
-                "description": "Dossiers indexables en plus de HERMES_HOME, séparés par , ",
-                "placeholder": "/mnt/documents,/srv/partage",
+                "description": "Dossiers indexables en plus de HERMES_HOME. Choisis-les avec "
+                "« Parcourir… ».",
                 "default": "",
+                "folders": True,
             },
             {
                 "key": "collections_max_file_mb",
@@ -3929,9 +3937,10 @@ class WhooshMemoryProvider(MemoryProvider):
                 "key": "photos_language",
                 "label": "Langue des descriptions",
                 "description": "Langue dans laquelle le modèle de vision remplit les champs "
-                "des photos. auto : celle de Hermes (français ou anglais) ; sinon un nom de "
-                "langue, ex. German. Ne change pas les descriptions déjà en cache.",
+                "des photos. auto : celle de Hermes (français ou anglais) ; sinon une "
+                "langue. Ne change pas les descriptions déjà en cache.",
                 "default": "auto",
+                "choices": list(setting_options.PHOTO_LANGUAGES),
                 "when": {"vision_backend": ["hermes", "mcp", "openai"]},
             },
             *vision.config_schema(self._hermes_home),

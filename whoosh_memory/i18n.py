@@ -350,8 +350,10 @@ EN: dict[str, str] = {
     "les agents délégués le puissent aussi.": "Agent contexts that manage collections (except "
     "deletion). Add subagent so delegated agents can too.",
     "Dossiers indexables (en plus de HERMES_HOME)": "Indexable folders (besides HERMES_HOME)",
-    "Dossiers indexables en plus de HERMES_HOME, séparés par , ": "Indexable folders besides "
-    "HERMES_HOME, separated by , ",
+    "Dossiers indexables en plus de HERMES_HOME. Choisis-les avec « Parcourir… ».": "Indexable "
+    "folders besides HERMES_HOME. Pick them with “Browse…”.",
+    "Modèles listés par le serveur (GET /models).": "Models listed by the server (GET /models).",
+    "Plateformes admin": "Admin platforms",
     "Nombre maximal de fichiers par collection": "Maximum number of files per collection",
     "Taille maximale d'un fichier (Mo)": "Maximum file size (MB)",
     "Images décrites au plus par passage": "Images described per run, at most",
@@ -359,10 +361,9 @@ EN: dict[str, str] = {
     "described per run, at most.",
     "Langue des descriptions": "Description language",
     "Langue dans laquelle le modèle de vision remplit les champs des photos. auto : celle de "
-    "Hermes (français ou anglais) ; sinon un nom de langue, ex. German. Ne change pas les "
-    "descriptions déjà en cache.": "Language in which the vision model fills the photo fields. "
-    "auto: Hermes' language (French or English); otherwise a language name, e.g. German. "
-    "Descriptions already cached are not changed.",
+    "Hermes (français ou anglais) ; sinon une langue. Ne change pas les descriptions déjà en "
+    "cache.": "Language in which the vision model fills the photo fields. auto: Hermes' language "
+    "(French or English); otherwise a language. Descriptions already cached are not changed.",
     # -- réglages du modèle de vision ---------------------------------------------------------
     "Modèle de vision": "Vision model",
     "Modèle qui décrit les photos des collections. Hermes : le modèle vision configuré dans "

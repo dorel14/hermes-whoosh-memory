@@ -254,7 +254,8 @@ def config_schema(hermes_home: Optional[Path] = None) -> list[dict[str, Any]]:
         {
             "key": "vision_openai_model",
             "label": "Modèle",
-            "placeholder": "moondream / llava / qwen2.5vl",
+            "description": "Modèles listés par le serveur (GET /models).",
+            "options": "vision_openai_model",
             "default": "",
             "when": openai,
         },
@@ -304,6 +305,7 @@ def config_schema(hermes_home: Optional[Path] = None) -> list[dict[str, Any]]:
             "label": "Argument image de l'outil",
             "description": "Vide : détection automatique (image, image_url, image_base64, path…).",
             "default": "",
+            "tool_param": True,
             "when": mcp,
         },
         {
@@ -342,6 +344,7 @@ def config_schema(hermes_home: Optional[Path] = None) -> list[dict[str, Any]]:
             "description": "Nom du paramètre qui reçoit la consigne (ex. question, prompt). Vide "
             "si l'outil n'en prend pas : aucune consigne n'est alors envoyée.",
             "default": "",
+            "tool_param": True,
             "when": mcp,
         },
         {
@@ -351,8 +354,8 @@ def config_schema(hermes_home: Optional[Path] = None) -> list[dict[str, Any]]:
             "collection de photos est décrite (ex. schema, json_schema). Vide : détecté parmi les "
             "paramètres de l'outil ; none : jamais envoyé. Si l'outil demande aussi un mode JSON, "
             "ajoute-le dans les arguments fixes (ex. {\"format\": \"json\"}).",
-            "placeholder": "schema",
             "default": "",
+            "tool_param": True,
             "when": mcp,
         },
         {
