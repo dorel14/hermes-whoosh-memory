@@ -308,9 +308,18 @@ class Expansion:
         ]
         from whoosh.query import Phrase
 
+        def positions(field: str) -> bool:
+            try:
+                return bool(schema[field].supports("positions"))
+            except Exception:
+                return False
+
+        # Un synonyme en plusieurs mots devient une phrase : seulement sur les champs qui
+        # gardent les positions (un KEYWORD comme « tags » ferait échouer toute la requête).
         extra = [
             Phrase(f, t.term.split(), boost=t.weight) if " " in t.term
             else Term(f, t.term, boost=t.weight)
             for t in added for f in fields
+            if " " not in t.term or positions(f)
         ]
         return Or([query, *extra])
