@@ -2,6 +2,14 @@
 // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
 // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
 var WM_EN = {
+  "Pourquoi": "Why",
+  "{0} % des mots": "{0}% of words",
+  "sens {0}": "meaning {0}",
+  "épinglé": "pinned",
+  "confiance ×{0}": "trust ×{0}",
+  "archive ×{0}": "archive ×{0}",
+  "récent ({0} j) ×{1}": "recent ({0} d) ×{1}",
+  "confirmé {0} fois ×{1}": "confirmed {0} times ×{1}",
   "Partage entre agents": "Sharing between agents",
   "Cet agent : {0}": "This agent: {0}",
   "Partager avec": "Share with",

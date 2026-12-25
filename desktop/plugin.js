@@ -253,6 +253,14 @@ function SmallBadge(props) {
 // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
 // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
 var WM_EN = {
+  "Pourquoi": "Why",
+  "{0} % des mots": "{0}% of words",
+  "sens {0}": "meaning {0}",
+  "épinglé": "pinned",
+  "confiance ×{0}": "trust ×{0}",
+  "archive ×{0}": "archive ×{0}",
+  "récent ({0} j) ×{1}": "recent ({0} d) ×{1}",
+  "confirmé {0} fois ×{1}": "confirmed {0} times ×{1}",
   "Partage entre agents": "Sharing between agents",
   "Cet agent : {0}": "This agent: {0}",
   "Partager avec": "Share with",
@@ -1914,7 +1922,7 @@ function createWhooshMemoryUI(env) {
         lines.length ? h("div", { className: "text-xs font-medium" }, T("Classement unifié")) : null,
         lines.length ? h("table", { className: "w-full text-xs" },
           h("thead", null, h("tr", { className: "text-left text-muted-foreground" },
-            [T("Source"), T("Rang dans la source"), T("Poids"), T("Score fusionné"), T("Score dans la source"), T("Texte")]
+            [T("Source"), T("Rang dans la source"), T("Poids"), T("Score fusionné"), T("Score dans la source"), T("Pourquoi"), T("Texte")]
               .map(function (c) { return h("th", { key: c, className: "pr-2 font-normal" }, c); }))),
           h("tbody", null, lines.map(function (l, i) {
             return h("tr", { key: i, className: "align-top" },
@@ -1923,8 +1931,23 @@ function createWhooshMemoryUI(env) {
               h("td", { className: "pr-2" }, l.weight),
               h("td", { className: "pr-2" }, l.score),
               h("td", { className: "pr-2" }, l.raw_score),
+              h("td", { className: "pr-2 text-muted-foreground" }, whyText(l.why)),
               h("td", null, l.text));
           }))) : null) : null);
+  }
+
+  // « Pourquoi ce souvenir » : raisons du classement, en clair.
+  function whyText(w) {
+    if (!w) return "";
+    var out = [];
+    if (w.coverage != null) out.push(T("{0} % des mots", Math.round(w.coverage * 100)));
+    if (w.similarity != null) out.push(T("sens {0}", w.similarity));
+    if (w.pinned) out.push(T("épinglé"));
+    if (w.trust != null) out.push(T("confiance ×{0}", w.trust));
+    if (w.archive != null) out.push(T("archive ×{0}", w.archive));
+    if (w.recency != null && w.recency > 1.005) out.push(T("récent ({0} j) ×{1}", w.age_days, w.recency));
+    if (w.importance != null) out.push(T("confirmé {0} fois ×{1}", w.confirmed_in, w.importance));
+    return out.join(" · ");
   }
 
   // Détail de l'index « mémoire » et état de MEMORY.md / USER.md (mémoire intégrée de Hermes).

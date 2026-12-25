@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import queue
 import re
 import threading
@@ -47,7 +48,7 @@ from . import (
 )
 from .collections import CollectionError, Collections
 from .config import load_config
-from .feedback import FeedbackStore
+from .feedback import PIN_BOOST, FeedbackStore
 from .photo_jobs import make_describer
 from .progress import Progress
 from .search import _Index, _meta_matches, whoosh_search
@@ -261,6 +262,7 @@ class WhooshMemoryProvider(MemoryProvider):
         self._facts: Optional[facts.FactStore] = None
         self._entities: Optional[entities.EntityStore] = None
         self._shared: Optional[sharing.SharedCollections] = None
+        self._last_why: dict[str, dict[str, Any]] = {}
         self._profile = ""
         self._facts_llm: Any = None  # tests : remplace le modèle auxiliaire
         self._consolidation_llm: Any = None
@@ -1130,7 +1132,59 @@ class WhooshMemoryProvider(MemoryProvider):
             # les confondait avec les siens (skills, consignes). Cherchables à la demande.
             hits = [h for h in hits if not (h.meta or {}).get("author_is_bot")]
         self._last_memory_expansion = list(exp.added) if exp is not None else []
-        return self._feedback.apply(_weigh_archives(hits, archive_weight))
+        return self._adjust(hits, archive_weight)
+
+    def _adjust(self, hits: list[Any], archive_weight: float) -> list[Any]:
+        """Reclasse les souvenirs : score × archive × confiance (retours, épinglage) × récence ×
+        importance (fait confirmé dans plusieurs conversations). Garde la raison de chaque
+        souvenir (« pourquoi ce souvenir ») dans ``self._last_why``."""
+        boost = max(0.0, float(self._config.get("recency_boost", 0.2) or 0))
+        half_life = max(1.0, float(self._config.get("recency_half_life_days", 30) or 30))
+        archived = builtin_memory.archive_path("")
+        now = time.time()
+        why: dict[str, dict[str, Any]] = {}
+        scored = []
+        for hit in hits:
+            base = float(getattr(hit, "score", 0.0) or 0.0)
+            reason: dict[str, Any] = {"source": getattr(hit, "source", "bm25")}
+            if getattr(hit, "coverage", None) is not None:
+                reason["coverage"] = round(float(hit.coverage), 2)
+            if getattr(hit, "vector_score", None) is not None:
+                reason["similarity"] = round(float(hit.vector_score), 3)
+            factor = 1.0
+            if str(getattr(hit, "path", "")).startswith(archived) and archive_weight < 1:
+                factor *= archive_weight
+                reason["archive"] = archive_weight
+            trust, pinned = self._feedback.weight_of(hit.doc_id)
+            if trust != 1.0:
+                reason["trust"] = round(trust, 2)
+            factor *= trust * (PIN_BOOST if pinned else 1.0)
+            if pinned:
+                reason["pinned"] = True
+            created = (hit.meta or {}).get("created_at")
+            if boost and created:
+                try:
+                    age = max(0.0, (now - float(created)) / 86400)
+                    bonus = 1 + boost * math.exp(-math.log(2) * age / half_life)
+                except (TypeError, ValueError):
+                    bonus = 1.0
+                factor *= bonus
+                reason["age_days"] = round(age, 1) if bonus != 1.0 else None
+                reason["recency"] = round(bonus, 3)
+            if hit.doc_id.startswith("fact:") and self._facts is not None:
+                fact = self._facts.get(hit.doc_id)
+                seen = len(fact["sources"]) if fact else 0
+                if seen > 2:
+                    extra = 1 + 0.05 * min(seen - 2, 4)
+                    factor *= extra
+                    reason["confirmed_in"] = seen
+                    reason["importance"] = round(extra, 2)
+            reason["factor"] = round(factor, 3)
+            why[hit.doc_id] = {k: v for k, v in reason.items() if v is not None}
+            scored.append((base * factor, hit))
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        self._last_why = why
+        return [hit for _score, hit in scored]
 
     def _query_period(self, query: str) -> Optional[tuple[int, int]]:
         """Période nommée dans la requête (« hier », « la semaine dernière »), si activé."""
@@ -1264,6 +1318,7 @@ class WhooshMemoryProvider(MemoryProvider):
                     "source": src["source"], "kind": src["kind"], "rank_in_source": rank + 1,
                     "weight": weight, "score": weight / (rrf_k + rank + 1),
                     "raw_score": round(item["score"], 4), "id": item["id"], "text": item["line"],
+                    "why": self._last_why.get(item["id"]) if src["kind"] == "memory" else None,
                 })
         candidates.sort(key=lambda c: (-c["score"], c["source"], c["rank_in_source"]))
         max_chars = int(self._config.get("prefetch_max_chars", 3000))
@@ -2973,6 +3028,29 @@ class WhooshMemoryProvider(MemoryProvider):
                 "default": False,
             },
             {
+                "key": "recency_boost",
+                "label": "Bonus des souvenirs récents",
+                "description": "Un souvenir tout récent gagne jusqu'à ce pourcentage (0.2 = "
+                "+20 %) ; le bonus diminue de moitié tous les « Demi-vie » jours. 0 = aucun. Un "
+                "fait confirmé dans plus de deux conversations gagne aussi un peu (jusqu'à "
+                "+20 %).",
+                "type": "number",
+                "default": 0.2,
+                "minimum": 0,
+                "maximum": 1,
+                "step": 0.05,
+            },
+            {
+                "key": "recency_half_life_days",
+                "label": "Demi-vie du bonus de récence (jours)",
+                "description": "Au bout de ce nombre de jours, le bonus de récence est divisé "
+                "par deux.",
+                "type": "integer",
+                "default": 30,
+                "minimum": 1,
+                "maximum": 3650,
+            },
+            {
                 "key": "index_delegations",
                 "label": "Retenir le travail des sous-agents",
                 "description": "Quand l'agent confie une tâche à un sous-agent, la tâche et le "
@@ -3308,19 +3386,6 @@ def _user_part(text: str) -> str:
     match = _TURN_RE.match(text)
     said = match.group(1) if match else ""
     return " ".join(said.split())
-
-
-def _weigh_archives(hits: list, weight: float) -> list:
-    """Applique le poids des entrées archivées de MEMORY.md / USER.md, puis retrie."""
-    if weight >= 1:
-        return list(hits)
-    archived = builtin_memory.archive_path("")
-
-    def score(hit: Any) -> float:
-        is_archive = str(getattr(hit, "path", "")).startswith(archived)
-        return float(getattr(hit, "score", 0.0) or 0.0) * (weight if is_archive else 1.0)
-
-    return sorted(hits, key=score, reverse=True)
 
 
 def _hit_label(meta: dict) -> str:

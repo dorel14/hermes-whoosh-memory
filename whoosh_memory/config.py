@@ -48,7 +48,9 @@ DEFAULTS: Dict[str, Any] = {
     "facts_consolidation": False,
     "entities_extraction": False,
     "access_log": True,
-    "index_delegations": True,  # tâche et résultat des sous-agents indexés
+    "index_delegations": True,
+    "recency_boost": 0.2,  # bonus des souvenirs récents (×1.2 au plus)
+    "recency_half_life_days": 30,  # tâche et résultat des sous-agents indexés
     "pre_compress_hints": True,  # faits connus donnés au résumé de compression  # journal des accès à la mémoire (tableau de bord)
     "share_with": [],  # agents (profils Hermes) avec qui partager les collections marquées  # entités et relations, dans le même appel que les faits  # passage quotidien par le modèle (doublons, contradictions…)
     "consolidation_interval_hours": 24,

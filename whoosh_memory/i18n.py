@@ -103,6 +103,16 @@ EN: dict[str, str] = {
     # -- réglages : sections ---------------------------------------------------------------
     "Modèle de vision (photos)": "Vision model (photos)",
     "Collections": "Collections",
+    "Bonus des souvenirs récents": "Bonus for recent memories",
+    "Un souvenir tout récent gagne jusqu'à ce pourcentage (0.2 = +20 %) ; le bonus diminue de "
+    "moitié tous les « Demi-vie » jours. 0 = aucun. Un fait confirmé dans plus de deux "
+    "conversations gagne aussi un peu (jusqu'à +20 %).":
+        "A brand-new memory gains up to this share (0.2 = +20%); the bonus halves every "
+        "\"half-life\" days. 0 = none. A fact confirmed in more than two conversations also "
+        "gains a little (up to +20%).",
+    "Demi-vie du bonus de récence (jours)": "Recency bonus half-life (days)",
+    "Au bout de ce nombre de jours, le bonus de récence est divisé par deux.":
+        "After this many days, the recency bonus is halved.",
     "Retenir le travail des sous-agents": "Remember sub-agent work",
     "Quand l'agent confie une tâche à un sous-agent, la tâche et le résultat deviennent un "
     "souvenir de la conversation.":

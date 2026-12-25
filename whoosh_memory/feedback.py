@@ -100,6 +100,14 @@ class FeedbackStore:
             self._save(data)
         return {"id": doc_id, **entry}
 
+    def weight_of(self, doc_id: str) -> tuple[float, bool]:
+        """``(poids de confiance, épinglé)`` d'un souvenir (1.0 et False s'il n'a aucun retour)."""
+        with self._lock:
+            entry = self._load().get(str(doc_id))
+        if not isinstance(entry, dict):
+            return 1.0, False
+        return float(entry.get("weight", 1.0)), bool(entry.get("pinned"))
+
     def apply(self, hits: list[Any]) -> list[Any]:
         """Retrie des résultats (``doc_id``, ``score``) selon leur poids de confiance."""
         with self._lock:

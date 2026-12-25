@@ -753,6 +753,18 @@ leurs liens (« Lina travaille sur whoosh-ng »). Cela ne coûte pas d'appel en 
 - **Oubli** : oublier les tours retire les relations qui n'avaient qu'eux pour source, puis les
   entités devenues orphelines. L'export JSONL inclut entités et relations.
 
+### Classement : récence, importance, et pourquoi ce souvenir
+
+Le score de recherche de chaque souvenir rappelé est multiplié par plusieurs facteurs :
+- archive de MEMORY.md (`memory_archive_weight`) ;
+- confiance apprise par les retours, ×1,5 si le souvenir est épinglé ;
+- **récence** : jusqu'à +20 % pour un souvenir tout récent, la moitié au bout de
+  `recency_half_life_days` jours (`recency_boost`, 0 pour désactiver) ;
+- **importance** : un fait confirmé dans plus de deux conversations gagne jusqu'à +20 %.
+
+La page « Tester le rappel » montre, pour chaque souvenir, **pourquoi** il est rappelé : part des
+mots trouvés, proximité de sens, épinglage, confiance, archive, récence, confirmations.
+
 ### Compression, sous-agents, renommage
 
 - **Compression.** Quand Hermes compresse une longue conversation (`on_pre_compress`), le plugin

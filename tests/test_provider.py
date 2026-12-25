@@ -232,17 +232,35 @@ def test_builtin_memory_unreadable_file_archives_nothing(plugin, tmp_path):
     p.shutdown()
 
 
-def test_archives_weigh_less_in_recall(plugin):
+def test_archives_weigh_less_in_recall(provider):
     from types import SimpleNamespace
 
-    provider_mod = __import__(type(plugin.WhooshMemoryProvider()).__module__, fromlist=["_"])
     hits = [
-        SimpleNamespace(path="memory-archive:memory", score=1.0),
-        SimpleNamespace(path="memory:memory", score=0.8),
+        SimpleNamespace(doc_id="a", path="memory-archive:memory", score=1.0, meta={}),
+        SimpleNamespace(doc_id="b", path="memory:memory", score=0.8, meta={}),
     ]
-    ranked = provider_mod._weigh_archives(hits, 0.5)
+    ranked = provider._adjust(hits, 0.5)
     assert [h.path for h in ranked] == ["memory:memory", "memory-archive:memory"]
-    assert [h.path for h in provider_mod._weigh_archives(hits, 1.0)] == [h.path for h in hits]
+    assert provider._last_why["a"]["archive"] == 0.5
+    assert [h.path for h in provider._adjust(hits, 1.0)] == [h.path for h in hits]
+
+
+def test_recent_memories_get_a_small_bonus_and_a_reason(provider):
+    import time
+    from types import SimpleNamespace
+
+    now = time.time()
+    hits = [
+        SimpleNamespace(doc_id="old", path="x", score=1.0, meta={"created_at": now - 400 * 86400},
+                        coverage=1.0, vector_score=None, source="bm25"),
+        SimpleNamespace(doc_id="new", path="y", score=0.9, meta={"created_at": now - 3600},
+                        coverage=0.5, vector_score=0.86, source="hybrid"),
+    ]
+    assert [h.doc_id for h in provider._adjust(hits, 1.0)] == ["new", "old"]
+    why = provider._last_why["new"]
+    assert why["recency"] > 1.19 and why["coverage"] == 0.5 and why["similarity"] == 0.86
+    provider._config["recency_boost"] = 0
+    assert [h.doc_id for h in provider._adjust(hits, 1.0)] == ["old", "new"]
 
 
 def test_tools_round_trip(provider):
