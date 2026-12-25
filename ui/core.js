@@ -893,7 +893,10 @@ function createWhooshMemoryUI(env) {
               : T("Recherche par le sens : calcul des vecteurs {0} / {1} ; recherche par mots en attendant", count(data.vectors.done), count(data.vectors.total))) : null,
         data && data.facts && data.facts.enabled ? h("div", { className: "text-xs text-muted-foreground", title: HELP.facts },
           T("Faits tirés des conversations : {0} actuels, {1} remplacés, {2} retirés ({3} conversations lues)",
-            count(data.facts.active || 0), count(data.facts.superseded || 0), count(data.facts.retracted || 0), count(data.facts.sessions || 0))) : null,
+            count(data.facts.active || 0), count(data.facts.superseded || 0), count(data.facts.retracted || 0), count(data.facts.sessions || 0)) +
+            (data.facts.to_review ? " · " + T("{0} à revoir", data.facts.to_review) : "") +
+            (data.facts.summaries ? " · " + T("{0} résumé(s)", data.facts.summaries) : "") +
+            (data.facts.last_consolidation ? " · " + T("consolidé le {0}", new Date(data.facts.last_consolidation * 1000).toLocaleString()) : "")) : null,
         data && data.dependencies && data.dependencies.ok === false
           ? h("div", { className: "rounded-md border border-destructive p-3 text-sm text-destructive", role: "alert" },
             h("div", { className: "font-medium" }, T("Dépendance manquante : whoosh-ng")),
@@ -1006,7 +1009,7 @@ function createWhooshMemoryUI(env) {
       ev.target.value = "";
     }
     var types = data ? Object.keys(data.types || {}) : [];
-    var labels = { session_turn: T("tours"), fact: T("faits"), explicit: T("notes"), memory: "MEMORY.md", memory_archive: T("MEMORY.md (archives)") };
+    var labels = { session_turn: T("tours"), fact: T("faits"), summary: T("résumés"), explicit: T("notes"), memory: "MEMORY.md", memory_archive: T("MEMORY.md (archives)") };
     return h("div", { className: "flex flex-col gap-2 rounded-md border border-border p-3" },
       h("div", { className: "flex flex-wrap items-center justify-between gap-2" },
         h("div", { className: "flex items-center text-sm font-medium" }, T("Explorer la mémoire"), h(Help, { text: HELP.memory_explorer })),

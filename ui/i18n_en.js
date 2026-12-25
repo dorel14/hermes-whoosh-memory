@@ -2,6 +2,10 @@
 // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
 // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
 var WM_EN = {
+  "résumés": "summaries",
+  "{0} à revoir": "{0} to review",
+  "{0} résumé(s)": "{0} summary(ies)",
+  "consolidé le {0}": "consolidated on {0}",
   "MEMORY.md (archives)": "MEMORY.md (archive)",
   "Oublier ce souvenir ? Les faits qui n'ont que lui pour source seront retirés aussi.": "Forget this memory? Facts whose only source it is will be retracted too.",
   "Oublié : {0} document(s), {1} fait(s) retiré(s)": "Forgotten: {0} document(s), {1} fact(s) retracted",

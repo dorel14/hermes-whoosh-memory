@@ -34,7 +34,7 @@ from agent.memory_provider import (
     spawn_context_thread,
 )
 
-from . import builtin_memory, code_tools, facts, notes, vision
+from . import builtin_memory, code_tools, consolidation, facts, notes, vision
 from .collections import CollectionError, Collections
 from .config import load_config
 from .feedback import FeedbackStore
@@ -249,6 +249,7 @@ class WhooshMemoryProvider(MemoryProvider):
         self._lang_cache: Optional[str] = None
         self._facts: Optional[facts.FactStore] = None
         self._facts_llm: Any = None  # tests : remplace le modèle auxiliaire
+        self._consolidation_llm: Any = None
 
     # -- identité / disponibilité --------------------------------------------
 
@@ -307,8 +308,9 @@ class WhooshMemoryProvider(MemoryProvider):
                     self._facts = facts.FactStore(self._data_dir / "facts.db")
                 except Exception as exc:
                     logger.warning("whoosh-memory: base des faits indisponible : %s", exc)
-                if self._facts is not None:  # conversations restées en attente
+                if self._facts is not None:  # conversations restées en attente, puis ménage
                     self._submit(self._facts_catch_up, lock=None)
+                    self._submit(self._maybe_consolidate, lock=None)
         elif self._embeddings_wanted():
             self._embeddings = _shared_embeddings(self._config, self._hermes_home, build=False)
         if self._config.get("skills_index", True):
@@ -613,7 +615,7 @@ class WhooshMemoryProvider(MemoryProvider):
 
         def public(fact: dict[str, Any]) -> dict[str, Any]:
             keys = ("id", "text", "kind", "subject", "attribute", "certainty", "status",
-                    "valid_from", "valid_to", "sources", "superseded_by")
+                    "valid_from", "valid_to", "sources", "superseded_by", "review")
             out = {k: fact.get(k) for k in keys if fact.get(k) not in (None, "", [])}
             out["sources"] = out.get("sources", [])[:5]
             return out
@@ -630,14 +632,60 @@ class WhooshMemoryProvider(MemoryProvider):
                 return {"error": "fait introuvable"}
             store.retract(fact["id"])
             self._flush()
-            with self._index_lock:
-                whoosh_forget(str(self._index_dir), id=fact["id"])
+            self._sync_fact_docs(removed=[fact["id"]])
             return {"ok": True, "id": fact["id"]}
         words = [w for w in str(args.get("query") or "").lower().split() if w]
         rows = [f for f in store.active() if self._visible(f["meta"])
                 and all(w in (f["text"] + " " + f["subject"] + " " + f["attribute"]).lower()
                         for w in words)]
         return {"facts": [public(f) for f in rows[:50]], "count": len(rows)}
+
+    def _sync_fact_docs(self, *, removed: Iterable[str] = (), refreshed: Iterable[str] = (),
+                        summaries: Iterable[str] = ()) -> None:
+        """Reporte dans l'index les changements de la base des faits (appelant : sans verrou)."""
+        store = self._facts
+        if store is None:
+            return
+        gone = [*removed, *store.pop_dropped_summaries()]
+        by_id = {s["id"]: s for s in store.summaries()}
+        with self._index_lock:
+            for doc_id in gone:
+                whoosh_forget(str(self._index_dir), id=doc_id)
+            for fact_id in refreshed:
+                fact = store.get(fact_id)
+                if fact and fact["status"] == "active":
+                    doc = facts.fact_document(fact)
+                    whoosh_add(str(self._index_dir), id=doc["id"], path=doc["path"],
+                               title=doc["title"], content=doc["content"], type="fact",
+                               meta=doc["meta"])
+            for summary_id in summaries:
+                if summary_id in by_id:
+                    doc = consolidation.summary_document(by_id[summary_id])
+                    whoosh_add(str(self._index_dir), id=doc["id"], path=doc["path"],
+                               title=doc["title"], content=doc["content"], type="summary",
+                               meta=doc["meta"])
+        self._schedule_vectors()
+
+    def _maybe_consolidate(self, *, force: bool = False) -> Optional[dict[str, Any]]:
+        """Ménage des faits (doublons, périmés, contradictions, résumés), au plus une fois par
+        ``consolidation_interval_hours`` ; le passage par le modèle seulement si
+        ``facts_consolidation`` est actif."""
+        store = self._facts
+        if store is None:
+            return None
+        interval = float(self._config.get("consolidation_interval_hours", 24) or 0)
+        if not force and not consolidation.due(store, interval):
+            return None
+        report = consolidation.consolidate(
+            store, llm=self._consolidation_llm,
+            use_llm=bool(self._config.get("facts_consolidation", False)))
+        removed = [old for old, _new in report.get("deduped", [])]
+        removed += [old for old, _new in report.get("merged", [])]
+        removed += [old for old, _new in report.get("superseded", [])]
+        flagged = [f["id"] for f in store.active(limit=5000) if f.get("review")]
+        self._sync_fact_docs(removed=removed, refreshed=flagged,
+                             summaries=report.get("summaries", []))
+        return report
 
     def _forget_facts_of(self, turn_ids: Iterable[str]) -> list[str]:
         """Un tour oublié : les faits qui n'avaient que lui (et d'autres tours oubliés) pour
@@ -647,7 +695,7 @@ class WhooshMemoryProvider(MemoryProvider):
         retracted: list[str] = []
         for turn_id in turn_ids:
             retracted.extend(self._facts.drop_source(turn_id))
-        for fact_id in retracted:
+        for fact_id in [*retracted, *self._facts.pop_dropped_summaries()]:
             whoosh_forget(str(self._index_dir), id=fact_id)
         return retracted
 
@@ -2646,6 +2694,17 @@ class WhooshMemoryProvider(MemoryProvider):
                 "maximum": 1,
                 "when": {"embedding_provider": ["libembedding", "fastembed",
                                                 "sentence-transformers", "ollama"]},
+            },
+            {
+                "key": "facts_consolidation",
+                "label": "Consolidation des faits par le modèle",
+                "description": "Une fois par jour au démarrage, le modèle auxiliaire relit les "
+                "faits de chaque sujet : il fusionne les doublons, remplace les valeurs périmées, "
+                "signale les contradictions (« à revoir », sans trancher) et écrit un résumé du "
+                "sujet. Rien n'est effacé. Sans ce réglage, seuls les doublons évidents sont "
+                "fusionnés, sans modèle. Au plus 10 appels par passage.",
+                "type": "boolean",
+                "default": False,
             },
             {
                 "key": "memory_retention_days",

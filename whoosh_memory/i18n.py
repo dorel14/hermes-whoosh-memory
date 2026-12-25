@@ -103,6 +103,15 @@ EN: dict[str, str] = {
     # -- réglages : sections ---------------------------------------------------------------
     "Modèle de vision (photos)": "Vision model (photos)",
     "Collections": "Collections",
+    "Consolidation des faits par le modèle": "Fact consolidation by the model",
+    "Une fois par jour au démarrage, le modèle auxiliaire relit les faits de chaque sujet : il "
+    "fusionne les doublons, remplace les valeurs périmées, signale les contradictions (« à "
+    "revoir », sans trancher) et écrit un résumé du sujet. Rien n'est effacé. Sans ce réglage, "
+    "seuls les doublons évidents sont fusionnés, sans modèle. Au plus 10 appels par passage.":
+        "Once a day at start, the auxiliary model rereads each subject's facts: it merges "
+        "duplicates, replaces outdated values, flags contradictions (\"to review\", without "
+        "deciding) and writes a summary of the subject. Nothing is erased. Without this "
+        "setting, only obvious duplicates are merged, without a model. At most 10 calls per run.",
     "Durée de conservation des conversations (jours)": "Conversation retention (days)",
     "Au démarrage, les tours de conversation plus anciens sont supprimés de la mémoire, sauf les "
     "souvenirs épinglés. Les faits, notes et entrées de MEMORY.md restent. 0 : tout garder.":

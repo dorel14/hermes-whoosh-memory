@@ -301,12 +301,17 @@ def _facts_status() -> dict[str, Any]:
         return {"enabled": False}
     try:
         facts = importlib.import_module(f"{_PKG}.facts")
-        stats = facts.FactStore(path).stats() if path.exists() else {}
+        store = facts.FactStore(path) if path.exists() else None
+        stats = store.stats() if store is not None else {}
+        review = sum(1 for f in store.active(limit=5000) if f.get("review")) if store else 0
+        last = int(store.get_state("last_consolidation", "0") or 0) if store else 0
+        summaries = len(store.summaries()) if store else 0
     except Exception as exc:
         return {"enabled": enabled, "error": str(exc)}
     return {"enabled": enabled, "active": stats.get("active", 0),
             "superseded": stats.get("superseded", 0), "retracted": stats.get("retracted", 0),
-            "sessions": stats.get("sessions", 0)}
+            "sessions": stats.get("sessions", 0), "to_review": review, "summaries": summaries,
+            "last_consolidation": last}
 
 
 def _vectors_status() -> dict[str, Any]:

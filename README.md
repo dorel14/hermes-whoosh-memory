@@ -718,6 +718,23 @@ préférences, décisions, engagements, faits sur les projets et les personnes.
   `auxiliary.whoosh_memory_facts` de config.yaml. Les faits sont rangés dans
   `$HERMES_HOME/whoosh-memory/facts.db` (SQLite).
 
+### Consolidation des faits
+
+Au démarrage, au plus une fois par jour (`consolidation_interval_hours`), le plugin fait le ménage
+dans les faits. Rien n'est effacé : les faits remplacés restent dans l'historique.
+
+- **Toujours, sans modèle** : deux faits du même propriétaire et du même sujet dont les mots se
+  recouvrent presque entièrement sont fusionnés. Le plus récemment confirmé est gardé, avec les
+  sources des deux.
+- **Avec Consolidation des faits par le modèle** (`facts_consolidation`), le modèle auxiliaire
+  relit les faits de chaque sujet, 10 sujets au plus par passage :
+  - il fusionne les doublons formulés autrement ;
+  - il remplace une valeur périmée par la plus récente ;
+  - il signale les contradictions sans trancher : les faits sont marqués « à revoir », avec la
+    raison, visible par l'agent et dans le tableau de bord ;
+  - il écrit un **résumé** du sujet, indexé comme souvenir. Un fait retiré ou remplacé supprime les
+    résumés qui le citaient ; ils sont refaits au passage suivant.
+
 ## Recherche par le sens (embeddings, optionnel)
 
 Par défaut, la mémoire cherche par les mots (BM25, synonymes). Avec un modèle d'embeddings local,

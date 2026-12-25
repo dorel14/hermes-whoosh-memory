@@ -106,6 +106,18 @@ CREATE TABLE IF NOT EXISTS facts (
     model TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS facts_key ON facts (subject, attribute, status);
+CREATE TABLE IF NOT EXISTS summaries (
+    id TEXT PRIMARY KEY,               -- summary:<empreinte du sujet et du propriétaire>
+    subject TEXT NOT NULL,
+    text TEXT NOT NULL,
+    sources TEXT NOT NULL,             -- JSON : identifiants des faits résumés
+    meta TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS sessions (
     session_id TEXT PRIMARY KEY,
     turns INTEGER NOT NULL,
@@ -145,6 +157,13 @@ def _same_owner(old: dict[str, Any], new: dict[str, Any]) -> bool:
     return who(old) == who(new)
 
 
+def owner_key(meta: dict[str, Any]) -> str:
+    """Propriétaire d'un fait : la conversation partagée, sinon la personne."""
+    if _shared(meta):
+        return f"scope:{meta.get('scope', '')}"
+    return f"who:{meta.get('author_id') or meta.get('user_id') or ''}"
+
+
 def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", str(text or "").strip().lower())
 
@@ -161,8 +180,12 @@ class FactStore:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._dropped_summaries: list[str] = []
         with self._connect() as db:
             db.executescript(_SCHEMA_SQL)
+            columns = {r[1] for r in db.execute("PRAGMA table_info(facts)")}
+            if "review" not in columns:  # ajouté par la consolidation (étape 4)
+                db.execute("ALTER TABLE facts ADD COLUMN review TEXT NOT NULL DEFAULT ''")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(str(self.path), timeout=10)
@@ -279,13 +302,77 @@ class FactStore:
         return {"action": "replaced" if replaced else "added", "fact": out, "replaced": replaced}
 
     def retract(self, fact_id: str, *, now: Optional[int] = None) -> bool:
+        """Retire un fait ; les résumés qui le citaient sont supprimés (refaits à la prochaine
+        consolidation, sans lui)."""
         now = int(now or time.time())
         with self._lock, self._connect() as db:
             cur = db.execute("UPDATE facts SET status = 'retracted', updated_at = ?, "
                              "valid_to = COALESCE(valid_to, ?) WHERE id = ? AND status != "
                              "'retracted'", (now, time.strftime("%Y-%m-%d", time.gmtime(now)),
                                              fact_id))
-            return cur.rowcount > 0
+            changed = cur.rowcount > 0
+        if changed:
+            self.drop_summaries_with(fact_id)
+        return changed
+
+    # -- consolidation (étape 4) ----------------------------------------------
+
+    def supersede(self, old_id: str, new_id: str, *, now: Optional[int] = None) -> bool:
+        """``old_id`` est remplacé par ``new_id`` (doublon fusionné ou valeur périmée) : ses
+        sources passent au fait gardé."""
+        now = int(now or time.time())
+        old, new = self.get(old_id), self.get(new_id)
+        if not old or not new or old_id == new_id or old["status"] != "active" \
+                or new["status"] != "active":
+            return False
+        sources = sorted(set(old["sources"]) | set(new["sources"]))
+        with self._lock, self._connect() as db:
+            db.execute("UPDATE facts SET status = 'superseded', superseded_by = ?, "
+                       "valid_to = COALESCE(valid_to, ?), updated_at = ? WHERE id = ?",
+                       (new_id, new.get("valid_from") or time.strftime("%Y-%m-%d"), now, old_id))
+            db.execute("UPDATE facts SET sources = ?, updated_at = ? WHERE id = ?",
+                       (json.dumps(sources), now, new_id))
+        self.drop_summaries_with(old_id)
+        return True
+
+    def set_review(self, fact_id: str, note: str) -> None:
+        with self._lock, self._connect() as db:
+            db.execute("UPDATE facts SET review = ? WHERE id = ?", (note[:300], fact_id))
+
+    def summaries(self) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as db:
+            rows = db.execute("SELECT * FROM summaries ORDER BY updated_at DESC").fetchall()
+        return [{**dict(r), "sources": json.loads(r["sources"]), "meta": json.loads(r["meta"])}
+                for r in rows]
+
+    def put_summary(self, summary_id: str, subject: str, text: str, sources: list[str],
+                    meta: dict[str, Any]) -> None:
+        with self._lock, self._connect() as db:
+            db.execute("INSERT OR REPLACE INTO summaries VALUES (?, ?, ?, ?, ?, ?)",
+                       (summary_id, subject, text, json.dumps(sorted(sources)),
+                        json.dumps(meta), int(time.time())))
+
+    def drop_summaries_with(self, fact_id: str) -> list[str]:
+        dropped = [s["id"] for s in self.summaries() if fact_id in s["sources"]]
+        with self._lock, self._connect() as db:
+            for summary_id in dropped:
+                db.execute("DELETE FROM summaries WHERE id = ?", (summary_id,))
+        self._dropped_summaries.extend(dropped)
+        return dropped
+
+    def pop_dropped_summaries(self) -> list[str]:
+        """Résumés supprimés depuis le dernier appel (leur document est à retirer de l'index)."""
+        out, self._dropped_summaries = self._dropped_summaries, []
+        return out
+
+    def get_state(self, key: str, default: str = "") -> str:
+        with self._lock, self._connect() as db:
+            row = db.execute("SELECT value FROM state WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else default
+
+    def set_state(self, key: str, value: str) -> None:
+        with self._lock, self._connect() as db:
+            db.execute("INSERT OR REPLACE INTO state VALUES (?, ?)", (key, value))
 
     def drop_source(self, source_id: str) -> list[str]:
         """Un tour oublié : retiré des sources ; un fait qui n'a plus de source est retiré.
@@ -429,11 +516,12 @@ def fact_document(fact: dict[str, Any]) -> dict[str, Any]:
     """Document de l'index mémoire pour un fait actif."""
     since = fact.get("valid_from") or ""
     mark = "" if fact.get("certainty") == "stated" else " (supposé)"
+    review = f" (à revoir : {fact['review']})" if fact.get("review") else ""
     return {
         "id": fact["id"],
         "path": fact["id"],
         "title": f"Fait · {fact['subject']} · {fact['attribute']}",
-        "content": f"{fact['text']}{mark}" + (f" (depuis le {since})" if since else ""),
+        "content": f"{fact['text']}{mark}" + (f" (depuis le {since})" if since else "") + review,
         "type": "fact",
         "meta": {**fact.get("meta", {}), "created_at": fact.get("updated_at")},
     }
@@ -451,5 +539,5 @@ def iter_turn_sessions(docs: Iterable[dict[str, Any]]) -> dict[str, list[dict[st
     return sessions
 
 
-__all__ = ["AUX_TASK_KEY", "FactStore", "extract_session", "fact_document",
+__all__ = ["AUX_TASK_KEY", "FactStore", "owner_key", "extract_session", "fact_document",
            "iter_turn_sessions", "register_aux_task", "INSTRUCTIONS", "SCHEMA"]
