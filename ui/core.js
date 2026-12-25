@@ -1052,6 +1052,14 @@ function createWhooshMemoryUI(env) {
         p.x += p.vx / v * step; p.y += p.vy / v * step; p.vx = 0; p.vy = 0;
       });
     }
+    // Ramène le dessin dans le cadre (marges pour les libellés).
+    var all = Object.keys(pos).map(function (id) { return pos[id]; });
+    if (all.length) {
+      var x0 = Math.min.apply(null, all.map(function (a) { return a.x; })), x1 = Math.max.apply(null, all.map(function (a) { return a.x; }));
+      var y0 = Math.min.apply(null, all.map(function (a) { return a.y; })), y1 = Math.max.apply(null, all.map(function (a) { return a.y; }));
+      var sc = Math.min((W - 120) / Math.max(1, x1 - x0), (H - 70) / Math.max(1, y1 - y0), 1.6);
+      all.forEach(function (a) { a.x = W / 2 + (a.x - (x0 + x1) / 2) * sc; a.y = H / 2 + (a.y - (y0 + y1) / 2) * sc; });
+    }
     return pos;
   }
 
