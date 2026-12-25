@@ -148,3 +148,29 @@ def test_tool_delete_refreshes_neighbours(provider):
     assert _call(provider, "whoosh_entities", action="delete", id=python["id"])["ok"]
     shown = _call(provider, "whoosh_entities", action="show", name="whoosh-ng")
     assert shown["relations"] == ["Lina travaille sur whoosh-ng"]
+
+
+def test_path_between_entities_and_graph(tmp_path):
+    from whoosh_memory.entities import graph, path_between
+
+    db = tmp_path / "facts.db"
+    store, g = FactStore(db), EntityStore(db)
+    extract_session(store, "s1", _turns(), llm=FakeLlm(GRAPH), graph=g)
+    lina, python = g.find("lina")[0], g.find("python")[0]
+    assert path_between(g, lina["id"], python["id"]) == [
+        "Lina travaille sur whoosh-ng", "whoosh-ng dépend de Python"]
+    assert path_between(g, lina["id"], python["id"], max_depth=1) is None
+    assert path_between(g, lina["id"], python["id"], visible=lambda m: False) is None
+    view = graph(g)
+    assert len(view["nodes"]) == 3 and len(view["edges"]) == 2
+
+
+def test_tool_path(provider):
+    for i in range(2):
+        provider.sync_turn(f"question {i}", f"réponse {i}")
+    provider._flush()
+    provider.on_session_end([])
+    provider._flush()
+    out = _call(provider, "whoosh_entities", action="path", name="Lina", to="python")
+    assert out["path"] == ["Lina travaille sur whoosh-ng", "whoosh-ng dépend de Python"]
+    assert "error" in _call(provider, "whoosh_entities", action="path", name="Lina", to="Bob")

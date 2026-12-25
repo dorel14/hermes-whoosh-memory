@@ -2,6 +2,10 @@
 // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
 // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
 var WM_EN = {
+  "Graphe des entités": "Entity graph",
+  "aussi : {0}": "also: {0}",
+  "Aucune relation.": "No relation.",
+  "Les personnes, projets, lieux et outils relevés dans les conversations, et leurs liens. Cliquez sur une entité pour voir ses relations. L'agent les consulte avec whoosh_entities (show, path).": "The people, projects, places and tools picked out of conversations, and how they are linked. Click an entity to see its relations. The agent reads them with whoosh_entities (show, path).",
   "médias reçus": "received media",
   "actions": "actions",
   "sous-agents": "sub-agents",

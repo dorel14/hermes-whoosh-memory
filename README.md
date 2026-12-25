@@ -760,8 +760,13 @@ leurs liens (« Lina travaille sur whoosh-ng »). Cela ne coûte pas d'appel en 
   nom ; un alias renvoie à la même entité.
 - **Recherche** : chaque entité est indexée comme souvenir, avec son nom, son type, ses alias et
   ses relations. La recherche ordinaire la trouve.
-- **Outil `whoosh_entities`** : `list` (filtre par mots ou par type), `show` (une entité, ses
-  relations et les faits qui la concernent), `delete` (entité erronée).
+- **Outil `whoosh_entities`** :
+  - `list` : filtre par mots ou par type ;
+  - `show` : une entité, ses relations et les faits qui la concernent ;
+  - `path` : comment deux entités sont liées, en trois relations au plus ;
+  - `delete` : retire une entité erronée.
+- **Graphe** : le tableau de bord montre le graphe des entités. Un clic sur une entité affiche ses
+  relations.
 - **Oubli** : oublier les tours retire les relations qui n'avaient qu'eux pour source, puis les
   entités devenues orphelines. L'export JSONL inclut entités et relations.
 

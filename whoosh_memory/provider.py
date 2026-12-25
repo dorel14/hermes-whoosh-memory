@@ -787,6 +787,21 @@ class WhooshMemoryProvider(MemoryProvider):
             return {**public(ent), "relations": entities.describe(store, ent, limit=30),
                     "facts": [{"id": f["id"], "text": f["text"]} for f in related[:20]],
                     "sources": ent["sources"][:5]}
+        if action == "path":
+            def find(value: str) -> Optional[dict[str, Any]]:
+                low = " ".join(value.lower().split())
+                return next((e for e in visible if e["id"] == value or e["norm"] == low
+                             or low in (a.lower() for a in e["aliases"])), None)
+
+            a = find(str(args.get("name") or args.get("id") or ""))
+            b = find(str(args.get("to") or ""))
+            if a is None or b is None:
+                return {"error": "entité introuvable (name et to)"}
+            steps = entities.path_between(store, a["id"], b["id"], self._visible)
+            if steps is None:
+                return {"from": a["name"], "to": b["name"], "path": [],
+                        "note": "aucun lien connu en 3 relations ou moins"}
+            return {"from": a["name"], "to": b["name"], "path": steps}
         if action == "delete":
             ent = next((e for e in visible if e["id"] == str(args.get("id") or "")), None)
             if ent is None:
@@ -1976,13 +1991,17 @@ class WhooshMemoryProvider(MemoryProvider):
                 "description": (
                     "People, projects, organizations, places and tools named in past "
                     "conversations, and how they relate. list: known entities (filter by words "
-                    "or type); show: one entity with its relations and facts; delete: remove a "
-                    "wrong entity and its relations."
+                    "or type); show: one entity with its relations and facts; path: how two "
+                    "entities are linked (name and to); delete: remove a wrong entity and its "
+                    "relations."
                 ),
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "action": {"type": "string", "enum": ["list", "show", "delete"]},
+                        "action": {"type": "string",
+                                   "enum": ["list", "show", "path", "delete"]},
+                        "to": {"type": "string",
+                               "description": "path: the other entity (name or alias)"},
                         "name": {"type": "string", "description": "show: name or alias"},
                         "id": {"type": "string", "description": "show/delete: entity id"},
                         "query": {"type": "string", "description": "list: filter words"},

@@ -45,6 +45,8 @@ conversations", `whoosh_entities` needs "Entities and relations", and `whoosh_re
   organization, place, tool, topic, other) finds known entities.
 - `whoosh_entities(action="show", name="whoosh-ng")` gives an entity, its aliases, its relations
   ("Lina works on whoosh-ng") and the facts about it. A name or an alias both work.
+- `whoosh_entities(action="path", name="Lina", to="Hermes")` tells how two entities are linked
+  (up to three relations, for example "Lina works on whoosh-ng ; whoosh-ng is used by Hermes").
 - `whoosh_entities(action="delete", id="entity:…")` removes a wrong entity and its relations, when
   the user asks.
 

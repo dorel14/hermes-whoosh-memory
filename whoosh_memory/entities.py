@@ -340,6 +340,61 @@ class EntityStore:
         return added
 
 
+def graph(store: EntityStore, visible: Any = None, *, limit: int = 200) -> dict[str, Any]:
+    """Nœuds et arêtes visibles (``visible(meta)``), pour une vue du graphe."""
+    nodes = [e for e in store.all(limit=limit) if visible is None or visible(e["meta"])]
+    ids = {e["id"] for e in nodes}
+    edges, seen = [], set()
+    for ent in nodes:
+        for rel in store.relations_of(ent["id"]):
+            if rel["id"] in seen or rel["src"] not in ids or rel["dst"] not in ids:
+                continue
+            seen.add(rel["id"])
+            edges.append({"id": rel["id"], "src": rel["src"], "dst": rel["dst"],
+                          "relation": rel["relation"], "sources": len(rel["sources"])})
+    return {"nodes": [{"id": e["id"], "name": e["name"], "type": e["type"],
+                       "aliases": e["aliases"]} for e in nodes], "edges": edges}
+
+
+def path_between(store: EntityStore, start: str, goal: str, visible: Any = None, *,
+                 max_depth: int = 3) -> Optional[list[str]]:
+    """Plus court chemin de relations entre deux entités (ids), en phrases « A relation B » ;
+    ``None`` s'il n'y en a pas en ``max_depth`` relations au plus."""
+    if start == goal:
+        return []
+    names: dict[str, str] = {}
+
+    def name(ent_id: str) -> str:
+        if ent_id not in names:
+            ent = store.get(ent_id)
+            names[ent_id] = ent["name"] if ent else ent_id
+        return names[ent_id]
+
+    frontier = [start]
+    came: dict[str, tuple[str, dict[str, Any]]] = {start: ("", {})}
+    for _depth in range(max_depth):
+        nxt = []
+        for node in frontier:
+            for rel in store.relations_of(node):
+                if visible is not None and not visible(rel["meta"]):
+                    continue
+                other = rel["dst"] if rel["src"] == node else rel["src"]
+                if other in came:
+                    continue
+                came[other] = (node, rel)
+                if other == goal:
+                    steps, cur = [], goal
+                    while cur != start:
+                        prev, link = came[cur]
+                        src, dst = name(link["src"]), name(link["dst"])
+                        steps.append(f"{src} {link['relation']} {dst}")
+                        cur = prev
+                    return list(reversed(steps))
+                nxt.append(other)
+        frontier = nxt
+    return None
+
+
 def describe(store: EntityStore, ent: dict[str, Any], *, limit: int = 20) -> list[str]:
     """Phrases « A relation B » d'une entité, les plus récentes d'abord."""
     lines = []
@@ -363,5 +418,5 @@ def entity_document(store: EntityStore, ent: dict[str, Any]) -> dict[str, Any]:
             "meta": {**ent.get("meta", {}), "created_at": ent.get("updated_at")}}
 
 
-__all__ = ["EntityStore", "INSTRUCTIONS", "SCHEMA_PROPERTIES", "TYPES", "describe",
+__all__ = ["EntityStore", "graph", "path_between", "INSTRUCTIONS", "SCHEMA_PROPERTIES", "TYPES", "describe",
            "entity_document", "entity_id", "valid_graph"]

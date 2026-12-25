@@ -1017,6 +1017,16 @@ def _sharing():
     return importlib.import_module(f"{_PKG}.sharing")
 
 
+@router.get("/memory/graph")
+def get_entity_graph(limit: int = Query(150, ge=1, le=500)) -> dict[str, Any]:
+    """Entités et relations (vue du graphe de l'explorateur ; tableau de bord = admin)."""
+    path = _data_dir() / "facts.db"
+    if not _config().get("entities_extraction", False) or not path.exists():
+        return {"enabled": False, "nodes": [], "edges": []}
+    module = importlib.import_module(f"{_PKG}.entities")
+    return {"enabled": True, **module.graph(module.EntityStore(path), limit=limit)}
+
+
 @router.get("/sharing")
 def get_sharing() -> dict[str, Any]:
     """Agents (profils Hermes) avec qui ce profil partage, collections partagées, et ce que les

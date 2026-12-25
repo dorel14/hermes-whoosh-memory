@@ -15,6 +15,10 @@
   // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
   // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
   var WM_EN = {
+    "Graphe des entités": "Entity graph",
+    "aussi : {0}": "also: {0}",
+    "Aucune relation.": "No relation.",
+    "Les personnes, projets, lieux et outils relevés dans les conversations, et leurs liens. Cliquez sur une entité pour voir ses relations. L'agent les consulte avec whoosh_entities (show, path).": "The people, projects, places and tools picked out of conversations, and how they are linked. Click an entity to see its relations. The agent reads them with whoosh_entities (show, path).",
     "médias reçus": "received media",
     "actions": "actions",
     "sous-agents": "sub-agents",
@@ -603,6 +607,7 @@
     var HELP_FR = {
       name: "Identifiant de la collection, utilisé par l'agent (whoosh_collection_search, collections=[...]). Ne peut plus être changé ensuite.",
       kind: "Photos : chaque image est envoyée au modèle de vision, qui remplit les champs ci-dessous ; la fiche est ensuite indexée. Fichiers : le texte des documents est indexé, les champs sont lus dans leurs métadonnées. Veille : sources enregistrées par l'agent. Fiches : entrées remplies par l'agent selon tes champs (contacts, lectures, recettes, matériel…).",
+      entity_graph: "Les personnes, projets, lieux et outils relevés dans les conversations, et leurs liens. Cliquez sur une entité pour voir ses relations. L'agent les consulte avec whoosh_entities (show, path).",
       sharing: "Cochez les agents (profils Hermes) avec qui partager, puis les collections partagées. Ils les voient en lecture seule, sous le nom agent/collection, dans leurs outils de recherche (pas dans le rappel automatique). Chacun de leurs accès est noté dans le journal des accès de cet agent. Une collection privée ne se partage pas.",
       access_log: "Chaque lecture de la mémoire : outils de recherche, rappel automatique, et accès des autres agents aux collections partagées (↘). Les secrets sont masqués dans les requêtes. Réglage « Journal des accès ».",
       private: "Une collection privée n'est visible que des admins et des agents autorisés (cron, sous-agents). Les autres utilisateurs ne la voient pas et ne peuvent pas y chercher.",
@@ -1419,6 +1424,7 @@
           data && data.memory ? h(MemoryDetail, { detail: data.memory, onChange: load }) : null,
           data ? h(RecallTest, null) : null,
           data ? h(MemoryExplorer, null) : null,
+          data && data.facts && data.facts.entities ? h(EntityGraph, null) : null,
           data ? h(AccessLogPanel, null) : null,
           data ? h(WorkNotesPanel, null) : null,
           recent.length ? recent.map(function (j) { return h(ProgressRow, { key: j.job, job: j }); })
@@ -1509,6 +1515,42 @@
               return h("div", { key: s.agent, className: "text-xs" },
                 h("strong", null, s.agent), " : " + s.collections.map(function (n) { return s.agent + "/" + n; }).join(", "));
             }) : h("div", { className: "text-xs text-muted-foreground" }, T("Rien pour l'instant.")))));
+    }
+
+    // Graphe des entités (étape 5) : disposition en cercle, un clic montre les relations.
+    function EntityGraph() {
+      var _d = useState(null), data = _d[0], setData = _d[1];
+      var _s = useState(null), sel = _s[0], setSel = _s[1];
+      useEffect(function () { api("/memory/graph").then(setData).catch(function () { setData(null); }); }, []);
+      if (!data || !data.enabled || !data.nodes.length) return null;
+      var W = 640, H = 420, R = Math.min(W, H) / 2 - 60, cx = W / 2, cy = H / 2;
+      var pos = {};
+      data.nodes.forEach(function (n, i) {
+        var a = 2 * Math.PI * i / data.nodes.length - Math.PI / 2;
+        pos[n.id] = { x: cx + R * Math.cos(a), y: cy + R * Math.sin(a), n: n };
+      });
+      var colors = { person: "#2563eb", project: "#16a34a", organization: "#9333ea", place: "#ea580c", tool: "#0891b2", topic: "#ca8a04", other: "#6b7280" };
+      var related = sel ? data.edges.filter(function (e) { return e.src === sel || e.dst === sel; }) : [];
+      return h("div", { className: "flex flex-col gap-2 rounded-md border border-border p-3" },
+        h("div", { className: "flex items-center text-sm font-medium" }, T("Graphe des entités"), h(Help, { text: HELP.entity_graph })),
+        h("div", { className: "text-xs text-muted-foreground" }, T("{0} entité(s), {1} relation(s)", data.nodes.length, data.edges.length)),
+        h("svg", { viewBox: "0 0 " + W + " " + H, style: { width: "100%", maxWidth: W + "px", height: "auto" } },
+          data.edges.map(function (e) {
+            var a = pos[e.src], b = pos[e.dst], on = sel && (e.src === sel || e.dst === sel);
+            return h("line", { key: e.id, x1: a.x, y1: a.y, x2: b.x, y2: b.y, stroke: on ? "#111827" : "#d1d5db", strokeWidth: on ? 2 : 1 });
+          }),
+          data.nodes.map(function (n) {
+            var p = pos[n.id];
+            return h("g", { key: n.id, style: { cursor: "pointer" }, onClick: function () { setSel(sel === n.id ? null : n.id); } },
+              h("circle", { cx: p.x, cy: p.y, r: sel === n.id ? 8 : 6, fill: colors[n.type] || colors.other }),
+              h("text", { x: p.x, y: p.y - 10, fontSize: 11, textAnchor: "middle", fill: "currentColor" }, n.name));
+          })),
+        sel ? h("div", { className: "text-xs" },
+          h("div", { className: "font-medium" }, pos[sel].n.name + " (" + pos[sel].n.type + ")" +
+            (pos[sel].n.aliases.length ? " · " + T("aussi : {0}", pos[sel].n.aliases.join(", ")) : "")),
+          related.length ? related.map(function (e) {
+            return h("div", { key: e.id }, pos[e.src].n.name + " " + e.relation + " " + pos[e.dst].n.name);
+          }) : h("div", { className: "text-muted-foreground" }, T("Aucune relation."))) : null);
     }
 
     // Journal des accès à la mémoire (étape 6).

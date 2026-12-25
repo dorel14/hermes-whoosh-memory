@@ -493,3 +493,22 @@ def test_memory_explorer_export_import_forget(client):
     assert client.get(f"{api}/memory/docs").json()["total"] == 2
     bad = client.post(f"{api}/memory/import", json={"content": '{"format": "x"}'})
     assert bad.status_code == 400
+
+
+def test_entity_graph_route(client):
+    import importlib
+
+    api = "/api/plugins/whoosh-memory"
+    assert client.get(f"{api}/memory/graph").json()["enabled"] is False
+    data = client.home / "whoosh-memory"
+    data.mkdir(exist_ok=True)
+    (data / "config.json").write_text(json.dumps({"entities_extraction": True}))
+    ents = importlib.import_module(client.module._PKG + ".entities")
+    store = ents.EntityStore(data / "facts.db")
+    store.record([{"name": "Lina", "type": "person", "aliases": []},
+                  {"name": "whoosh-ng", "type": "project", "aliases": []}],
+                 [{"source": "Lina", "relation": "travaille sur", "target": "whoosh-ng"}],
+                 sources=["t1"], meta={"author_id": "1"})
+    got = client.get(f"{api}/memory/graph").json()
+    assert got["enabled"] and len(got["nodes"]) == 2 and got["edges"][0]["relation"] == \
+        "travaille sur"
