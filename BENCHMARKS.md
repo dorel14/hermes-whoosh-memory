@@ -176,6 +176,63 @@ mécanisme : ATLAS propose une seule pensée, le plugin injecte un bloc de 3 sou
   - reclasser par la part de la question couverte : gain marginal ;
   - PRF : aucun gain et une latence multipliée par 2 à 3.
 
+## LongMemEval (S, version nettoyée) : récupération
+
+Données : [LongMemEval](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned),
+licence MIT, fichier `longmemeval_s_cleaned.json`. Script : `scripts/bench_longmemeval.py`.
+
+**Méthode.** Pour chaque question, on part d'un profil Hermes neuf. Chaque échange des ~50
+sessions de l'historique (248 en moyenne par question) passe par `sync_turn` avec l'identifiant
+de sa session, comme Hermes le fait. On cherche ensuite la question avec `whoosh_search`, 20
+résultats.
+
+**Mesure.** Elle se fait au niveau des sessions, comme dans l'article :
+- *any@k* : au moins une session qui contient la réponse est parmi les k premières sessions
+  trouvées ;
+- *all@k* : toutes les sessions utiles y sont.
+
+**Périmètre.** Les 30 questions d'abstention sont exclues, et il n'y a **aucun modèle de
+réponse** : on mesure la récupération, pas l'exactitude de la réponse finale. Les dates de
+l'historique ne sont pas rejouées, donc les filtres de date ne servent pas aux questions
+temporelles.
+
+Recherche par les mots (BM25 et synonymes, défaut), **470 questions** :
+
+| Type | n | any@5 | all@5 | all@10 | NDCG@10 |
+|---|---|---|---|---|---|
+| **Ensemble** | 470 | **0.913** | **0.777** | **0.866** | **0.840** |
+| knowledge-update | 72 | 1.000 | 0.944 | 0.972 | 0.942 |
+| multi-session | 121 | 0.942 | 0.661 | 0.769 | 0.832 |
+| single-session-assistant | 56 | 1.000 | 1.000 | 1.000 | 0.993 |
+| single-session-preference | 30 | 0.500 | 0.500 | 0.700 | 0.416 |
+| single-session-user | 64 | 0.906 | 0.906 | 0.969 | 0.875 |
+| temporal-reasoning | 127 | 0.898 | 0.693 | 0.827 | 0.803 |
+
+any@1 = 0.789, any@10 = 0.962. Recherche : p50 59 ms, p95 124 ms, sur ~250 échanges.
+Indexation : 20,5 ms par échange.
+
+Recherche hybride (e5-small), sur un **échantillon de 30 questions** (5 par type) et pour la
+même sélection :
+
+| | any@1 | any@5 | all@5 | all@10 | NDCG@10 |
+|---|---|---|---|---|---|
+| Mots | 0.800 | 0.833 | 0.800 | 0.933 | 0.832 |
+| Hybride e5-small | 0.700 | 0.867 | 0.733 | 0.900 | 0.781 |
+
+**Lecture.**
+- Les questions de **préférence** sont le point faible, avec la moitié trouvées. Elles sont
+  formulées autrement que l'échange d'origine (« quel restaurant me conseilles-tu ? » contre une
+  préférence dite en passant). C'est ce que les faits extraits (`facts_extraction`) et le profil
+  de l'utilisateur doivent couvrir. Ils ne sont pas mesurés ici, car cela demande un modèle.
+- Les questions **multi-sessions** trouvent presque toujours une session utile (0.94), mais
+  toutes les sessions seulement deux fois sur trois.
+- Sur ces longues conversations en anglais, l'hybride e5-small ne bat pas les mots dans
+  l'échantillon. Les échanges sont longs, alors que les vecteurs ne lisent que les 2 000 premiers
+  caractères ; et l'échantillon est petit (un écart de 0,03 vaut une question).
+
+Résultats bruts, une ligne par question : `bench/results-longmemeval-s-bm25.json` et
+`bench/results-longmemeval-s-e5-sample30.json`.
+
 ## Reclassement par cross-encoder (`rerank_model`)
 
 On a relu les 20 premiers candidats avec un cross-encoder local de libembedding-ng, sur le même
@@ -210,7 +267,8 @@ recherche et à la synthèse, et au rappel automatique seulement si `rerank_in_r
   Le seuil de pertinence ne s'applique qu'aux souvenirs, pas encore aux fiches de veille et aux
   collections injectées.
 - Autres modèles d'embeddings (bge-m3, multilingual-e5-base) et machines ARM.
-- Benchmarks publics d'agents (LongMemEval, LoCoMo, sdebench) : ils demandent une boucle d'agent
-  complète, avec un modèle de réponse et un juge.
+- Exactitude des réponses sur LongMemEval, LoCoMo ou sdebench : elle demande une boucle d'agent
+  complète, avec un modèle de réponse et un juge. La récupération de LongMemEval est mesurée
+  plus haut.
 - Variance sur plusieurs graines et corpus réels : ce corpus est synthétique et court (un écart de
   0,02 vaut une requête).
