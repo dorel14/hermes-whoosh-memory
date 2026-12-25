@@ -635,8 +635,8 @@ def test_register_ships_the_bundled_skills(plugin, monkeypatch):
     module = sys.modules[plugin.WhooshMemoryProvider.__module__]
     monkeypatch.setattr(module.code_tools, "codemode_status", lambda *a, **k: {"enabled": True})
     plugin.register(Ctx())
-    assert set(seen) == {"memoire", "faits", "recap", "collections", "photos", "veille", "recherche-skills",
-                         "diagnostic", "code-mode"}
+    assert set(seen) == {"memoire", "faits", "recap", "collections", "photos", "veille",
+                         "recherche-skills", "diagnostic", "code-mode"}
     for name, (path, description) in seen.items():
         assert re.fullmatch(r"[a-zA-Z0-9_-]+", name) and description
         text = path.read_text(encoding="utf-8")
