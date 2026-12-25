@@ -768,6 +768,21 @@ leurs liens (« Lina travaille sur whoosh-ng »). Cela ne coûte pas d'appel en 
 - **Graphe** : les entités et leurs relations apparaissent dans le graphe de la mémoire du
   tableau de bord (ci-dessous).
 
+### Vue par conversation
+
+La page d'état du tableau de bord liste les **conversations** retenues, avec leur date, leurs
+participants, le nombre d'échanges, d'échecs d'outils et de médias. On peut les filtrer par mots.
+
+Une conversation ouverte montre, dans l'ordre, ce que la mémoire a fait :
+- les échanges ;
+- les rappels automatiques et les outils de mémoire utilisés (journal des accès) ;
+- les notes envoyées pendant le travail, avec leur verdict ;
+- les actions et échecs d'outils ;
+- les médias reçus ;
+- en tête, les faits tirés de la conversation.
+
+Routes `GET /memory/sessions` et `GET /memory/session?id=`.
+
 ### Graphe de la mémoire, façon Obsidian
 
 La page d'état du tableau de bord montre **tous les souvenirs et leurs liens de provenance**.

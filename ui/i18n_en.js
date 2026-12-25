@@ -2,6 +2,18 @@
 // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
 // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
 var WM_EN = {
+  "échange": "exchange",
+  "échec d'outil": "tool failure",
+  "média reçu": "received media",
+  "verdict de note": "note verdict",
+  "note envoyée": "note sent",
+  "Conversations": "Conversations",
+  "{0} échange(s)": "{0} exchange(s)",
+  "{0} échec(s)": "{0} failure(s)",
+  "{0} média(s)": "{0} media",
+  "Faits tirés de cette conversation": "Facts from this conversation",
+  "Choisissez une conversation.": "Pick a conversation.",
+  "Chaque conversation retenue par la mémoire, avec dans l'ordre : les échanges, les rappels automatiques et les outils de mémoire utilisés (journal des accès), les notes envoyées pendant le travail et leur verdict, les actions et échecs d'outils, les médias reçus, et les faits tirés de la conversation.": "Each conversation kept by the memory, in order: the exchanges, the automatic recalls and memory tools used (access log), the notes sent during work and their verdict, tool actions and failures, received media, and the facts drawn from the conversation.",
   "Graphe de la mémoire": "Memory graph",
   "mots à mettre en évidence": "words to highlight",
   "Tout le graphe": "Whole graph",

@@ -1027,6 +1027,22 @@ def get_entity_graph(limit: int = Query(150, ge=1, le=500)) -> dict[str, Any]:
     return {"enabled": True, **module.graph(module.EntityStore(path), limit=limit)}
 
 
+@router.get("/memory/sessions")
+def get_sessions(q: str = Query(""), limit: int = Query(50, ge=1, le=500)) -> dict[str, Any]:
+    """Conversations connues de la mémoire, de la plus récente à la plus ancienne."""
+    _engine()
+    module = importlib.import_module(f"{_PKG}.sessions_view")
+    return {"sessions": module.list_sessions(_data_dir(), limit=limit, query=q)}
+
+
+@router.get("/memory/session")
+def get_session(id: str = Query(..., min_length=1)) -> dict[str, Any]:
+    """Une conversation : échanges, rappels, notes, actions, faits et médias."""
+    _engine()
+    module = importlib.import_module(f"{_PKG}.sessions_view")
+    return module.session_detail(_data_dir(), id)
+
+
 @router.get("/memory/map")
 def get_memory_map(limit: int = Query(300, ge=10, le=1500), focus: str = Query(""),
                    depth: int = Query(1, ge=1, le=3)) -> dict[str, Any]:

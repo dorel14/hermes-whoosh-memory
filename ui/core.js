@@ -99,6 +99,7 @@ function createWhooshMemoryUI(env) {
   var HELP_FR = {
     name: "Identifiant de la collection, utilisé par l'agent (whoosh_collection_search, collections=[...]). Ne peut plus être changé ensuite.",
     kind: "Photos : chaque image est envoyée au modèle de vision, qui remplit les champs ci-dessous ; la fiche est ensuite indexée. Fichiers : le texte des documents est indexé, les champs sont lus dans leurs métadonnées. Veille : sources enregistrées par l'agent. Fiches : entrées remplies par l'agent selon tes champs (contacts, lectures, recettes, matériel…).",
+    sessions: "Chaque conversation retenue par la mémoire, avec dans l'ordre : les échanges, les rappels automatiques et les outils de mémoire utilisés (journal des accès), les notes envoyées pendant le travail et leur verdict, les actions et échecs d'outils, les médias reçus, et les faits tirés de la conversation.",
     memory_graph: "Tous les souvenirs et leurs liens de provenance : un fait relié aux conversations dont il vient, un résumé aux faits qu'il résume, une entité à ses relations et aux souvenirs qui la citent. Molette : zoom ; glisser : déplacer ; survol : voisins ; clic : texte, liens, épingler, oublier ; « Vue locale » : un souvenir et ses voisins.",
     sharing: "Cochez les agents (profils Hermes) avec qui partager, puis les collections partagées. Ils les voient en lecture seule, sous le nom agent/collection, dans leurs outils de recherche (pas dans le rappel automatique). Chacun de leurs accès est noté dans le journal des accès de cet agent. Une collection privée ne se partage pas.",
     access_log: "Chaque lecture de la mémoire : outils de recherche, rappel automatique, et accès des autres agents aux collections partagées (↘). Les secrets sont masqués dans les requêtes. Réglage « Journal des accès ».",
@@ -917,6 +918,7 @@ function createWhooshMemoryUI(env) {
         data ? h(RecallTest, null) : null,
         data ? h(MemoryExplorer, null) : null,
         data ? h(MemoryGraph, null) : null,
+        data ? h(SessionsPanel, null) : null,
         data ? h(AccessLogPanel, null) : null,
         data ? h(WorkNotesPanel, null) : null,
         recent.length ? recent.map(function (j) { return h(ProgressRow, { key: j.job, job: j }); })
@@ -1007,6 +1009,52 @@ function createWhooshMemoryUI(env) {
             return h("div", { key: s.agent, className: "text-xs" },
               h("strong", null, s.agent), " : " + s.collections.map(function (n) { return s.agent + "/" + n; }).join(", "));
           }) : h("div", { className: "text-xs text-muted-foreground" }, T("Rien pour l'instant.")))));
+  }
+
+  // Vue par conversation : échanges, rappels et outils, notes, actions, faits, médias.
+  function SessionsPanel() {
+    var _l = useState(null), list = _l[0], setList = _l[1];
+    var _q = useState(""), q = _q[0], setQ = _q[1];
+    var _s = useState(null), detail = _s[0], setDetail = _s[1];
+    var _e = useState(""), err = _e[0], setErr = _e[1];
+    function load() { api("/memory/sessions?q=" + encodeURIComponent(q)).then(function (r) { setList(r.sessions); }).catch(function (e) { setErr(errText(e)); }); }
+    useEffect(load, []);
+    function open(sid) { api("/memory/session?id=" + encodeURIComponent(sid)).then(setDetail).catch(function (e) { setErr(errText(e)); }); }
+    function when(ts) { return ts ? new Date(ts * 1000).toLocaleString() : ""; }
+    if (!list || !list.length) return null;
+    var events = [];
+    if (detail) {
+      detail.turns.forEach(function (t) { events.push({ at: t.created_at, kind: T("échange"), text: t.text, who: t.author }); });
+      detail.actions.forEach(function (a) { events.push({ at: a.created_at, kind: a.title.indexOf("Échec") === 0 ? T("échec d'outil") : T("actions"), text: a.text }); });
+      detail.media.forEach(function (m) { events.push({ at: m.created_at, kind: T("média reçu"), text: m.text }); });
+      detail.others.forEach(function (o) { events.push({ at: o.created_at, kind: o.type, text: o.title + " — " + o.text }); });
+      detail.accesses.forEach(function (a) { events.push({ at: a.at, kind: a.action === "recall" ? T("rappel automatique") : a.action, text: (a.query || "") + (a.count != null ? " → " + T("{0} résultat(s)", a.count) : "") }); });
+      detail.notes.forEach(function (n) { events.push({ at: n.at, kind: n.type === "verdict" ? T("verdict de note") : T("note envoyée"), text: n.type === "verdict" ? "#" + n.n + " : " + n.verdict : "#" + n.n + " " + (n.quote || n.id) }); });
+      events.sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
+    }
+    return h("div", { className: "flex flex-col gap-2 rounded-md border border-border p-3" },
+      h("div", { className: "flex items-center text-sm font-medium" }, T("Conversations"), h(Help, { text: HELP.sessions })),
+      err ? h("div", { className: "text-xs text-destructive" }, err) : null,
+      h("div", { className: "flex gap-2" },
+        h("input", { className: inputCls, style: { maxWidth: "16rem" }, value: q, placeholder: T("mots à chercher"), onChange: function (e) { setQ(e.target.value); }, onKeyDown: function (e) { if (e.key === "Enter") load(); } }),
+        h(Btn, { onClick: load }, T("Chercher"))),
+      h("div", { className: "flex flex-wrap gap-3" },
+        h("div", { className: "flex flex-col gap-1 text-xs", style: { flex: "0 1 280px", maxHeight: 420, overflowY: "auto" } },
+          list.map(function (s) {
+            return h("button", { key: s.session_id, className: "text-left rounded border border-border p-2" + (detail && detail.session_id === s.session_id ? " bg-muted" : ""), onClick: function () { open(s.session_id); } },
+              h("div", { className: "font-medium" }, (s.chat || s.platform || s.session_id) + " · " + when(s.last)),
+              h("div", { className: "text-muted-foreground" }, T("{0} échange(s)", s.turns) +
+                (s.failures ? " · " + T("{0} échec(s)", s.failures) : "") + (s.media ? " · " + T("{0} média(s)", s.media) : "") +
+                (s.authors.length ? " · " + s.authors.join(", ") : "")));
+          })),
+        detail ? h("div", { className: "flex flex-col gap-1 text-xs", style: { flex: "1 1 420px", maxHeight: 420, overflowY: "auto" } },
+          detail.facts.length ? h("div", { className: "rounded bg-muted p-2" }, h("div", { className: "font-medium" }, T("Faits tirés de cette conversation")),
+            detail.facts.map(function (f) { return h("div", { key: f.id }, "• " + f.text); })) : null,
+          events.map(function (ev, i) {
+            return h("div", { key: i, className: "border-b border-border py-1" },
+              h("span", { className: "text-muted-foreground" }, when(ev.at) + " · " + ev.kind + (ev.who ? " · " + ev.who : "") + " — "),
+              String(ev.text || "").slice(0, 400));
+          })) : h("div", { className: "text-xs text-muted-foreground" }, T("Choisissez une conversation."))));
   }
 
   // Graphe de la mémoire, façon Obsidian : disposition par forces, zoom, survol, vue locale.
