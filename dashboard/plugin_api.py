@@ -1027,6 +1027,29 @@ def get_entity_graph(limit: int = Query(150, ge=1, le=500)) -> dict[str, Any]:
     return {"enabled": True, **module.graph(module.EntityStore(path), limit=limit)}
 
 
+@router.get("/memory/map")
+def get_memory_map(limit: int = Query(300, ge=10, le=1500), focus: str = Query(""),
+                   depth: int = Query(1, ge=1, le=3)) -> dict[str, Any]:
+    """Graphe de toute la mémoire, façon Obsidian : souvenirs et liens de provenance."""
+    _engine()
+    module = importlib.import_module(f"{_PKG}.memory_graph")
+    out = module.build(_data_dir(), limit=limit, focus=focus, depth=depth)
+    pins = _feedback_store().pinned()
+    for node in out["nodes"]:
+        node["pinned"] = node["id"] in pins
+    return out
+
+
+@router.get("/memory/doc")
+def get_memory_doc(id: str = Query(..., min_length=1)) -> dict[str, Any]:
+    """Texte d'un souvenir (panneau du graphe)."""
+    tools = importlib.import_module(f"{_PKG}.tools")
+    doc = tools.whoosh_open(str(_data_dir() / "index"), id=id, max_chars=4000)
+    if doc is None:
+        raise _http(404, "souvenir introuvable")
+    return doc
+
+
 @router.get("/sharing")
 def get_sharing() -> dict[str, Any]:
     """Agents (profils Hermes) avec qui ce profil partage, collections partagées, et ce que les

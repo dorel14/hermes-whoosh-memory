@@ -99,7 +99,7 @@ function createWhooshMemoryUI(env) {
   var HELP_FR = {
     name: "Identifiant de la collection, utilisé par l'agent (whoosh_collection_search, collections=[...]). Ne peut plus être changé ensuite.",
     kind: "Photos : chaque image est envoyée au modèle de vision, qui remplit les champs ci-dessous ; la fiche est ensuite indexée. Fichiers : le texte des documents est indexé, les champs sont lus dans leurs métadonnées. Veille : sources enregistrées par l'agent. Fiches : entrées remplies par l'agent selon tes champs (contacts, lectures, recettes, matériel…).",
-    entity_graph: "Les personnes, projets, lieux et outils relevés dans les conversations, et leurs liens. Cliquez sur une entité pour voir ses relations. L'agent les consulte avec whoosh_entities (show, path).",
+    memory_graph: "Tous les souvenirs et leurs liens de provenance : un fait relié aux conversations dont il vient, un résumé aux faits qu'il résume, une entité à ses relations et aux souvenirs qui la citent. Molette : zoom ; glisser : déplacer ; survol : voisins ; clic : texte, liens, épingler, oublier ; « Vue locale » : un souvenir et ses voisins.",
     sharing: "Cochez les agents (profils Hermes) avec qui partager, puis les collections partagées. Ils les voient en lecture seule, sous le nom agent/collection, dans leurs outils de recherche (pas dans le rappel automatique). Chacun de leurs accès est noté dans le journal des accès de cet agent. Une collection privée ne se partage pas.",
     access_log: "Chaque lecture de la mémoire : outils de recherche, rappel automatique, et accès des autres agents aux collections partagées (↘). Les secrets sont masqués dans les requêtes. Réglage « Journal des accès ».",
     private: "Une collection privée n'est visible que des admins et des agents autorisés (cron, sous-agents). Les autres utilisateurs ne la voient pas et ne peuvent pas y chercher.",
@@ -916,7 +916,7 @@ function createWhooshMemoryUI(env) {
         data && data.memory ? h(MemoryDetail, { detail: data.memory, onChange: load }) : null,
         data ? h(RecallTest, null) : null,
         data ? h(MemoryExplorer, null) : null,
-        data && data.facts && data.facts.entities ? h(EntityGraph, null) : null,
+        data ? h(MemoryGraph, null) : null,
         data ? h(AccessLogPanel, null) : null,
         data ? h(WorkNotesPanel, null) : null,
         recent.length ? recent.map(function (j) { return h(ProgressRow, { key: j.job, job: j }); })
@@ -1009,40 +1009,160 @@ function createWhooshMemoryUI(env) {
           }) : h("div", { className: "text-xs text-muted-foreground" }, T("Rien pour l'instant.")))));
   }
 
-  // Graphe des entités (étape 5) : disposition en cercle, un clic montre les relations.
-  function EntityGraph() {
+  // Graphe de la mémoire, façon Obsidian : disposition par forces, zoom, survol, vue locale.
+  var GRAPH_COLORS = { session: "#94a3b8", explicit: "#2563eb", fact: "#16a34a", summary: "#15803d",
+    entity: "#9333ea", media: "#ea580c", delegation: "#0891b2", action: "#dc2626", memory: "#ca8a04",
+    user: "#a16207", memory_archive: "#d6d3d1", user_archive: "#d6d3d1", note: "#64748b" };
+
+  function graphTypeLabel(t) {
+    var labels = { session: T("conversations"), explicit: T("notes"), fact: T("faits"), summary: T("résumés"),
+      entity: T("entités"), media: T("médias reçus"), delegation: T("sous-agents"), action: T("échecs d'outils"),
+      memory: "MEMORY.md", user: "USER.md", memory_archive: T("MEMORY.md (archives)"), user_archive: T("USER.md (archives)") };
+    return labels[t] || t;
+  }
+
+  function layoutGraph(nodes, edges, W, H) {
+    var n = nodes.length, pos = {};
+    nodes.forEach(function (nd, i) {
+      var a = i * 2.399963, r = Math.min(W, H) * 0.42 * Math.sqrt((i + 0.5) / Math.max(1, n));
+      pos[nd.id] = { x: W / 2 + r * Math.cos(a), y: H / 2 + r * Math.sin(a), vx: 0, vy: 0 };
+    });
+    var k = Math.sqrt((W * H) / Math.max(1, n)) * 0.55, iters = n > 400 ? 120 : 220;
+    for (var it = 0; it < iters; it++) {
+      var t = 1 - it / iters;
+      for (var i = 0; i < n; i++) {
+        var pa = pos[nodes[i].id];
+        for (var j = i + 1; j < n; j++) {
+          var pb = pos[nodes[j].id], dx = pa.x - pb.x, dy = pa.y - pb.y, d2 = dx * dx + dy * dy + 0.01;
+          if (d2 > 9 * k * k) continue;
+          var f = (k * k) / d2;
+          pa.vx += dx * f; pa.vy += dy * f; pb.vx -= dx * f; pb.vy -= dy * f;
+        }
+      }
+      edges.forEach(function (e) {
+        var p1 = pos[e.source], p2 = pos[e.target];
+        if (!p1 || !p2) return;
+        var dx = p2.x - p1.x, dy = p2.y - p1.y, d = Math.sqrt(dx * dx + dy * dy) + 0.01, f = d / k;
+        p1.vx += dx * f * 0.5; p1.vy += dy * f * 0.5; p2.vx -= dx * f * 0.5; p2.vy -= dy * f * 0.5;
+      });
+      nodes.forEach(function (nd) {
+        var p = pos[nd.id];
+        p.vx += (W / 2 - p.x) * 0.02; p.vy += (H / 2 - p.y) * 0.02;
+        var v = Math.sqrt(p.vx * p.vx + p.vy * p.vy) + 0.01, step = Math.min(v, 12 * t + 0.5);
+        p.x += p.vx / v * step; p.y += p.vy / v * step; p.vx = 0; p.vy = 0;
+      });
+    }
+    return pos;
+  }
+
+  function MemoryGraph() {
     var _d = useState(null), data = _d[0], setData = _d[1];
     var _s = useState(null), sel = _s[0], setSel = _s[1];
-    useEffect(function () { api("/memory/graph").then(setData).catch(function () { setData(null); }); }, []);
-    if (!data || !data.enabled || !data.nodes.length) return null;
-    var W = 640, H = 420, R = Math.min(W, H) / 2 - 60, cx = W / 2, cy = H / 2;
-    var pos = {};
-    data.nodes.forEach(function (n, i) {
-      var a = 2 * Math.PI * i / data.nodes.length - Math.PI / 2;
-      pos[n.id] = { x: cx + R * Math.cos(a), y: cy + R * Math.sin(a), n: n };
+    var _h = useState(null), hover = _h[0], setHover = _h[1];
+    var _q = useState(""), q = _q[0], setQ = _q[1];
+    var _f = useState({ focus: "", depth: 1 }), focus = _f[0], setFocus = _f[1];
+    var _x = useState({}), hidden = _x[0], setHidden = _x[1];
+    var _v = useState({ x: 0, y: 0, k: 1 }), view = _v[0], setView = _v[1];
+    var _doc = useState(null), doc = _doc[0], setDoc = _doc[1];
+    var _e = useState(""), err = _e[0], setErr = _e[1];
+    var _g = useState(null), dragState = _g[0], setDrag = _g[1];
+    var W = 900, H = 600;
+    function load() {
+      api("/memory/map?limit=300" + (focus.focus ? "&focus=" + encodeURIComponent(focus.focus) + "&depth=" + focus.depth : ""))
+        .then(function (g) { setData(g); setErr(""); }).catch(function (e2) { setErr(errText(e2)); });
+    }
+    useEffect(load, [focus.focus, focus.depth]);
+    var nodes = data ? data.nodes.filter(function (nd) { return !hidden[nd.type]; }) : [];
+    var ids = {};
+    nodes.forEach(function (nd) { ids[nd.id] = nd; });
+    var edges = data ? data.edges.filter(function (e2) { return ids[e2.source] && ids[e2.target]; }) : [];
+    var hiddenKey = Object.keys(hidden).filter(function (t) { return hidden[t]; }).join(",");
+    var pos = React.useMemo(function () { return layoutGraph(nodes, edges, W, H); }, [data, hiddenKey]);
+    if (!data || !data.total) return null;
+    var neigh = {};
+    edges.forEach(function (e2) {
+      (neigh[e2.source] = neigh[e2.source] || []).push(e2.target);
+      (neigh[e2.target] = neigh[e2.target] || []).push(e2.source);
     });
-    var colors = { person: "#2563eb", project: "#16a34a", organization: "#9333ea", place: "#ea580c", tool: "#0891b2", topic: "#ca8a04", other: "#6b7280" };
-    var related = sel ? data.edges.filter(function (e) { return e.src === sel || e.dst === sel; }) : [];
+    var lit = hover || sel;
+    var words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    function matches(nd) { return words.length > 0 && words.every(function (w) { return nd.label.toLowerCase().indexOf(w) >= 0; }); }
+    function isNeighbour(a, b) { return (neigh[a] || []).indexOf(b) >= 0; }
+    function pick(nd) {
+      setSel(nd.id); setDoc(null);
+      if (nd.type !== "session") api("/memory/doc?id=" + encodeURIComponent(nd.id)).then(setDoc).catch(function () { setDoc(null); });
+    }
+    function onWheel(ev) {
+      var k = Math.max(0.3, Math.min(5, view.k * (ev.deltaY < 0 ? 1.15 : 1 / 1.15)));
+      setView({ x: view.x, y: view.y, k: k });
+    }
+    function down(ev) { setDrag({ x: ev.clientX, y: ev.clientY, vx: view.x, vy: view.y }); }
+    function move(ev) {
+      if (!dragState) return;
+      setView({ x: dragState.vx + (ev.clientX - dragState.x) / view.k, y: dragState.vy + (ev.clientY - dragState.y) / view.k, k: view.k });
+    }
+    function up() { setDrag(null); }
+    function act(path, body, then) {
+      api(path, "POST", body).then(function () { if (then) then(); load(); }).catch(function (e2) { setErr(errText(e2)); });
+    }
+    var selNode = sel ? ids[sel] : null;
+    var types = Object.keys(data.types).sort();
     return h("div", { className: "flex flex-col gap-2 rounded-md border border-border p-3" },
-      h("div", { className: "flex items-center text-sm font-medium" }, T("Graphe des entités"), h(Help, { text: HELP.entity_graph })),
-      h("div", { className: "text-xs text-muted-foreground" }, T("{0} entité(s), {1} relation(s)", data.nodes.length, data.edges.length)),
-      h("svg", { viewBox: "0 0 " + W + " " + H, style: { width: "100%", maxWidth: W + "px", height: "auto" } },
-        data.edges.map(function (e) {
-          var a = pos[e.src], b = pos[e.dst], on = sel && (e.src === sel || e.dst === sel);
-          return h("line", { key: e.id, x1: a.x, y1: a.y, x2: b.x, y2: b.y, stroke: on ? "#111827" : "#d1d5db", strokeWidth: on ? 2 : 1 });
-        }),
-        data.nodes.map(function (n) {
-          var p = pos[n.id];
-          return h("g", { key: n.id, style: { cursor: "pointer" }, onClick: function () { setSel(sel === n.id ? null : n.id); } },
-            h("circle", { cx: p.x, cy: p.y, r: sel === n.id ? 8 : 6, fill: colors[n.type] || colors.other }),
-            h("text", { x: p.x, y: p.y - 10, fontSize: 11, textAnchor: "middle", fill: "currentColor" }, n.name));
+      h("div", { className: "flex items-center text-sm font-medium" }, T("Graphe de la mémoire"), h(Help, { text: HELP.memory_graph })),
+      err ? h("div", { className: "text-xs text-destructive" }, err) : null,
+      h("div", { className: "flex flex-wrap items-center gap-3 text-xs" },
+        types.map(function (t) {
+          return h("label", { key: t, className: "flex items-center gap-1" },
+            h("input", { type: "checkbox", checked: !hidden[t], onChange: function () { var n2 = Object.assign({}, hidden); n2[t] = !n2[t]; setHidden(n2); } }),
+            h("span", { style: { display: "inline-block", width: 9, height: 9, borderRadius: 9, background: GRAPH_COLORS[t] || "#64748b" } }),
+            graphTypeLabel(t) + " (" + data.types[t] + ")");
         })),
-      sel ? h("div", { className: "text-xs" },
-        h("div", { className: "font-medium" }, pos[sel].n.name + " (" + pos[sel].n.type + ")" +
-          (pos[sel].n.aliases.length ? " · " + T("aussi : {0}", pos[sel].n.aliases.join(", ")) : "")),
-        related.length ? related.map(function (e) {
-          return h("div", { key: e.id }, pos[e.src].n.name + " " + e.relation + " " + pos[e.dst].n.name);
-        }) : h("div", { className: "text-muted-foreground" }, T("Aucune relation."))) : null);
+      h("div", { className: "flex flex-wrap items-center gap-2" },
+        h("input", { className: inputCls, style: { maxWidth: "16rem" }, value: q, placeholder: T("mots à mettre en évidence"), onChange: function (ev) { setQ(ev.target.value); } }),
+        focus.focus ? h(Btn, { onClick: function () { setFocus({ focus: "", depth: 1 }); } }, T("Tout le graphe")) : null,
+        focus.focus ? h("select", { className: inputCls, style: { maxWidth: "8rem" }, value: focus.depth, onChange: function (ev) { setFocus({ focus: focus.focus, depth: +ev.target.value }); } },
+          [1, 2, 3].map(function (d) { return h("option", { key: d, value: d }, T("{0} lien(s)", d)); })) : null,
+        h(Btn, { onClick: function () { setView({ x: 0, y: 0, k: 1 }); } }, T("Recentrer")),
+        h("span", { className: "text-xs text-muted-foreground" }, T("{0} nœuds affichés sur {1}", nodes.length, data.total))),
+      h("div", { className: "flex flex-wrap gap-3" },
+        h("svg", { viewBox: "0 0 " + W + " " + H, onWheel: onWheel, onMouseDown: down, onMouseMove: move, onMouseUp: up, onMouseLeave: up,
+          style: { width: "100%", maxWidth: W + "px", height: "auto", flex: "1 1 600px", background: "#f8fafc", borderRadius: 8, cursor: dragState ? "grabbing" : "grab" } },
+          h("g", { transform: "translate(" + (W / 2) + "," + (H / 2) + ") scale(" + view.k + ") translate(" + (view.x - W / 2) + "," + (view.y - H / 2) + ")" },
+            edges.map(function (e2, i) {
+              var a = pos[e2.source], b = pos[e2.target], on = lit && (e2.source === lit || e2.target === lit);
+              return h("line", { key: i, x1: a.x, y1: a.y, x2: b.x, y2: b.y, stroke: on ? "#334155" : "#cbd5e1",
+                strokeOpacity: lit && !on ? 0.25 : 0.8, strokeWidth: (on ? 1.6 : 0.7) / view.k });
+            }),
+            nodes.map(function (nd) {
+              var p = pos[nd.id], r = 3 + Math.min(9, Math.sqrt(nd.degree || 0) * 1.6);
+              var dim = (lit && lit !== nd.id && !isNeighbour(lit, nd.id)) || (words.length > 0 && !matches(nd));
+              var label = nodes.length <= 40 || view.k > 1.4 || nd.id === lit || (lit && isNeighbour(lit, nd.id)) || matches(nd) || (nd.degree || 0) >= 6;
+              return h("g", { key: nd.id, style: { cursor: "pointer" }, opacity: dim ? 0.18 : 1,
+                  onMouseEnter: function () { setHover(nd.id); }, onMouseLeave: function () { setHover(null); },
+                  onMouseDown: function (ev) { ev.stopPropagation(); },
+                  onClick: function (ev) { ev.stopPropagation(); pick(nd); } },
+                h("circle", { cx: p.x, cy: p.y, r: r / Math.sqrt(view.k), fill: GRAPH_COLORS[nd.type] || "#64748b",
+                  stroke: nd.pinned ? "#111827" : "none", strokeWidth: 1.5 / view.k }),
+                label ? h("text", { x: p.x, y: p.y - r - 3, fontSize: 10 / view.k, textAnchor: "middle", fill: "#1f2937" }, nd.label.slice(0, 40)) : null);
+            }))),
+        selNode ? h("div", { className: "flex flex-col gap-2 text-xs", style: { flex: "0 1 260px", minWidth: 220 } },
+          h("div", { className: "font-medium" }, selNode.label),
+          h("div", { className: "text-muted-foreground" }, graphTypeLabel(selNode.type) +
+            (selNode.created_at ? " · " + new Date(selNode.created_at * 1000).toLocaleString() : "")),
+          doc ? h("pre", { className: "max-h-48 overflow-auto whitespace-pre-wrap rounded bg-muted p-2" }, doc.content || "") : null,
+          h("div", { className: "font-medium" }, T("Liens ({0})", (neigh[sel] || []).length)),
+          (neigh[sel] || []).slice(0, 30).map(function (o) {
+            var other = ids[o];
+            return h("button", { key: o, className: "text-left underline", onClick: function () { pick(other); } },
+              graphTypeLabel(other.type) + " · " + other.label.slice(0, 60));
+          }),
+          h("div", { className: "flex flex-wrap gap-2" },
+            h(Btn, { onClick: function () { setFocus({ focus: sel, depth: focus.depth || 1 }); } }, T("Vue locale")),
+            selNode.type !== "session" ? h(Btn, { onClick: function () { act("/memory/pin", { id: sel, pinned: !selNode.pinned }); } },
+              selNode.pinned ? T("Désépingler") : T("Épingler")) : null,
+            selNode.type !== "session" ? h(Btn, { onClick: function () {
+              if (window.confirm(T("Oublier ce souvenir ?"))) act("/memory/forget", { id: sel }, function () { setSel(null); });
+            } }, T("Oublier")) : null)) : null));
   }
 
   // Journal des accès à la mémoire (étape 6).

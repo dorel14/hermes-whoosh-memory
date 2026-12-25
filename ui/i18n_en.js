@@ -2,10 +2,19 @@
 // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
 // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
 var WM_EN = {
-  "Graphe des entités": "Entity graph",
-  "aussi : {0}": "also: {0}",
-  "Aucune relation.": "No relation.",
-  "Les personnes, projets, lieux et outils relevés dans les conversations, et leurs liens. Cliquez sur une entité pour voir ses relations. L'agent les consulte avec whoosh_entities (show, path).": "The people, projects, places and tools picked out of conversations, and how they are linked. Click an entity to see its relations. The agent reads them with whoosh_entities (show, path).",
+  "Graphe de la mémoire": "Memory graph",
+  "mots à mettre en évidence": "words to highlight",
+  "Tout le graphe": "Whole graph",
+  "{0} lien(s)": "{0} link(s)",
+  "Recentrer": "Recenter",
+  "{0} nœuds affichés sur {1}": "{0} nodes shown of {1}",
+  "Liens ({0})": "Links ({0})",
+  "Vue locale": "Local view",
+  "Oublier ce souvenir ?": "Forget this memory?",
+  "conversations": "conversations",
+  "échecs d'outils": "tool failures",
+  "USER.md (archives)": "USER.md (archives)",
+  "Tous les souvenirs et leurs liens de provenance : un fait relié aux conversations dont il vient, un résumé aux faits qu'il résume, une entité à ses relations et aux souvenirs qui la citent. Molette : zoom ; glisser : déplacer ; survol : voisins ; clic : texte, liens, épingler, oublier ; « Vue locale » : un souvenir et ses voisins.": "All memories and their provenance links: a fact linked to the conversations it came from, a summary to the facts it sums up, an entity to its relations and to the memories citing it. Wheel: zoom; drag: move; hover: neighbours; click: text, links, pin, forget; “Local view”: one memory and its neighbours.",
   "médias reçus": "received media",
   "actions": "actions",
   "sous-agents": "sub-agents",

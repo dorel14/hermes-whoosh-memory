@@ -765,8 +765,27 @@ leurs liens (« Lina travaille sur whoosh-ng »). Cela ne coûte pas d'appel en 
   - `show` : une entité, ses relations et les faits qui la concernent ;
   - `path` : comment deux entités sont liées, en trois relations au plus ;
   - `delete` : retire une entité erronée.
-- **Graphe** : le tableau de bord montre le graphe des entités. Un clic sur une entité affiche ses
-  relations.
+- **Graphe** : les entités et leurs relations apparaissent dans le graphe de la mémoire du
+  tableau de bord (ci-dessous).
+
+### Graphe de la mémoire, façon Obsidian
+
+La page d'état du tableau de bord montre **tous les souvenirs et leurs liens de provenance**.
+
+- **Nœuds** : notes, faits, résumés, entités, médias reçus, délégations, échecs d'outils, entrées
+  de MEMORY.md, et une conversation par session (ses tours regroupés).
+- **Liens** :
+  - un fait est relié aux conversations dont il vient ;
+  - un résumé, aux faits qu'il résume ;
+  - une entité, à ses relations, aux faits de même sujet et aux souvenirs qui citent son nom ;
+  - une note, un média ou une délégation, à la conversation où il est né.
+- **Disposition et navigation** : la disposition se fait par forces. La molette zoome, le
+  glisser déplace, le survol éclaire les voisins. Un clic ouvre un panneau avec le texte, les
+  liens, et les boutons pour épingler ou oublier le souvenir.
+- **Filtres et vue locale** : filtres par type et mots mis en évidence. La **vue locale** montre
+  un souvenir et ses voisins, à 1, 2 ou 3 liens.
+- **Limites** : 300 nœuds par défaut, les plus liés d'abord. Tout est calculé à la demande
+  (`GET /memory/map`), sans modèle.
 - **Oubli** : oublier les tours retire les relations qui n'avaient qu'eux pour source, puis les
   entités devenues orphelines. L'export JSONL inclut entités et relations.
 
