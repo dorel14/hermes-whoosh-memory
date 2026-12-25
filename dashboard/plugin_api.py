@@ -289,7 +289,24 @@ def status() -> dict[str, Any]:
         "dependencies": _dependencies(),
         "versions": _versions(),
         "vectors": _vectors_status(),
+        "facts": _facts_status(),
     }
+
+
+def _facts_status() -> dict[str, Any]:
+    """Faits tirés des conversations : réglage et compteurs de ``facts.db``."""
+    enabled = bool(_config().get("facts_extraction", False))
+    path = _data_dir() / "facts.db"
+    if not enabled and not path.exists():
+        return {"enabled": False}
+    try:
+        facts = importlib.import_module(f"{_PKG}.facts")
+        stats = facts.FactStore(path).stats() if path.exists() else {}
+    except Exception as exc:
+        return {"enabled": enabled, "error": str(exc)}
+    return {"enabled": enabled, "active": stats.get("active", 0),
+            "superseded": stats.get("superseded", 0), "retracted": stats.get("retracted", 0),
+            "sessions": stats.get("sessions", 0)}
 
 
 def _vectors_status() -> dict[str, Any]:

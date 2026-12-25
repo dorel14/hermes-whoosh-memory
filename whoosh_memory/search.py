@@ -526,6 +526,25 @@ class _Index:
                 }
         return None
 
+    def session_ids(self) -> dict[str, int]:
+        """Conversations indexées : ``session_id`` → date du dernier tour."""
+        out: dict[str, int] = {}
+        if self._whoosh is None:
+            for doc in (self._py.docs if self._py is not None else []):
+                meta = doc.get("meta") or {}
+                if doc.get("type") == "session_turn" and meta.get("session_id"):
+                    sid = str(meta["session_id"])
+                    out[sid] = max(out.get(sid, 0), int(meta.get("created_at") or 0))
+            return out
+        from whoosh.query import Term
+
+        with self._whoosh.searcher() as searcher:
+            for hit in searcher.search(Term("type", "session_turn"), limit=None, scored=False):
+                sid = str(hit.get("session_id") or "")
+                if sid:
+                    out[sid] = max(out.get(sid, 0), int(hit.get("created_at") or 0))
+        return out
+
     def list_docs(self, paths: Iterable[str]) -> list[dict]:
         """Documents dont le ``path`` est l'un de ``paths`` : ``{id, path, type, text, meta}``."""
         wanted = set(paths)

@@ -2,6 +2,8 @@
 // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
 // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
 var WM_EN = {
+  "Faits tirés des conversations : {0} actuels, {1} remplacés, {2} retirés ({3} conversations lues)": "Facts from conversations: {0} current, {1} replaced, {2} retracted ({3} conversations read)",
+  "En fin de conversation, le modèle auxiliaire de Hermes en extrait les faits durables (préférences, décisions, engagements). Une nouvelle valeur remplace l'ancienne, qui reste dans l'historique. L'agent les consulte avec whoosh_facts.": "At the end of a conversation, Hermes' auxiliary model extracts its durable facts (preferences, decisions, commitments). A new value replaces the old one, which stays in the history. The agent reads them with whoosh_facts.",
   "Recherche par le sens indisponible : {0}": "Search by meaning unavailable: {0}",
   "Recherche par le sens active ({0}, {1} souvenirs)": "Search by meaning active ({0}, {1} memories)",
   "Recherche par le sens : calcul des vecteurs {0} / {1} ; recherche par mots en attendant": "Search by meaning: computing vectors {0} / {1}; word search meanwhile",

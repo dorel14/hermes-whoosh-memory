@@ -676,6 +676,30 @@ L'index est stocké dans `$HERMES_HOME/whoosh-memory/index/`, un index par profi
 - **Mode dégradé.** Sans whoosh-ng, le plugin bascule sur un BM25 en pur Python (`index_bm25.json`).
 - **Vie privée.** Aucun dossier personnel (documents, photos) n'est indexé par défaut.
 
+## Faits tirés des conversations (optionnel)
+
+Avec **Faits tirés des conversations** (`facts_extraction`) dans Configuration › Mémoire, le
+modèle auxiliaire de Hermes lit chaque conversation terminée et en extrait les faits durables :
+préférences, décisions, engagements, faits sur les projets et les personnes.
+
+- Chaque fait garde :
+  - ses **sources** : les tours de la conversation ;
+  - ses **dates** : valable depuis, jusqu'à, enregistré le ;
+  - sa **certitude** : dit tel quel, ou déduit (marqué « supposé »).
+- **Une nouvelle valeur remplace l'ancienne sans l'effacer** : « préfère Python » puis « préfère
+  Rust » donne un fait actuel et un fait remplacé, avec sa date de fin. L'agent consulte
+  l'historique avec `whoosh_facts` (`history`).
+- Les faits actuels sont des souvenirs comme les autres : le rappel automatique et `whoosh_search`
+  les trouvent. Quand un fait est injecté, ses tours sources ne le sont pas, ce qui économise des
+  jetons.
+- **Visibilité** : un fait garde celle de sa conversation. Un fait d'un groupe ne sort pas du
+  groupe et ne remplace jamais un fait d'une conversation privée.
+- **Oubli** : oublier les tours d'un fait (`whoosh_forget`) retire le fait s'il n'a plus d'autre
+  source.
+- **Coût** : un appel au modèle par conversation, en fin de conversation. Le modèle se règle dans
+  `auxiliary.whoosh_memory_facts` de config.yaml. Les faits sont rangés dans
+  `$HERMES_HOME/whoosh-memory/facts.db` (SQLite).
+
 ## Recherche par le sens (embeddings, optionnel)
 
 Par défaut, la mémoire cherche par les mots (BM25, synonymes). Avec un modèle d'embeddings local,

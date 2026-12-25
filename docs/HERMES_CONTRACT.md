@@ -424,3 +424,27 @@ Revue du catalogue (2026-12-23). Une collection peut couvrir n'importe quel doss
   (module absent), seuls les motifs `SENSITIVE_PATTERNS` du plugin s'appliquent.
 - `collections_manager_contexts` vaut désormais `cron` par défaut : un agent délégué ne gère les
   collections que si l'utilisateur ajoute `subagent`.
+
+## 24. Faits tirés des conversations : `PluginLlm` et tâche auxiliaire (hermes-agent 7cc97ea7)
+
+- **Modèle** : `agent.plugin_llm.PluginLlm(plugin_id="whoosh-memory").complete_structured(
+  instructions=…, input=[PluginLlmTextInput(text=…)], json_schema=…, schema_name="memory_facts",
+  task="whoosh_memory_facts", timeout=120, purpose=…)`. C'est l'API des plugins, avec les
+  contrôles de confiance de Hermes (`plugins.entries.whoosh-memory.llm.*`). La réponse est lue
+  dans `result.parsed`, sinon dans le texte.
+- **Tâche** : `ctx.register_auxiliary_task("whoosh_memory_facts", display_name=…,
+  description=…)` dans `register(ctx)`. Le contexte des plugins de mémoire transmet tout
+  `register_*` à un vrai `PluginContext` (`plugins/memory/__init__.py`, `__getattr__`). Le
+  modèle se règle dans `auxiliary.whoosh_memory_facts` de config.yaml, sinon le modèle
+  auxiliaire par défaut.
+- **Quand** :
+  - `on_session_end` ;
+  - `on_session_switch`, pour la conversation quittée ;
+  - au démarrage, pour les conversations restées en attente (5 au plus).
+
+  L'appel se fait dans le thread d'écriture du plugin, sans tenir le verrou de l'index, et jamais
+  pendant un tour. Contextes secondaires (`cron`, `subagent`, `flush`) : rien, comme pour les
+  écritures.
+- **Entrée** : les tours indexés de la conversation, déjà caviardés par Hermes avant
+  `sync_turn` (`_redact_for_provider`). Les secrets restants sont masqués dans le texte des faits
+  (`redact_secrets`).

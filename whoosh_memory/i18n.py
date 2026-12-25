@@ -103,6 +103,14 @@ EN: dict[str, str] = {
     # -- réglages : sections ---------------------------------------------------------------
     "Modèle de vision (photos)": "Vision model (photos)",
     "Collections": "Collections",
+    "Faits tirés des conversations": "Facts from conversations",
+    "En fin de conversation, le modèle auxiliaire de Hermes (tâche whoosh_memory_facts) en "
+    "extrait les faits durables : préférences, décisions, engagements. Chacun garde ses sources "
+    "et ses dates ; une nouvelle valeur remplace l'ancienne sans l'effacer (historique avec "
+    "whoosh_facts). Un appel au modèle par conversation.": "At the end of a conversation, "
+    "Hermes' auxiliary model (task whoosh_memory_facts) extracts its durable facts: preferences, "
+    "decisions, commitments. Each keeps its sources and dates; a new value replaces the old one "
+    "without erasing it (history with whoosh_facts). One model call per conversation.",
     "Formes anglaises des mots": "English word forms",
     "auto : quand Hermes est en anglais, une recherche trouve aussi le pluriel et les "
     "conjugaisons d'un mot (refund → refunds, refunded) ; on / off : toujours / jamais. Mesuré : "

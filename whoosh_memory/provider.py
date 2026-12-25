@@ -34,7 +34,7 @@ from agent.memory_provider import (
     spawn_context_thread,
 )
 
-from . import builtin_memory, code_tools, notes, vision
+from . import builtin_memory, code_tools, facts, notes, vision
 from .collections import CollectionError, Collections
 from .config import load_config
 from .feedback import FeedbackStore
@@ -112,6 +112,10 @@ def register(ctx) -> None:
         vision.register_aux_task(ctx)
     except Exception as exc:  # une version de Hermes sans tâches auxiliaires de plugin
         logger.debug("whoosh-memory: tâche auxiliaire vision non enregistrée: %s", exc)
+    try:
+        facts.register_aux_task(ctx)
+    except Exception as exc:
+        logger.debug("whoosh-memory: tâche auxiliaire des faits non enregistrée: %s", exc)
     try:  # notes en cours de travail : ajoutées au résultat d'un outil (si activées)
         ctx.register_hook("transform_tool_result", notes.transform_tool_result)
     except Exception as exc:  # une version de Hermes sans hooks pour les plugins de mémoire
@@ -150,6 +154,7 @@ _COMPACT_DESCRIPTIONS = {
         "Search local memory (conversations, notes). Skill whoosh-memory:memoire."
     ),
     "whoosh_recall": "One merged search over memory, research and recall collections.",
+    "whoosh_facts": "Facts learned from conversations: list, history of one, or retract.",
     "whoosh_feedback": "Rate a recalled memory: helpful, unhelpful or outdated.",
     "whoosh_open": "Read a memory document by id or path, page by page.",
     "whoosh_add": "Remember a note.",
@@ -242,6 +247,8 @@ class WhooshMemoryProvider(MemoryProvider):
         self._vectors: Optional[VectorState] = None
         self._vec_scheduled = False
         self._lang_cache: Optional[str] = None
+        self._facts: Optional[facts.FactStore] = None
+        self._facts_llm: Any = None  # tests : remplace le modèle auxiliaire
 
     # -- identité / disponibilité --------------------------------------------
 
@@ -289,6 +296,13 @@ class WhooshMemoryProvider(MemoryProvider):
             if self._embeddings_wanted():
                 # Chargement du modèle (parfois long) puis rattrapage, hors du tour.
                 self._submit(self._load_embeddings, lock=None)
+            if self._config.get("facts_extraction", False):
+                try:
+                    self._facts = facts.FactStore(self._data_dir / "facts.db")
+                except Exception as exc:
+                    logger.warning("whoosh-memory: base des faits indisponible : %s", exc)
+                if self._facts is not None:  # conversations restées en attente
+                    self._submit(self._facts_catch_up, lock=None)
         elif self._embeddings_wanted():
             self._embeddings = _shared_embeddings(self._config, self._hermes_home, build=False)
         if self._config.get("skills_index", True):
@@ -355,6 +369,9 @@ class WhooshMemoryProvider(MemoryProvider):
 
     def on_session_end(self, messages: list[dict[str, Any]]) -> None:
         self._flush()
+        if self._facts is not None and self._session_id:
+            sid = self._session_id
+            self._submit(lambda: self._extract_facts(sid), lock=None)
 
     def on_session_switch(
         self,
@@ -367,6 +384,9 @@ class WhooshMemoryProvider(MemoryProvider):
     ) -> None:
         if reset:
             self._flush()
+        if self._facts is not None and self._session_id and self._session_id != new_session_id:
+            old = self._session_id
+            self._submit(lambda: self._extract_facts(old), lock=None)
         self._session_id = new_session_id or ""
         if self._notes is not None:
             notes.detach(self._notes.session_id)
@@ -523,6 +543,107 @@ class WhooshMemoryProvider(MemoryProvider):
             index.finish()
         if more:
             self._schedule_vectors()
+
+    # -- faits extraits (étape 2) -------------------------------------------------
+
+    def _extract_facts(self, session_id: str) -> Optional[dict[str, Any]]:
+        """Faits d'une conversation (thread d'écriture, hors tour). L'appel au modèle se fait
+        sans verrou ; seules les écritures dans l'index le prennent."""
+        store = self._facts
+        if store is None or not session_id:
+            return None
+        done = store.processed(session_id)
+        with self._index_lock:
+            index = _Index(self._index_dir)
+            turns = [d for d in index.list_docs([f"session:{session_id}"])
+                     if d.get("type") == "session_turn"]
+            index.finish()
+        if done and done.get("turns", 0) >= len(turns) and not done.get("error"):
+            return None  # rien de nouveau depuis le dernier passage
+        redact = None
+        if self._config.get("redact_secrets", True):
+            from .secrets_mask import mask_secrets
+
+            def redact(text: str) -> str:
+                return mask_secrets(text)[0]
+        result = facts.extract_session(
+            store, session_id, turns, llm=self._facts_llm, redact=redact,
+            min_turns=int(self._config.get("facts_min_turns", 2) or 2))
+        if result["error"]:
+            return result
+        with self._index_lock:
+            for old in result["retired"]:
+                whoosh_forget(str(self._index_dir), id=old)
+            for fact in result["facts"]:
+                doc = facts.fact_document(fact)
+                whoosh_add(str(self._index_dir), id=doc["id"], path=doc["path"],
+                           title=doc["title"], content=doc["content"], type="fact",
+                           meta=doc["meta"])
+        self._schedule_vectors()
+        return result
+
+    def _facts_catch_up(self, limit: int = 5) -> None:
+        """Au démarrage : les conversations terminées dont les faits n'ont pas été extraits
+        (processus arrêté avant la fin de l'extraction), les plus récentes d'abord."""
+        store = self._facts
+        if store is None:
+            return
+        with self._index_lock:
+            index = _Index(self._index_dir)
+            sessions = index.session_ids()
+            index.finish()
+        pending = [sid for sid, _last in sorted(sessions.items(), key=lambda kv: -kv[1])
+                   if sid != self._session_id and not store.processed(sid)]
+        for sid in pending[:limit]:
+            result = self._extract_facts(sid)
+            if result and result.get("error"):
+                break  # modèle indisponible : inutile d'insister
+
+    def _facts_tool(self, args: dict[str, Any]) -> dict[str, Any]:
+        store = self._facts
+        if store is None:
+            return {"error": "faits désactivés (réglage facts_extraction)"}
+        action = str(args.get("action") or "list")
+
+        def public(fact: dict[str, Any]) -> dict[str, Any]:
+            keys = ("id", "text", "kind", "subject", "attribute", "certainty", "status",
+                    "valid_from", "valid_to", "sources", "superseded_by")
+            out = {k: fact.get(k) for k in keys if fact.get(k) not in (None, "", [])}
+            out["sources"] = out.get("sources", [])[:5]
+            return out
+
+        if action == "history":
+            subject, attribute = str(args.get("subject") or ""), str(args.get("attribute") or "")
+            if not subject or not attribute:
+                return {"error": "subject et attribute sont obligatoires"}
+            rows = [f for f in store.history(subject, attribute) if self._visible(f["meta"])]
+            return {"facts": [public(f) for f in rows]}
+        if action == "retract":
+            fact = store.get(str(args.get("id") or ""))
+            if fact is None or not self._visible(fact["meta"]):
+                return {"error": "fait introuvable"}
+            store.retract(fact["id"])
+            self._flush()
+            with self._index_lock:
+                whoosh_forget(str(self._index_dir), id=fact["id"])
+            return {"ok": True, "id": fact["id"]}
+        words = [w for w in str(args.get("query") or "").lower().split() if w]
+        rows = [f for f in store.active() if self._visible(f["meta"])
+                and all(w in (f["text"] + " " + f["subject"] + " " + f["attribute"]).lower()
+                        for w in words)]
+        return {"facts": [public(f) for f in rows[:50]], "count": len(rows)}
+
+    def _forget_facts_of(self, turn_ids: Iterable[str]) -> list[str]:
+        """Un tour oublié : les faits qui n'avaient que lui (et d'autres tours oubliés) pour
+        source sont retirés, et leur document aussi."""
+        if self._facts is None:
+            return []
+        retracted: list[str] = []
+        for turn_id in turn_ids:
+            retracted.extend(self._facts.drop_source(turn_id))
+        for fact_id in retracted:
+            whoosh_forget(str(self._index_dir), id=fact_id)
+        return retracted
 
     def _hybrid_kwargs(self) -> dict[str, Any]:
         """Paramètres de :func:`whoosh_search` : hybride si tous les vecteurs du modèle courant
@@ -785,6 +906,15 @@ class WhooshMemoryProvider(MemoryProvider):
             hits = [h for h in hits if h.coverage is None or h.coverage >= min_coverage
                     or (min_sim is not None and h.vector_score is not None
                         and h.vector_score >= min_sim)]
+        if prefetch and self._facts is not None:
+            # Un fait trouvé résume ses tours sources : pas besoin de les injecter aussi.
+            covered: set[str] = set()
+            for h in hits:
+                if h.doc_id.startswith("fact:"):
+                    found = self._facts.get(h.doc_id)
+                    covered.update(found["sources"] if found else ())
+            if covered:
+                hits = [h for h in hits if h.doc_id not in covered]
         if skip_current:
             hits = [h for h in hits if h.path != current]
         if not self._config.get("prefetch_bot_turns", False):
@@ -1218,6 +1348,8 @@ class WhooshMemoryProvider(MemoryProvider):
             hidden.add("whoosh_veille_add")
         if self._recall_mode() != "unified":
             hidden.add("whoosh_recall")  # même recherche que les outils séparés : inutile
+        if self._facts is None and not self._config.get("facts_extraction", False):
+            hidden.add("whoosh_facts")
         out = []
         for schema in schemas:
             if schema["name"] in hidden:
@@ -1343,6 +1475,27 @@ class WhooshMemoryProvider(MemoryProvider):
                         },
                     },
                     "required": ["query"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "whoosh_facts",
+                "description": (
+                    "Facts learned from past conversations (preferences, decisions, "
+                    "commitments), each with its source turns and dates. list: current facts; "
+                    "history: every value an attribute had, newest first (e.g. what the user "
+                    "used before); retract: mark a fact as wrong."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "action": {"type": "string", "enum": ["list", "history", "retract"]},
+                        "subject": {"type": "string", "description": "history: e.g. user"},
+                        "attribute": {"type": "string", "description": "history"},
+                        "id": {"type": "string", "description": "retract: fact id"},
+                        "query": {"type": "string", "description": "list: filter words"},
+                    },
+                    "required": ["action"],
                     "additionalProperties": False,
                 },
             },
@@ -1770,6 +1923,9 @@ class WhooshMemoryProvider(MemoryProvider):
                 return {"error": str(exc)}
             return {"ok": True, "id": doc_id, "weight": entry["weight"]}
 
+        if tool_name == "whoosh_facts":
+            return self._facts_tool(args)
+
         if tool_name == "whoosh_recall":
             query = str(args.get("query") or "").strip()
             if not query:
@@ -1822,12 +1978,26 @@ class WhooshMemoryProvider(MemoryProvider):
                 return {"error": "suppression par path réservée à un admin, hors groupe"}
             self._flush()
             with self._index_lock:
+                turn_ids: list[str] = []
                 if args.get("id"):
                     doc = whoosh_open(index_dir, id=args.get("id"), max_chars=1)
                     if doc is None or not self._visible(doc.get("meta") or {}):
                         return {"error": "document introuvable"}
+                    turn_ids = [str(args["id"])]
+                elif self._facts is not None:
+                    index = _Index(self._index_dir)
+                    turn_ids = [d["id"] for d in index.list_docs([str(args["path"])])]
+                    index.finish()
                 removed = whoosh_forget(index_dir, id=args.get("id"), path=args.get("path"))
-            return {"removed": removed}
+                if self._facts is not None and str(args.get("id", "")).startswith("fact:"):
+                    self._facts.retract(str(args["id"]))
+                    retracted = [str(args["id"])]
+                else:
+                    retracted = self._forget_facts_of(turn_ids)
+            out: dict[str, Any] = {"removed": removed}
+            if retracted:
+                out["facts_retracted"] = retracted
+            return out
 
         if tool_name == "whoosh_skill_search":
             if self._skills is None:
@@ -2463,6 +2633,17 @@ class WhooshMemoryProvider(MemoryProvider):
                 "maximum": 1,
                 "when": {"embedding_provider": ["libembedding", "fastembed",
                                                 "sentence-transformers", "ollama"]},
+            },
+            {
+                "key": "facts_extraction",
+                "label": "Faits tirés des conversations",
+                "description": "En fin de conversation, le modèle auxiliaire de Hermes (tâche "
+                "whoosh_memory_facts) en extrait les faits durables : préférences, décisions, "
+                "engagements. Chacun garde ses sources et ses dates ; une nouvelle valeur remplace "
+                "l'ancienne sans l'effacer (historique avec whoosh_facts). Un appel au modèle par "
+                "conversation.",
+                "type": "boolean",
+                "default": False,
             },
             {
                 "key": "work_notes",

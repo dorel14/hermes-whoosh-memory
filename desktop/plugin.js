@@ -253,6 +253,8 @@ function SmallBadge(props) {
 // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
 // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
 var WM_EN = {
+  "Faits tirés des conversations : {0} actuels, {1} remplacés, {2} retirés ({3} conversations lues)": "Facts from conversations: {0} current, {1} replaced, {2} retracted ({3} conversations read)",
+  "En fin de conversation, le modèle auxiliaire de Hermes en extrait les faits durables (préférences, décisions, engagements). Une nouvelle valeur remplace l'ancienne, qui reste dans l'historique. L'agent les consulte avec whoosh_facts.": "At the end of a conversation, Hermes' auxiliary model extracts its durable facts (preferences, decisions, commitments). A new value replaces the old one, which stays in the history. The agent reads them with whoosh_facts.",
   "Recherche par le sens indisponible : {0}": "Search by meaning unavailable: {0}",
   "Recherche par le sens active ({0}, {1} souvenirs)": "Search by meaning active ({0}, {1} memories)",
   "Recherche par le sens : calcul des vecteurs {0} / {1} ; recherche par mots en attendant": "Search by meaning: computing vectors {0} / {1}; word search meanwhile",
@@ -790,6 +792,7 @@ function createWhooshMemoryUI(env) {
     template_save: "Enregistre les champs ci-dessus (et la consigne pour des photos) comme modèle réutilisable par cet agent. Si le partage des modèles est activé dans la configuration, tu peux aussi le proposer à tous les agents de l'installation.",
     template_delete: "Supprime ce modèle enregistré. Les collections déjà créées avec lui ne changent pas.",
     prompt: "Texte ajouté à la consigne envoyée au modèle de vision : qui est sur les photos, langue, style, ce qu'il faut ignorer. Pour un serveur MCP, il faut aussi renseigner « Argument consigne de l'outil » dans les réglages, sinon la consigne n'est pas transmise.",
+    facts: "En fin de conversation, le modèle auxiliaire de Hermes en extrait les faits durables (préférences, décisions, engagements). Une nouvelle valeur remplace l'ancienne, qui reste dans l'historique. L'agent les consulte avec whoosh_facts.",
     vectors: "Chaque souvenir reçoit un vecteur calculé en arrière-plan par le modèle d'embeddings choisi dans Configuration › Mémoire. La recherche combine mots et sens une fois tous les souvenirs vectorisés ; avant, elle se fait par mots. Changer de modèle relance le calcul.",
     vision_tool: "Outil du serveur MCP qui décrit les fichiers de cette collection, par exemple un outil pour les vidéos (analyze_animation_json) à côté de celui des photos. Vide : l'outil choisi dans les réglages. Changer d'outil relance les descriptions. Son argument image est détecté (image_base64, video_base64…).",
     media: "Images : photos (jpg, png, webp…). Vidéos : GIF animés et courtes vidéos (mp4, webm, mov…), envoyés tels quels au serveur MCP qui en extrait des images ; taille limitée par le réglage « Taille max d'une vidéo ».",
@@ -1563,6 +1566,9 @@ function createWhooshMemoryUI(env) {
           data.vectors.error ? T("Recherche par le sens indisponible : {0}", data.vectors.error)
             : data.vectors.ready ? T("Recherche par le sens active ({0}, {1} souvenirs)", data.vectors.model, count(data.vectors.done))
               : T("Recherche par le sens : calcul des vecteurs {0} / {1} ; recherche par mots en attendant", count(data.vectors.done), count(data.vectors.total))) : null,
+        data && data.facts && data.facts.enabled ? h("div", { className: "text-xs text-muted-foreground", title: HELP.facts },
+          T("Faits tirés des conversations : {0} actuels, {1} remplacés, {2} retirés ({3} conversations lues)",
+            count(data.facts.active || 0), count(data.facts.superseded || 0), count(data.facts.retracted || 0), count(data.facts.sessions || 0))) : null,
         data && data.dependencies && data.dependencies.ok === false
           ? h("div", { className: "rounded-md border border-destructive p-3 text-sm text-destructive", role: "alert" },
             h("div", { className: "font-medium" }, T("Dépendance manquante : whoosh-ng")),
