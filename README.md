@@ -59,7 +59,8 @@ memory:
   provider: whoosh-memory
 ```
 
-puis `hermes memory setup` pour régler les options.
+puis `hermes memory setup` pour activer le plugin. Les options se règlent dans les onglets
+**Réglages** et **Vision** de la page Whoosh Memory.
 
 ## Outils exposés à l'agent
 
@@ -561,8 +562,8 @@ seule source (`ui/core.js`, `python scripts/build_ui.py`) et servies par le mêm
 
 | Interface | Fichier | Où la trouver |
 |---|---|---|
-| Webapp et Hermes Desktop | `desktop/plugin.js` (Desktop Plugin SDK) | bouton **Whoosh Memory** dans la barre latérale (page `/whoosh-memory`) ; réglages dans **Paramètres › Plugins › Whoosh Memory** |
-| Ancien dashboard | `dashboard/dist/index.js` | entrée **Whoosh Memory** de la section « Plugins » du menu, réglages en bas de l'onglet |
+| Webapp et Hermes Desktop | `desktop/plugin.js` (Desktop Plugin SDK) | bouton **Whoosh Memory** dans la barre latérale (page `/whoosh-memory`) ; réglages dans ses onglets **Réglages** et **Vision** |
+| Ancien dashboard | `dashboard/dist/index.js` | entrée **Whoosh Memory** de la section « Plugins » du menu, mêmes onglets |
 
 La page est rangée en cinq onglets, toujours visibles en haut :
 
@@ -574,8 +575,9 @@ La page est rangée en cinq onglets, toujours visibles en haut :
 | **Réglages** | tous les réglages généraux en 7 groupes (rappel automatique, recherche, faits et entités, contenu indexé, collections, confidentialité et accès, outils et intégrations), avec une recherche ; les réglages oui / non sont des interrupteurs (dont `recall_indicator`, groupe Rappel) |
 | **Vision** | état du modèle de vision, réglages en sous-onglets (fournisseur, authentification, outil MCP, photos et vidéos) et **Tester** sur une image d'une collection de photos |
 
-Les réglages restent aussi déclarés à Hermes (`get_config_schema`) : `hermes memory setup` et la
-page de réglages de Hermes les montrent toujours, avec le même fichier `config.json` derrière.
+Les réglages ne se règlent **que** dans ces onglets : ni Configuration › Mémoire, ni
+`hermes memory setup`, ni Paramètres › Plugins ne les montrent (`get_config_schema` renvoie `[]`,
+ce que le contrat de Hermes permet). Un seul fichier derrière : `config.json`.
 
 Détail :
 
@@ -592,16 +594,15 @@ Détail :
   `collections_allowed_roots`), on voit le nombre d'images de chaque dossier et un aperçu, puis
   « Choisir ce dossier » ;
 - **Réglages** : modèle de vision (backend, serveur MCP, consigne, clés d'API…) et règles des
-  collections (racines autorisées, contextes d'agent gestionnaires). Ces réglages ne sont pas dans
-  Configuration › Mémoire ; les clés d'API sont enregistrées dans le `.env` du profil, jamais dans
-  `config.json` ;
+  collections (racines autorisées, contextes d'agent gestionnaires). Les clés d'API sont
+  enregistrées dans le `.env` du profil (API de Hermes), jamais dans `config.json` ;
 - pour une collection de veille, le formulaire montre la fiche enregistrée pour chaque source (champs
   remplis par l'agent et champs tenus à jour automatiquement) ;
 - une bulle d'aide (« ? » ou survol) sur chaque champ et chaque bouton.
 
 **Langue** : la page suit la langue choisie dans Hermes (Paramètres › Apparence du Webapp et de
 Desktop ; navigateur pour l'ancien dashboard), en français ou en anglais (anglais pour toute autre
-langue). Les libellés de Configuration › Mémoire suivent `display.language` de Hermes. Les textes de
+langue). Les textes de
 l'interface sont dans `ui/core.js` (français) et `ui/i18n_en.js` (anglais), ceux renvoyés par le
 serveur dans `whoosh_memory/i18n.py` ; un test vérifie que tout texte a sa traduction.
 
@@ -623,8 +624,8 @@ autorisées. Les indexations lancées depuis la page tournent en arrière-plan p
 
 ## Backend vision (pour les photos)
 
-Le modèle qui décrit les photos se choisit avec `vision_backend`, dans **Paramètres › Plugins ›
-Whoosh Memory** (Webapp, Hermes Desktop) ou la section **Réglages** de l'onglet de l'ancien dashboard.
+Le modèle qui décrit les photos se choisit avec `vision_backend`, dans l'onglet **Vision** de la
+page Whoosh Memory.
 Seuls les champs utiles au choix en cours s'affichent : avec un serveur MCP déclaré dans Hermes, la
 page indique l'URL, le transport et les en-têtes repris et ne demande aucune authentification ; les
 champs d'authentification n'apparaissent qu'en saisie manuelle ou pour une API OpenAI, et seulement
@@ -658,10 +659,9 @@ SDK `mcp`, fourni par l'extra `mcp` de Hermes.
 
 ## Configuration
 
-Fichier : `$HERMES_HOME/whoosh-memory/config.json`. Les réglages mémoire ci-dessous se modifient via
-`hermes memory setup` ou Configuration › Mémoire. Les réglages du modèle de vision
-(`vision_*`, `photos_*`) et des collections (`collections_*`) se modifient dans la section **Réglages**
-de la page Whoosh Memory ; les réglages de veille sont propres à chaque collection de veille.
+Fichier : `$HERMES_HOME/whoosh-memory/config.json`. Tous les réglages se modifient dans les onglets
+**Réglages** et **Vision** de la page Whoosh Memory ; les réglages de veille sont propres à chaque
+collection de veille.
 
 | Clé | Défaut | Rôle |
 |-----|--------|------|
@@ -671,7 +671,7 @@ de la page Whoosh Memory ; les réglages de veille sont propres à chaque collec
 | `prefetch_max_chars` | `3000` | Budget de caractères du contexte injecté |
 | `prefetch_bot_turns` | `false` | Rappeler aussi, dans un groupe, les messages d'autres bots (toujours cherchables, marqués `author_is_bot`) |
 | `prefetch_current_session` | `false` | Rappeler aussi les échanges de la conversation en cours (déjà dans le contexte : les réinjecter fait répéter l'agent) |
-| `recall_indicator` | `false` | Ligne « 🧠 whoosh-memory — recalled N memories » dans le chat ; `true` l'affiche. Le rappel a lieu dans tous les cas. Réglable dans l'onglet du tableau de bord (« Affichage dans le chat ») |
+| `recall_indicator` | `false` | Ligne « 🧠 whoosh-memory — recalled N memories » dans le chat ; `true` l'affiche. Le rappel a lieu dans tous les cas. Interrupteur dans l'onglet Réglages, groupe Rappel automatique |
 | `skills_index` | `true` | Indexer le contenu des skills |
 | `skills_max_file_kb` | `256` | Taille maximale d'un fichier annexe indexé |
 | `recall_scope` | `auto` | Règles de visibilité des souvenirs (`auto` ou `all`) |
@@ -718,13 +718,13 @@ L'écran État du tableau de bord a un panneau **Explorer la mémoire** :
   les souvenirs, tous les faits (historique compris) et les épinglages. Les vecteurs ne sont pas
   exportés : ils sont recalculés à l'arrivée. Un import ne double rien : même identifiant, même
   souvenir.
-- **Durée de conservation** (`memory_retention_days`, Configuration › Mémoire) : au démarrage, les
+- **Durée de conservation** (`memory_retention_days`, onglet Réglages) : au démarrage, les
   tours de conversation plus anciens sont supprimés, sauf les épinglés. Les faits, notes et
   entrées de MEMORY.md restent. Avec 0 (défaut), tout est gardé.
 
 ## Faits tirés des conversations (optionnel)
 
-Avec **Faits tirés des conversations** (`facts_extraction`) dans Configuration › Mémoire, le
+Avec **Faits tirés des conversations** (`facts_extraction`, onglet Réglages), le
 modèle auxiliaire de Hermes lit chaque conversation terminée et en extrait les faits durables :
 préférences, décisions, engagements, faits sur les projets et les personnes.
 
@@ -1010,7 +1010,7 @@ elle cherche aussi par le sens : une question formulée autrement retrouve le so
 1. Installer le fournisseur dans l'environnement Python de Hermes, par exemple
    `pip install libembedding-ng` (léger, CPU, conseillé sur ARM). `fastembed`,
    `sentence-transformers` et un serveur `ollama` conviennent aussi.
-2. Dans Configuration › Mémoire : **Recherche par le sens** = `libembedding` (ou le fournisseur
+2. Dans l'onglet Réglages, groupe Recherche : **Recherche par le sens** = `libembedding` (ou le fournisseur
    installé) et **Modèle d'embeddings** = `multilingual-e5-small` (défaut, multilingue, 384
    dimensions). Le modèle est téléchargé au premier usage.
 3. Redémarrer Hermes.

@@ -6,7 +6,7 @@
 // env : React, h (createElement), components {Card, CardHeader, CardTitle, CardContent, Badge},
 // button(props, active, children), api(path, method, body) -> Promise<JSON>,
 // thumb(path) -> Promise<{url, release?} | null>, confirm(text), later(fn), onProgress(fn) -> dispose,
-// pollActive / pollIdle (ms), liveText, settingsWhere, inlineSettings, openSettings?.
+// pollActive / pollIdle (ms), liveText, settingsWhere.
 function createWhooshMemoryUI(env) {
   "use strict";
   var React = env.React;
@@ -122,7 +122,7 @@ function createWhooshMemoryUI(env) {
     prompt: "Texte ajouté à la consigne envoyée au modèle de vision : qui est sur les photos, langue, style, ce qu'il faut ignorer. Pour un serveur MCP, il faut aussi renseigner « Argument consigne de l'outil » dans les réglages, sinon la consigne n'est pas transmise.",
     memory_explorer: "Tous les souvenirs de l'index mémoire de ce profil : tours de conversation, faits, notes et entrées de MEMORY.md. Épingler un souvenir le place plus haut dans le rappel et le protège de la durée de conservation. Oublier le supprime, ainsi que les faits qui n'avaient que lui pour source. L'export (JSONL versionné) sert de sauvegarde ou à passer la mémoire sur une autre machine ; les vecteurs sont recalculés à l'arrivée.",
     facts: "En fin de conversation, le modèle auxiliaire de Hermes en extrait les faits durables (préférences, décisions, engagements). Une nouvelle valeur remplace l'ancienne, qui reste dans l'historique. L'agent les consulte avec whoosh_facts.",
-    vectors: "Chaque souvenir reçoit un vecteur calculé en arrière-plan par le modèle d'embeddings choisi dans Configuration › Mémoire. La recherche combine mots et sens une fois tous les souvenirs vectorisés ; avant, elle se fait par mots. Changer de modèle relance le calcul.",
+    vectors: "Chaque souvenir reçoit un vecteur calculé en arrière-plan par le modèle d'embeddings choisi dans l'onglet Réglages (groupe Recherche). La recherche combine mots et sens une fois tous les souvenirs vectorisés ; avant, elle se fait par mots. Changer de modèle relance le calcul.",
     vision_tool: "Outil du serveur MCP qui décrit les fichiers de cette collection, par exemple un outil pour les vidéos (analyze_animation_json) à côté de celui des photos. Vide : l'outil choisi dans les réglages. Changer d'outil relance les descriptions. Son argument image est détecté (image_base64, video_base64…).",
     media: "Images : photos (jpg, png, webp…). Vidéos : GIF animés et courtes vidéos (mp4, webm, mov…), envoyés tels quels au serveur MCP qui en extrait des images ; taille limitée par le réglage « Taille max d'une vidéo ».",
     prompt_mode: "« Ajoutée » : ta consigne puis la liste des champs à remplir en JSON (modèles capables : Hermes, API OpenAI). « Seule » : ta consigne est envoyée telle quelle ; la réponse libre va dans le champ « description… » (petits modèles comme moondream).",
@@ -152,7 +152,7 @@ function createWhooshMemoryUI(env) {
     idx_veille: "Articles de veille enregistrés par l'agent (whoosh_veille_add).",
     backend: "Le modèle de vision se règle dans {where} : Hermes, serveur MCP (ex. moondream) ou API compatible OpenAI.",
     purge: "Supprime les fiches plus anciennes que l'âge maximal de la collection (fait aussi au démarrage de l'agent).",
-    settings: "Réglages propres à whoosh-memory : modèle de vision des photos et règles des collections. Les réglages de la mémoire elle-même (rappel, skills, admins) restent dans Configuration › Mémoire. Les scans lancés ici les appliquent tout de suite ; l'agent les prend à sa prochaine session.",
+    settings: "Tous les réglages de whoosh-memory, et seulement ici : rappel, recherche, faits, contenu indexé, collections, accès, outils (onglet Réglages) et modèle de vision (onglet Vision). Les scans lancés ici les appliquent tout de suite ; l'agent les prend à sa prochaine session.",
     secret_clear: "Supprime le secret du .env du profil.",
     agent: "Agent (profil Hermes) dont la page affiche et modifie la mémoire, les collections et les réglages, serveurs MCP compris. Par défaut, celui de la conversation en cours ; le choix est retenu.",
     skills_update: "Indexe les skills ajoutés ou modifiés depuis le dernier passage. Fait aussi automatiquement à l'ouverture de cette page et au début de chaque conversation.",
@@ -2576,5 +2576,5 @@ function createWhooshMemoryUI(env) {
     };
   }
 
-  return { Page: withAgent(WhooshMemoryPage), Settings: withAgent(SettingsPanel), Indexing: IndexingPanel };
+  return { Page: withAgent(WhooshMemoryPage), Indexing: IndexingPanel };
 }

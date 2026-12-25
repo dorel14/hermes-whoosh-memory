@@ -288,10 +288,10 @@ configuration, lue par `hermes_cli.config.load_config_readonly()` (API publique)
 
 ## 17. Réglages dans l'onglet du plugin
 
-- La page Configuration › Mémoire affiche `get_config_schema()` et enregistre avec `save_config`
-  (fusion). Le plugin n'y expose plus que les réglages mémoire ; les réglages `vision_*`, `photos_*` et
-  `collections_*` sont servis par `tab_settings_schema()` et l'onglet (`GET/PUT
-  /api/plugins/whoosh-memory/settings`).
+- `get_config_schema()` renvoie `[]` (permis : « [] if none ») : Configuration › Mémoire et
+  `hermes memory setup` ne montrent aucun réglage, `hermes memory setup` sert seulement à activer le
+  plugin. Tous les réglages sont servis par `grouped_settings_schema()` aux onglets Réglages et Vision
+  de la page (`GET /api/plugins/whoosh-memory/settings?view=all`, `PUT …/settings`).
 - Les valeurs simples passent par `WhooshMemoryProvider.save_config` (même `config.json`). Les secrets
   (`secret: true`) passent par `hermes_cli.config.save_env_value` / `remove_env_value` (module autorisé
   par `plugin_api.json`) : ils vont dans le `.env` du profil, jamais dans `config.json`, et l'API ne
@@ -314,7 +314,7 @@ configuration, lue par `hermes_cli.config.load_config_readonly()` (API publique)
   `$HERMES_HOME/desktop-plugins/<id>/` de la machine qui sert le Webapp, même sans Desktop. La partie
   interface est désactivée par défaut (Capacités › Plugins).
 - Contributions utilisées : `ROUTES_AREA` (`/whoosh-memory`), `SIDEBAR_NAV_AREA` (codicon `database`),
-  `ctx.registerSettingsPage` (Paramètres › Plugins, appelée avec `?.` pour les hôtes plus anciens). Les
+  pas de `ctx.registerSettingsPage` : les réglages sont dans les onglets de la page. Les
   données passent par `ctx.rest(path, {method, body})` → `/api/plugins/whoosh-memory/<path>` avec le
   profil de l'agent actif (`?profile=`), et `ctx.onEvent`. `ctx.rest` ne renvoie que du JSON : aperçus
   d'images par `GET /thumb.json` (`data:` URL).

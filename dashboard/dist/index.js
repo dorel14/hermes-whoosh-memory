@@ -174,7 +174,7 @@
     "Recherche par le sens indisponible : {0}": "Search by meaning unavailable: {0}",
     "Recherche par le sens active ({0}, {1} souvenirs)": "Search by meaning active ({0}, {1} memories)",
     "Recherche par le sens : calcul des vecteurs {0} / {1} ; recherche par mots en attendant": "Search by meaning: computing vectors {0} / {1}; word search meanwhile",
-    "Chaque souvenir reçoit un vecteur calculé en arrière-plan par le modèle d'embeddings choisi dans Configuration › Mémoire. La recherche combine mots et sens une fois tous les souvenirs vectorisés ; avant, elle se fait par mots. Changer de modèle relance le calcul.": "Each memory gets a vector computed in the background by the embedding model chosen in Configuration › Memory. Search combines words and meaning once every memory has its vector; until then it uses words. Changing the model restarts the computation.",
+    "Chaque souvenir reçoit un vecteur calculé en arrière-plan par le modèle d'embeddings choisi dans l'onglet Réglages (groupe Recherche). La recherche combine mots et sens une fois tous les souvenirs vectorisés ; avant, elle se fait par mots. Changer de modèle relance le calcul.": "Each memory gets a vector computed in the background by the embedding model chosen in the Settings tab (Search group). Search combines words and meaning once every memory has its vector; until then it uses words. Changing the model restarts the computation.",
     "Outil des réglages ({0})": "Tool from the settings ({0})",
     "vide : outil des réglages": "empty: tool from the settings",
     "Outil MCP de la collection": "Collection MCP tool",
@@ -301,7 +301,6 @@
     "interrompu (plus de nouvelles depuis {0}) à {1} / {2}": "interrupted (no news for {0}) at {1} / {2}",
     "jamais indexée": "never indexed",
     "Photos de famille prises en extérieur. Décris en français, de façon neutre et factuelle.": "Family photos taken outdoors. Describe in English, neutrally and factually.",
-    "la section « Réglages » de cet onglet": "the \"Settings\" section of this tab",
     "Le modèle de vision se règle dans {where} : Hermes, serveur MCP (ex. moondream) ou API compatible OpenAI.": "The vision model is set in {where}: Hermes, an MCP server (e.g. moondream) or an OpenAI-compatible API.",
     "Le plugin s'y connecte lui-même.": "The plugin connects to it directly.",
     "Le schéma est le même pour toutes les collections de veille : l'agent remplit les champs « agent » avec whoosh_veille_add, les autres sont tenus à jour automatiquement. La recherche porte sur le titre, le résumé, les points clés et les thèmes.": "The schema is the same for every research collection: the agent fills the \"agent\" fields with whoosh_veille_add, the others are kept up to date automatically. Search covers the title, summary, key points and topics.",
@@ -332,7 +331,7 @@
     "OAuth : utilisable quand Hermes a connecté ce serveur (après une conversation).": "OAuth: usable once Hermes has connected this server (after a conversation).",
     "Outils ajoutés à codemode.": "Tools added to codemode.",
     "Ouvrir le chemin saisi (il doit se trouver sous une racine autorisée).": "Open the typed path (it must be under an allowed root).",
-    "Paramètres › Plugins › Whoosh Memory": "Settings › Plugins › Whoosh Memory",
+    "l’onglet « Réglages » de la page Whoosh Memory": "the \"Settings\" tab of the Whoosh Memory page",
     "Parcourir le serveur…": "Browse the server…",
     "Parcourir les dossiers du serveur pour choisir ceux à indexer.": "Browse the server's folders to choose the ones to index.",
     "Pas de dossier : l'agent (souvent une tâche cron) y enregistre ses sources avec whoosh_veille_add.": "No folder: the agent (often a cron job) saves its sources here with whoosh_veille_add.",
@@ -359,7 +358,7 @@
     "Rien à enregistrer.": "Nothing to save.",
     "rien à faire": "nothing to do",
     "Réglages": "Settings",
-    "Réglages propres à whoosh-memory : modèle de vision des photos et règles des collections. Les réglages de la mémoire elle-même (rappel, skills, admins) restent dans Configuration › Mémoire. Les scans lancés ici les appliquent tout de suite ; l'agent les prend à sa prochaine session.": "whoosh-memory's own settings: the vision model for photos and the collection rules. Settings of the memory itself (recall, skills, admins) stay in Configuration › Memory. Scans started here apply them at once; the agent picks them up in its next session.",
+    "Tous les réglages de whoosh-memory, et seulement ici : rappel, recherche, faits, contenu indexé, collections, accès, outils (onglet Réglages) et modèle de vision (onglet Vision). Les scans lancés ici les appliquent tout de suite ; l'agent les prend à sa prochaine session.": "All whoosh-memory settings, and only here: recall, search, facts, indexed content, collections, access, tools (Settings tab) and the vision model (Vision tab). Scans started here apply them at once; the agent picks them up in its next session.",
     "Secret rangé dans le .env du profil par Hermes ; jamais affiché ici.": "Secret stored in the profile's .env by Hermes; never shown here.",
     "Skills": "Skills",
     "skills": "skills",
@@ -594,7 +593,7 @@
   // env : React, h (createElement), components {Card, CardHeader, CardTitle, CardContent, Badge},
   // button(props, active, children), api(path, method, body) -> Promise<JSON>,
   // thumb(path) -> Promise<{url, release?} | null>, confirm(text), later(fn), onProgress(fn) -> dispose,
-  // pollActive / pollIdle (ms), liveText, settingsWhere, inlineSettings, openSettings?.
+  // pollActive / pollIdle (ms), liveText, settingsWhere.
   function createWhooshMemoryUI(env) {
     "use strict";
     var React = env.React;
@@ -710,7 +709,7 @@
       prompt: "Texte ajouté à la consigne envoyée au modèle de vision : qui est sur les photos, langue, style, ce qu'il faut ignorer. Pour un serveur MCP, il faut aussi renseigner « Argument consigne de l'outil » dans les réglages, sinon la consigne n'est pas transmise.",
       memory_explorer: "Tous les souvenirs de l'index mémoire de ce profil : tours de conversation, faits, notes et entrées de MEMORY.md. Épingler un souvenir le place plus haut dans le rappel et le protège de la durée de conservation. Oublier le supprime, ainsi que les faits qui n'avaient que lui pour source. L'export (JSONL versionné) sert de sauvegarde ou à passer la mémoire sur une autre machine ; les vecteurs sont recalculés à l'arrivée.",
       facts: "En fin de conversation, le modèle auxiliaire de Hermes en extrait les faits durables (préférences, décisions, engagements). Une nouvelle valeur remplace l'ancienne, qui reste dans l'historique. L'agent les consulte avec whoosh_facts.",
-      vectors: "Chaque souvenir reçoit un vecteur calculé en arrière-plan par le modèle d'embeddings choisi dans Configuration › Mémoire. La recherche combine mots et sens une fois tous les souvenirs vectorisés ; avant, elle se fait par mots. Changer de modèle relance le calcul.",
+      vectors: "Chaque souvenir reçoit un vecteur calculé en arrière-plan par le modèle d'embeddings choisi dans l'onglet Réglages (groupe Recherche). La recherche combine mots et sens une fois tous les souvenirs vectorisés ; avant, elle se fait par mots. Changer de modèle relance le calcul.",
       vision_tool: "Outil du serveur MCP qui décrit les fichiers de cette collection, par exemple un outil pour les vidéos (analyze_animation_json) à côté de celui des photos. Vide : l'outil choisi dans les réglages. Changer d'outil relance les descriptions. Son argument image est détecté (image_base64, video_base64…).",
       media: "Images : photos (jpg, png, webp…). Vidéos : GIF animés et courtes vidéos (mp4, webm, mov…), envoyés tels quels au serveur MCP qui en extrait des images ; taille limitée par le réglage « Taille max d'une vidéo ».",
       prompt_mode: "« Ajoutée » : ta consigne puis la liste des champs à remplir en JSON (modèles capables : Hermes, API OpenAI). « Seule » : ta consigne est envoyée telle quelle ; la réponse libre va dans le champ « description… » (petits modèles comme moondream).",
@@ -740,7 +739,7 @@
       idx_veille: "Articles de veille enregistrés par l'agent (whoosh_veille_add).",
       backend: "Le modèle de vision se règle dans {where} : Hermes, serveur MCP (ex. moondream) ou API compatible OpenAI.",
       purge: "Supprime les fiches plus anciennes que l'âge maximal de la collection (fait aussi au démarrage de l'agent).",
-      settings: "Réglages propres à whoosh-memory : modèle de vision des photos et règles des collections. Les réglages de la mémoire elle-même (rappel, skills, admins) restent dans Configuration › Mémoire. Les scans lancés ici les appliquent tout de suite ; l'agent les prend à sa prochaine session.",
+      settings: "Tous les réglages de whoosh-memory, et seulement ici : rappel, recherche, faits, contenu indexé, collections, accès, outils (onglet Réglages) et modèle de vision (onglet Vision). Les scans lancés ici les appliquent tout de suite ; l'agent les prend à sa prochaine session.",
       secret_clear: "Supprime le secret du .env du profil.",
       agent: "Agent (profil Hermes) dont la page affiche et modifie la mémoire, les collections et les réglages, serveurs MCP compris. Par défaut, celui de la conversation en cours ; le choix est retenu.",
       skills_update: "Indexe les skills ajoutés ou modifiés depuis le dernier passage. Fait aussi automatiquement à l'ouverture de cette page et au début de chaque conversation.",
@@ -3164,7 +3163,7 @@
       };
     }
 
-    return { Page: withAgent(WhooshMemoryPage), Settings: withAgent(SettingsPanel), Indexing: IndexingPanel };
+    return { Page: withAgent(WhooshMemoryPage), Indexing: IndexingPanel };
   }
 
   var ui = createWhooshMemoryUI({
@@ -3212,9 +3211,7 @@
     pollActive: 1500,
     pollIdle: 10000,
     liveText: "Mise à jour toutes les 1,5 s pendant un travail.",
-    settingsWhere: "la section « Réglages » de cet onglet",
-    inlineSettings: true,
-    openSettings: null
+    settingsWhere: "l’onglet « Réglages » de la page Whoosh Memory"
   });
 
   window.__HERMES_PLUGINS__.register("whoosh-memory", ui.Page);

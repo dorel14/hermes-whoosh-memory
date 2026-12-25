@@ -3361,14 +3361,11 @@ class WhooshMemoryProvider(MemoryProvider):
     # -- configuration -------------------------------------------------------------
 
     def get_config_schema(self) -> list[dict[str, Any]]:
-        """Réglages de la mémoire (page Configuration › Mémoire de Hermes). Les réglages des
-        collections, des photos et du modèle de vision sont dans l'onglet Whoosh Memory du
-        dashboard (:meth:`tab_settings_schema`) ; ceux de la veille sont propres à chaque
-        collection de veille. Libellés dans la langue choisie dans Hermes (``display.language``)."""
-        from . import i18n
-
-        fields = [f for f in self._all_settings() if not _is_tab_key(f["key"])]
-        return i18n.localize_fields(fields, i18n.hermes_language(self._hermes_home))
+        """Aucun réglage dans la page Configuration › Mémoire de Hermes ni dans
+        ``hermes memory setup`` (``[]``, permis par le contrat) : tous les réglages se règlent à
+        un seul endroit, les onglets Réglages et Vision de la page Whoosh Memory
+        (:meth:`grouped_settings_schema`). Même ``config.json``, écrit par :meth:`save_config`."""
+        return []
 
     def tab_settings_schema(self, lang: str = "fr") -> list[dict[str, Any]]:
         """Sections de réglages de la page Whoosh Memory : ``[{id, title, fields}]``, libellés

@@ -386,16 +386,14 @@ def test_register_survives_hermes_without_aux_tasks(plugin):
     assert len(ctx.providers) == 1
 
 
-def test_vision_and_collection_settings_live_in_the_dashboard_tab(provider):
-    memory_keys = {f["key"] for f in provider.get_config_schema()}
+def test_settings_live_only_in_the_dashboard_tab(provider):
+    # Un seul endroit : rien dans Configuration › Mémoire ni dans hermes memory setup.
+    assert provider.get_config_schema() == []
     tab = {s["id"]: {f["key"] for f in s["fields"]} for s in provider.tab_settings_schema()}
     assert {"vision_backend", "vision_token", "vision_mcp_url", "vision_openai_model",
             "photos_batch_size"} <= tab["vision"]
-    assert "collections_allowed_roots" in tab["collections"]
-    assert tab["chat"] == {"recall_indicator"}
-    assert not any(k.startswith(("vision_", "photos_", "collections_", "veille_"))
-                   for k in memory_keys)
-    assert {"index_sessions", "prefetch_top_k", "tools_profile"} <= memory_keys
+    grouped = {f["key"] for g in provider.grouped_settings_schema() for f in g["fields"]}
+    assert {"index_sessions", "prefetch_top_k", "tools_profile", "recall_indicator"} <= grouped
 
 
 def test_secret_never_written_to_config_json(provider, tmp_path):
