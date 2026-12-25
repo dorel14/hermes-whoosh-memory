@@ -5,8 +5,8 @@ Recherche sur l'index whoosh-ng avec trois modes :
 - ``bm25``    : BM25F classique via ``QueryParser`` sur le champ ``content``.
 - ``vector``  : recherche vectorielle pure via ``VectorSearcher`` (similarité
   cosinus sur la colonne native ``embedding``).
-- ``hybrid``  : fusion BM25 + vecteur via ``HybridSearcher`` en mode colonne
-  native (``vector_column="embedding"``) — fusion pondérée (``alpha``) ou RRF.
+- ``hybrid``  : fusion BM25 + vecteur (colonne native ``embedding``), RRF ou pondérée
+  (``alpha``), faite par le plugin (``_fuse``), filtres de visibilité compris.
 
 Quand whoosh-ng n'est pas importable (ou ``numpy`` absent), le plugin se
 DÉgrade en BM25 pur Python (``_PyBM25Index``), sans erreur ni appel réseau.
@@ -18,6 +18,7 @@ que la colonne vectorielle existe, sinon BM25 seul.
 from __future__ import annotations
 
 import math
+import threading
 import os
 import re
 from dataclasses import dataclass, field
@@ -123,12 +124,11 @@ except Exception:  # ImportError / ModuleNotFoundError
 # whoosh_modern + numpy sont importables.
 try:
     from whoosh_modern.fields import VECTOR
-    from whoosh_modern.searching import HybridSearcher, VectorSearcher
+    from whoosh_modern.searching import VectorSearcher
 
     _VECTOR_AVAILABLE = True
 except Exception:  # ImportError / ModuleNotFoundError / numpy absent
     VECTOR = None
-    HybridSearcher = None
     VectorSearcher = None
     _VECTOR_AVAILABLE = False
 
@@ -150,6 +150,11 @@ def _meta_field_types() -> dict:
     return types
 
 
+def _extra_field_types() -> dict:
+    """Champs techniques : ``emb_model`` = modèle qui a calculé le vecteur du document."""
+    return {"emb_model": ID(stored=True)}
+
+
 def _make_schema(dimension: int) -> Schema:
     """Schéma de l'index de recherche (doc_id/path/title/content + métadonnées + embedding)."""
     fields = {
@@ -159,13 +164,16 @@ def _make_schema(dimension: int) -> Schema:
         "content": TEXT(stored=True),
         "type": ID(stored=True),
         **_meta_field_types(),
+        **_extra_field_types(),
     }
     if _VECTOR_AVAILABLE:
         # whoosh-ng 7 : VectorSearcher calcule un produit scalaire et suppose des vecteurs
         # normalisés (``normalized=True``) ; le plugin normalise toujours avant d'écrire et de
         # chercher (``l2_normalize``). Un index créé en 5.4 (sans ce drapeau) s'ouvre tel quel :
         # ses vecteurs étaient déjà normalisés par défaut.
-        fields["embedding"] = VECTOR(stored=True, dimension=dimension, normalized=True)
+        # Colonne seulement : la recherche lit la colonne, une copie dans les champs stockés
+        # doublerait la taille de l'index (environ 3,4 Ko par document en 384 dimensions).
+        fields["embedding"] = VECTOR(stored=False, dimension=dimension, normalized=True)
     return Schema(**fields)
 
 
@@ -312,7 +320,8 @@ class _Index:
         """Index créé avant la v0.9 : ajoute les champs de métadonnées manquants."""
         assert self._whoosh is not None
         names = set(self._whoosh.schema.names())
-        missing = {k: v for k, v in _meta_field_types().items() if k not in names}
+        wanted = {**_meta_field_types(), **_extra_field_types()}
+        missing = {k: v for k, v in wanted.items() if k not in names}
         if not missing:
             return
         writer = self._whoosh.writer(timeout=10.0, delay=0.1)
@@ -361,8 +370,10 @@ class _Index:
         embedding: Optional[Sequence[float]] = None,
         doc_type: str = "",
         meta: Optional[dict] = None,
+        emb_model: str = "",
     ) -> None:
-        """Ajoute ou remplace (upsert sur ``doc_id``) un document."""
+        """Ajoute ou remplace (upsert sur ``doc_id``) un document ; ``emb_model`` : modèle
+        qui a calculé ``embedding``."""
         if not text:
             return
         meta = {k: v for k, v in (meta or {}).items() if k in META_FIELDS and v not in (None, "")}
@@ -376,11 +387,110 @@ class _Index:
                     fields[key] = int(value) if key == "created_at" else str(value)
             if embedding is not None and _VECTOR_AVAILABLE and "embedding" in names:
                 fields["embedding"] = l2_normalize(embedding)
+                if emb_model and "emb_model" in names:
+                    fields["emb_model"] = emb_model
+            elif "embedding" in names and self.vectors_enabled():
+                # Vecteur nul en attendant le vrai (voir enable_vectors).
+                fields["embedding"] = [0.0] * (self.vector_dimension() or self.dimension)
             writer = self._whoosh.writer(timeout=10.0, delay=0.1)
             writer.update_document(**fields)
             writer.commit()
         else:
             self._py.add(doc_id, path, title, text, doc_type, meta)
+
+    # -- Vecteurs (phase D) : calculés à part, document par document ----------
+    #
+    # whoosh-ng (7.2 et 8.0) ne sait pas fusionner des segments où certains documents ont un
+    # vecteur et d'autres non (« Packed vector size 0 does not match expected … »). Avant le
+    # premier vecteur, chaque document reçoit donc un vecteur nul (``enable_vectors``) ; ensuite
+    # tout nouveau document en reçoit un, réel ou nul (repère ``VECTORS_ON`` dans l'index).
+
+    _VECTORS_MARK = "VECTORS_ON"
+
+    def vectors_enabled(self) -> bool:
+        return (self.index_dir / self._VECTORS_MARK).exists()
+
+    def enable_vectors(self) -> int:
+        """Donne un vecteur nul à chaque document, en une seule écriture (puis optimisation),
+        et pose le repère. Renvoie le nombre de documents réécrits."""
+        if self._whoosh is None or "embedding" not in self._whoosh.schema.names():
+            return 0
+        if self.vectors_enabled():
+            return 0
+        dim = self.vector_dimension() or self.dimension
+        names = set(self._whoosh.schema.names())
+        zero = [0.0] * dim
+        count = 0
+        writer = self._whoosh.writer(timeout=30.0, delay=0.1)
+        try:
+            with self._whoosh.searcher() as searcher:
+                for stored in searcher.all_stored_fields():
+                    if not stored.get("doc_id"):
+                        continue
+                    fields = {k: v for k, v in stored.items() if k in names}
+                    fields["embedding"] = zero
+                    fields["emb_model"] = ""
+                    writer.update_document(**fields)
+                    count += 1
+        except Exception:
+            writer.cancel()
+            raise
+        writer.commit(optimize=True)
+        (self.index_dir / self._VECTORS_MARK).write_text("1", encoding="utf-8")
+        self._whoosh = open_dir(str(self.index_dir))
+        return count
+
+    def vector_dimension(self) -> Optional[int]:
+        """Dimension du champ ``embedding`` de l'index, ``None`` s'il n'y en a pas."""
+        if self._whoosh is None or "embedding" not in self._whoosh.schema.names():
+            return None
+        return int(getattr(self._whoosh.schema["embedding"], "dimension", 0) or 0) or None
+
+    def vector_progress(self, key: str) -> tuple[int, int]:
+        """``(documents vectorisés par le modèle key, documents)``."""
+        if self._whoosh is None:
+            return 0, 0
+        with self._whoosh.searcher() as searcher:
+            total = searcher.doc_count()
+            done = searcher.doc_frequency("emb_model", key) if key else 0
+        return min(done, total), total
+
+    def missing_vectors(self, key: str, limit: int) -> list[dict]:
+        """Jusqu'à ``limit`` documents sans vecteur du modèle ``key`` : ``{doc_id, text}``."""
+        if self._whoosh is None:
+            return []
+        from whoosh.query import Every, Term
+
+        with self._whoosh.searcher() as searcher:
+            results = searcher.search(Every(), mask=Term("emb_model", key), limit=limit,
+                                      scored=False)
+            return [{"doc_id": h.get("doc_id", ""),
+                     "text": f"{h.get('title', '')}\n{h.get('content', '')}".strip()}
+                    for h in results]
+
+    def set_vectors(self, vectors: dict[str, Sequence[float]], key: str) -> int:
+        """Range les vecteurs (``doc_id`` → vecteur) sans toucher au reste du document."""
+        if self._whoosh is None or not vectors or "embedding" not in self._whoosh.schema.names():
+            return 0
+        names = set(self._whoosh.schema.names())
+        written = 0
+        writer = self._whoosh.writer(timeout=10.0, delay=0.1)
+        try:
+            with self._whoosh.searcher() as searcher:
+                for doc_id, vector in vectors.items():
+                    stored = searcher.document(doc_id=doc_id)
+                    if not stored:  # oublié entre-temps
+                        continue
+                    fields = {k: v for k, v in stored.items() if k in names}
+                    fields["embedding"] = l2_normalize(vector)
+                    fields["emb_model"] = key
+                    writer.update_document(**fields)
+                    written += 1
+        except Exception:
+            writer.cancel()
+            raise
+        writer.commit()
+        return written
 
     # -- Accès direct (open / forget / stats), pour les deux moteurs ---------
 
@@ -534,13 +644,14 @@ class _Index:
     # -- BM25 ----------------------------------------------------------------
 
     def search_bm25(self, query: str, top_k: int, filters: Optional[dict] = None,
-                    expansion: Any = None, coverage: bool = False) -> list[dict]:
+                    expansion: Any = None, coverage: bool = False,
+                    variations: bool = False) -> list[dict]:
         """Recherche BM25F via QueryParser sur ``content``, filtrée par ``filters``
         (voir :func:`whoosh_search`) ; ``expansion`` ajoute des synonymes (phase B) ;
         ``coverage`` ajoute à chaque résultat la part de la requête qu'il couvre."""
         if self._whoosh is not None:
             with self._whoosh.searcher(weighting=BM25F) as searcher:
-                parser = QueryParser("content", self._whoosh.schema, group=OrGroup.factory(0.9))
+                parser = _parser(self._whoosh.schema, variations)
                 try:
                     q = parser.parse(natural_query(query))
                 except Exception:
@@ -552,10 +663,9 @@ class _Index:
                 if expansion is not None:
                     q = expansion.expand_query(q, self._whoosh.schema, ["content"],
                                                searcher=searcher, filter_query=fq)
-                synonyms: dict[str, str] = {}
-                for added in (getattr(expansion, "added", None) or []):
-                    for word in str(added.get("term", "")).split():
-                        synonyms.setdefault(word, str(added.get("original", "")))
+                synonyms = _synonym_origins(expansion)
+                if variations:
+                    synonyms = {**_variant_origins(informative), **synonyms}
                 n_docs = searcher.doc_count() or 1
                 idf = {t: math.log(1 + n_docs / (1 + searcher.doc_frequency("content", t)))
                        for t in informative}
@@ -607,27 +717,45 @@ class _Index:
 
     # -- Vectoriel pur --------------------------------------------------------
 
-    def search_vector(self, query_vector: Sequence[float], top_k: int) -> list[dict]:
-        """Recherche vectorielle pure via ``VectorSearcher`` (colonne native)."""
+    def _row(self, stored: dict, score: float, *, bm25: Optional[float] = None,
+             vector: Optional[float] = None, snippet: str = "") -> dict:
+        content = stored.get("content", "") or ""
+        return {
+            "doc_id": stored.get("doc_id", ""),
+            "path": stored.get("path", ""),
+            "title": stored.get("title", ""),
+            "score": float(score),
+            "snippet": snippet or " ".join(content.split())[:240],
+            "bm25_score": bm25,
+            "vector_score": vector,
+            "meta": {k: stored[k] for k in META_FIELDS if stored.get(k) not in (None, "")},
+            "content": content,
+        }
+
+    def search_vector(self, query_vector: Sequence[float], top_k: int,
+                      filters: Optional[dict] = None) -> list[dict]:
+        """Recherche vectorielle pure via ``VectorSearcher`` (colonne native), filtrée par
+        ``filters`` comme la recherche BM25."""
         if self._whoosh is None or not _VECTOR_AVAILABLE or VectorSearcher is None:
             return []
+        fq = _whoosh_filter(filters, self._whoosh.schema.names())
+        if fq is False:
+            return []
         with self._whoosh.searcher() as searcher:
-            vs = VectorSearcher(searcher.reader(), "embedding")
-            hits = vs.search(l2_normalize(query_vector), k=top_k)  # [(docnum, score)]
+            allowed = None
+            if fq is not None:
+                allowed = {hit.docnum for hit in searcher.search(fq, limit=None, scored=False)}
+            vs = _vector_searcher(self.index_dir, searcher)
+            k = top_k if allowed is None else max(top_k * 10, 50)
+            hits = vs.search(l2_normalize(query_vector), k=k)  # [(docnum, score)]
             out: list[dict] = []
             for docnum, score in hits:
+                if allowed is not None and docnum not in allowed:
+                    continue
                 stored = searcher.stored_fields(docnum) or {}
-                out.append(
-                    {
-                        "doc_id": stored.get("doc_id", ""),
-                        "path": stored.get("path", ""),
-                        "title": stored.get("title", ""),
-                        "score": float(score),
-                        "snippet": "",
-                        "bm25_score": None,
-                        "vector_score": float(score),
-                    }
-                )
+                out.append(self._row(stored, float(score), vector=float(score)))
+                if len(out) >= top_k:
+                    break
             return out
 
     # -- Hybride (BM25 + vecteur) ---------------------------------------------
@@ -641,46 +769,164 @@ class _Index:
         method: str = "weighted",
         rrf_k: int = 60,
         expansion: Any = None,
+        filters: Optional[dict] = None,
+        coverage: bool = False,
+        variations: bool = False,
     ) -> list[dict]:
-        """Fusion BM25 + vecteur via ``HybridSearcher`` en mode colonne native."""
-        if self._whoosh is None or not _VECTOR_AVAILABLE or HybridSearcher is None:
+        """Fusion BM25 + vecteur (colonne native ``embedding``). ``filters`` s'applique aux
+        deux listes ; ``coverage`` : part de la requête présente dans chaque résultat."""
+        if self._whoosh is None or not _VECTOR_AVAILABLE or VectorSearcher is None:
+            return []
+        fq = _whoosh_filter(filters, self._whoosh.schema.names())
+        if fq is False:
             return []
         with self._whoosh.searcher(weighting=BM25F) as searcher:
-            parser = QueryParser("content", self._whoosh.schema, group=OrGroup.factory(0.9))
+            parser = _parser(self._whoosh.schema, variations)
             try:
                 parsed = parser.parse(natural_query(query))
             except Exception:
                 return []
+            informative = informative_terms(parsed) if coverage else []
             if expansion is not None:
                 parsed = expansion.expand_query(parsed, self._whoosh.schema, ["content"],
-                                                searcher=searcher)
-            hybrid = HybridSearcher(
-                searcher, id_field="doc_id", vector_column="embedding"
-            )
-            results = hybrid.search(
-                parsed,  # objet Query pre-parsé (évite le défaut schema.names()[0])
-                query_vector=l2_normalize(query_vector),
-                limit=top_k,
-                alpha=alpha,
-                method=method,
-                rrf_k=rrf_k,
-                vector_k=top_k,
-            )
+                                                searcher=searcher, filter_query=fq)
+            synonyms = _synonym_origins(expansion)
+            if variations:
+                synonyms = {**_variant_origins(informative), **synonyms}
+            n_docs = searcher.doc_count() or 1
+            idf = {t: math.log(1 + n_docs / (1 + searcher.doc_frequency("content", t)))
+                   for t in informative}
+            # Fusion faite ici plutôt que par ``HybridSearcher`` : en whoosh-ng 8.0, celui-ci relit
+            # les champs stockés de tous les documents à chaque recherche (``_build_id_mapping``),
+            # soit environ 250 ms à 10 000 souvenirs. Les deux listes partagent les docnums du
+            # même lecteur : pas besoin d'identifiants.
+            # Même nombre de candidats que HybridSearcher : top_k par les mots, 20 au moins par
+            # les vecteurs.
+            cand = max(top_k * 3, 20)
+            lexical = searcher.search(parsed, limit=top_k, filter=fq)
+            bm25 = {hit.docnum: float(hit.score) for hit in lexical}
+            allowed = None
+            if fq is not None:
+                allowed = set(searcher.docs_for_query(fq))
+            vk = cand if allowed is None else max(cand * 5, 100)
+            vector: dict[int, float] = {}
+            for docnum, score in _vector_searcher(self.index_dir, searcher).search(
+                    l2_normalize(query_vector), k=vk):
+                if allowed is None or docnum in allowed:
+                    vector[docnum] = float(score)
+                if len(vector) >= cand:
+                    break
+            fused = _fuse(bm25, vector, method=method, alpha=alpha, rrf_k=rrf_k)
+            class _R:  # même forme que HybridResult pour la suite
+                __slots__ = ("docnum", "score", "bm25_score", "vector_score")
+
+                def __init__(self, docnum: int, score: float) -> None:
+                    self.docnum, self.score = docnum, score
+                    self.bm25_score = bm25.get(docnum, 0.0)
+                    self.vector_score = vector.get(docnum, 0.0)
+
+            results = [_R(d, sc) for d, sc in fused[:top_k]]
+            analyzer = self._whoosh.schema["content"].analyzer if coverage else None
             out: list[dict] = []
             for r in results:
-                fields = r.fields or {}
-                out.append(
-                    {
-                        "doc_id": r.doc_id or fields.get("doc_id", ""),
-                        "path": fields.get("path", ""),
-                        "title": fields.get("title", ""),
-                        "score": float(r.score),
-                        "snippet": "",
-                        "bm25_score": float(r.bm25_score),
-                        "vector_score": float(r.vector_score),
-                    }
-                )
+                stored = searcher.stored_fields(r.docnum) or {}
+                row = self._row(stored, float(r.score), bm25=float(r.bm25_score),
+                                vector=float(r.vector_score))
+                if coverage:
+                    row["coverage"] = round(_text_coverage(
+                        row["content"], informative, idf, synonyms, analyzer), 3)
+                out.append(row)
             return out
+
+
+def _parser(schema: Any, variations: bool) -> Any:
+    """Analyseur de requête sur ``content`` ; ``variations`` : chaque mot cherche aussi ses formes
+    anglaises (pluriel, conjugaison : refund → refunds, refunded), sans reconstruire l'index."""
+    kwargs: dict[str, Any] = {"group": OrGroup.factory(0.9)}
+    if variations:
+        from whoosh.query import Variations
+
+        kwargs["termclass"] = Variations
+    return QueryParser("content", schema, **kwargs)
+
+
+def _variant_origins(informative: list[str]) -> dict[str, str]:
+    """Forme anglaise d'un mot → le mot de la requête (part couverte, avec ``variations``)."""
+    try:
+        from whoosh.lang.morph_en import variations as english_variations
+    except Exception:
+        return {}
+    out: dict[str, str] = {}
+    for word in informative:
+        for form in english_variations(word):
+            out.setdefault(form, word)
+    return out
+
+
+_VECTOR_CACHE: dict[str, tuple[int, Any]] = {}
+_VECTOR_CACHE_LOCK = threading.Lock()
+
+
+def _vector_searcher(index_dir: Path, searcher: Any) -> Any:
+    """``VectorSearcher`` gardé tant que l'index ne change pas : il recopie tous les vecteurs
+    dans une matrice à sa création (environ 40 ms à 10 000 souvenirs). La matrice ne dépend que
+    de la génération de l'index, qui fixe les docnums."""
+    reader = searcher.reader()
+    generation = reader.generation() if hasattr(reader, "generation") else None
+    key = str(index_dir)
+    if generation is not None and generation >= 0:
+        with _VECTOR_CACHE_LOCK:
+            cached = _VECTOR_CACHE.get(key)
+            if cached is not None and cached[0] == generation:
+                return cached[1]
+    vs = VectorSearcher(reader, "embedding")
+    if generation is not None and generation >= 0:
+        with _VECTOR_CACHE_LOCK:
+            _VECTOR_CACHE[key] = (generation, vs)
+    return vs
+
+
+def _fuse(bm25: dict[int, float], vector: dict[int, float], *, method: str, alpha: float,
+          rrf_k: int) -> list[tuple[int, float]]:
+    """Fusion des deux listes (docnum → score), comme ``HybridSearcher`` de whoosh-ng.
+    ``rrf`` : somme de ``1 / (rrf_k + rang)`` (rang compté depuis 1) ; ``weighted`` :
+    ``alpha`` × BM25 + (1 − ``alpha``) × similarité, chacun ramené entre 0 et 1 (min-max).
+    Égalités départagées par docnum."""
+    scores: dict[int, float] = {}
+    if method == "weighted":
+        for ranking, weight in ((bm25, alpha), (vector, 1 - alpha)):
+            if not ranking:
+                continue
+            low, high = min(ranking.values()), max(ranking.values())
+            for doc, value in ranking.items():
+                scaled = (value - low) / (high - low) if high > low else 1.0
+                scores[doc] = scores.get(doc, 0.0) + weight * scaled
+    else:
+        for ranking in (bm25, vector):
+            ordered = sorted(ranking.items(), key=lambda kv: (-kv[1], kv[0]))
+            for rank, (doc, _value) in enumerate(ordered, start=1):
+                scores[doc] = scores.get(doc, 0.0) + 1.0 / (rrf_k + rank)
+    return sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))
+
+
+def _synonym_origins(expansion: Any) -> dict[str, str]:
+    """Terme ajouté par l'expansion → mot de la requête d'origine."""
+    synonyms: dict[str, str] = {}
+    for added in (getattr(expansion, "added", None) or []):
+        for word in str(added.get("term", "")).split():
+            synonyms.setdefault(word, str(added.get("original", "")))
+    return synonyms
+
+
+def _text_coverage(text: str, informative: list[str], idf: dict[str, float],
+                   synonyms: dict[str, str], analyzer: Any) -> float:
+    """Comme :func:`_coverage`, à partir du texte du document (résultats hybrides)."""
+    total = sum(idf[t] for t in informative)
+    if total <= 0 or analyzer is None:
+        return 0.0
+    words = {tok.text for tok in analyzer(text or "")}
+    covered = {synonyms.get(w, w) for w in words} | words
+    return sum(idf[t] for t in informative if t in covered) / total
 
 
 def _embeddings_available() -> bool:
@@ -739,6 +985,7 @@ def whoosh_search(
     filters: Optional[dict] = None,
     expansion: Any = None,
     coverage: bool = False,
+    variations: bool = False,
 ) -> list[SearchHit]:
     """Recherche dans un index whoosh (BM25, vecteur ou hybride).
 
@@ -756,7 +1003,7 @@ def whoosh_search(
         alpha: poids BM25 en mode pondéré (vector = 1 - alpha).
         method: "weighted" | "rrf".
         rrf_k: constante k du RRF.
-        filters: restreint les résultats (mode BM25) sur les métadonnées :
+        filters: restreint les résultats (tous les modes) sur les métadonnées :
             ``{"eq": {champ: valeur}, "any": [(champ, valeur), ...], "since": ts,
             "until": ts}`` — ``eq`` : toutes les égalités ; ``any`` : au moins une ;
             ``since`` / ``until`` : bornes (secondes UTC) sur ``created_at``.
@@ -765,6 +1012,7 @@ def whoosh_search(
         coverage: BM25 : ``SearchHit.coverage`` reçoit la part (0 à 1) des mots de la requête,
             pondérés par leur rareté, trouvés dans le document (sert de seuil au rappel
             automatique). Les mots-outils et interrogatifs ne comptent pas.
+        variations: chaque mot cherche aussi ses formes anglaises (pluriel, conjugaison).
 
     Returns:
         Liste de SearchHit triée par score décroissant.
@@ -782,24 +1030,25 @@ def whoosh_search(
     query_vector = None
     if mode_eff in ("vector", "hybrid") and embeddings_ok:
         try:
-            query_vector = embeddings.embed(query)
+            query_vector = (embeddings.embed_query(query) if hasattr(embeddings, "embed_query")
+                            else embeddings.embed(query))
         except Exception:
             query_vector = None
         if query_vector is None:
             mode_eff = "bm25"
 
     if mode_eff == "vector" and query_vector is not None:
-        rows = index.search_vector(query_vector, top_k)
+        rows = index.search_vector(query_vector, top_k, filters=filters)
         source = "vector"
     elif mode_eff == "hybrid" and query_vector is not None:
         rows = index.search_hybrid(
             query, query_vector, top_k, alpha=alpha, method=method, rrf_k=rrf_k,
-            expansion=expansion,
+            expansion=expansion, filters=filters, coverage=coverage, variations=variations,
         )
         source = "hybrid"
     else:
         rows = index.search_bm25(query, top_k, filters=filters, expansion=expansion,
-                                 coverage=coverage)
+                                 coverage=coverage, variations=variations)
         source = "bm25"
 
     hits: list[SearchHit] = []

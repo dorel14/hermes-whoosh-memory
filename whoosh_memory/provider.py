@@ -40,7 +40,7 @@ from .config import load_config
 from .feedback import FeedbackStore
 from .photo_jobs import make_describer
 from .progress import Progress
-from .search import _meta_matches, whoosh_search
+from .search import _Index, _meta_matches, whoosh_search
 from .skills_index import (
     ProjectSkills,
     SkillsIndex,
@@ -51,8 +51,36 @@ from .skills_index import (
     search_with_project,
 )
 from .tools import whoosh_add, whoosh_forget, whoosh_open, whoosh_stats
+from .vectors import (
+    VectorState,
+    default_similarity,
+    vectorize_batch,
+    whoosh_ng_supports_hybrid,
+)
 
 logger = logging.getLogger(__name__)
+
+_EMBEDDINGS: dict[tuple, Any] = {}
+_EMBEDDINGS_LOCK = threading.Lock()
+
+
+def _shared_embeddings(config: dict, hermes_home: Path, *, build: bool) -> Any:
+    """Un seul modèle d'embeddings chargé par processus et par réglage (agent principal et
+    sous-agents le partagent). ``build=False`` : seulement s'il est déjà chargé."""
+    from .embeddings import EmbeddingConfig, Embeddings
+
+    cfg = EmbeddingConfig.from_config(config, Path(hermes_home))
+    key = (cfg.provider, cfg.model, cfg.dim, str(cfg.cache_dir))
+    with _EMBEDDINGS_LOCK:
+        if key in _EMBEDDINGS or not build:
+            return _EMBEDDINGS.get(key)
+    try:
+        emb = Embeddings(cfg)
+    except Exception as exc:  # fournisseur inconnu, modèle introuvable…
+        logger.warning("whoosh-memory: embeddings indisponibles : %s", exc)
+        return None
+    with _EMBEDDINGS_LOCK:
+        return _EMBEDDINGS.setdefault(key, emb)
 
 __all__ = ["WhooshMemoryProvider", "register", "PROVIDER_NAME"]
 
@@ -210,6 +238,10 @@ class WhooshMemoryProvider(MemoryProvider):
         self._scope = ""
         self._queue: "queue.Queue[Optional[Callable[[], None]]]" = queue.Queue()
         self._worker: Optional[threading.Thread] = None
+        self._embeddings: Any = None  # embeddings.Embeddings, chargé dans le thread d'écriture
+        self._vectors: Optional[VectorState] = None
+        self._vec_scheduled = False
+        self._lang_cache: Optional[str] = None
 
     # -- identité / disponibilité --------------------------------------------
 
@@ -250,9 +282,15 @@ class WhooshMemoryProvider(MemoryProvider):
             if part
         )
         self._writes_enabled = agent_context == "primary"
+        self._vectors = VectorState(self._data_dir / "vectors.json")
         if self._writes_enabled:
             self._worker = spawn_context_thread(self._drain, name="whoosh-memory-writer")
             self._worker.start()
+            if self._embeddings_wanted():
+                # Chargement du modèle (parfois long) puis rattrapage, hors du tour.
+                self._submit(self._load_embeddings, lock=None)
+        elif self._embeddings_wanted():
+            self._embeddings = _shared_embeddings(self._config, self._hermes_home, build=False)
         if self._config.get("skills_index", True):
             try:
                 self._skills = SkillsIndex(
@@ -442,9 +480,108 @@ class WhooshMemoryProvider(MemoryProvider):
                 self._queue.task_done()
 
     def _submit(self, job: Callable[[], None], *, lock: Any = "memory") -> None:
-        """Met une écriture en file ; ``lock`` : verrou à tenir (défaut : index mémoire)."""
+        """Met une écriture en file ; ``lock`` : verrou à tenir (défaut : index mémoire).
+        Une écriture dans l'index mémoire programme le calcul des vecteurs manquants."""
         if self._writes_enabled and self._worker is not None:
             self._queue.put((job, self._index_lock if lock == "memory" else lock))
+            if lock == "memory" and job is not self._vectorize_step:
+                self._schedule_vectors()
+
+    # -- vecteurs (phase D) ------------------------------------------------------
+
+    def _embeddings_wanted(self) -> bool:
+        return str(self._config.get("embedding_provider", "none")).strip().lower() not in (
+            "", "none", "off", "false")
+
+    def _load_embeddings(self) -> None:
+        self._embeddings = _shared_embeddings(self._config, self._hermes_home, build=True)
+        if self._embeddings is None or not self._embeddings.available:
+            if self._vectors is not None:
+                self._vectors.update(error="aucun fournisseur d'embeddings disponible "
+                                           "(paquet manquant ou modèle introuvable)")
+            return
+        self._schedule_vectors()
+
+    def _schedule_vectors(self) -> None:
+        emb = self._embeddings
+        if emb is None or not getattr(emb, "available", False) or self._vec_scheduled:
+            return
+        self._vec_scheduled = True
+        self._queue.put((self._vectorize_step, self._index_lock))
+
+    def _vectorize_step(self) -> None:
+        """Un lot de vecteurs ; se remet en file tant qu'il en reste (les autres écritures
+        passent entre deux lots)."""
+        self._vec_scheduled = False
+        emb, state = self._embeddings, self._vectors
+        if emb is None or state is None or not getattr(emb, "available", False):
+            return
+        index = _Index(self._index_dir, dimension=int(self._config.get("embedding_dim", 384)))
+        try:
+            more = vectorize_batch(index, emb, state)
+        finally:
+            index.finish()
+        if more:
+            self._schedule_vectors()
+
+    def _hybrid_kwargs(self) -> dict[str, Any]:
+        """Paramètres de :func:`whoosh_search` : hybride si tous les vecteurs du modèle courant
+        sont prêts, BM25 sinon."""
+        emb, state = self._embeddings, self._vectors
+        if (emb is None or state is None or not getattr(emb, "available", False)
+                or not state.ready_for(emb.key) or not whoosh_ng_supports_hybrid()
+                or str(self._config.get("hybrid_enabled", "auto")).lower()
+                in ("false", "off", "0", "no")):
+            return {}
+        method = str(self._config.get("hybrid_method", "rrf")).lower()
+        try:
+            alpha = min(max(float(self._config.get("hybrid_weight_bm25", 0.65)), 0.0), 1.0)
+        except (TypeError, ValueError):
+            alpha = 0.65
+        return {"mode": "hybrid", "embeddings": emb, "alpha": alpha,
+                "method": method if method in ("rrf", "weighted") else "rrf"}
+
+    def _search_kwargs(self) -> dict[str, Any]:
+        """Hybride si prêt, et formes anglaises des mots selon la langue."""
+        return {**self._hybrid_kwargs(), "variations": self._query_variations()}
+
+    def _query_variations(self) -> bool:
+        """Formes anglaises des mots (pluriel, conjugaison) : ``query_variations`` = auto (langue
+        de Hermes en anglais), on ou off. Mesuré : gain net en anglais, perte en français."""
+        value = str(self._config.get("query_variations", "auto")).strip().lower()
+        if value in ("on", "true", "1", "yes"):
+            return True
+        if value in ("off", "false", "0", "no"):
+            return False
+        if self._lang_cache is None:
+            try:
+                from .i18n import hermes_language
+
+                self._lang_cache = hermes_language(self._hermes_home)
+            except Exception:
+                self._lang_cache = "en"
+        return self._lang_cache == "en"
+
+    def _min_similarity(self) -> float:
+        try:
+            value = float(self._config.get("prefetch_min_similarity", 0) or 0)
+        except (TypeError, ValueError):
+            value = 0.0
+        if value > 0:
+            return value
+        return default_similarity(str(self._config.get("embedding_model", "")))
+
+    def vectors_status(self) -> dict[str, Any]:
+        """État des vecteurs pour le tableau de bord."""
+        state = self._vectors.snapshot() if self._vectors is not None else {}
+        emb = self._embeddings
+        state.update({
+            "enabled": self._embeddings_wanted(),
+            "provider": getattr(emb, "provider_name", None) if emb is not None else None,
+            "model": str(self._config.get("embedding_model", "")),
+            "active": bool(self._hybrid_kwargs()),
+        })
+        return state
 
     def _flush(self) -> None:
         """Attend (avec délai max) que les écritures en file soient appliquées."""
@@ -622,6 +759,8 @@ class WhooshMemoryProvider(MemoryProvider):
         period = self._query_period(query) if prefetch else None
         min_coverage = float(self._config.get("prefetch_min_coverage", 0.3) or 0) \
             if prefetch else 0.0
+        hybrid = self._hybrid_kwargs()
+        extra = {**hybrid, "variations": self._query_variations()}
         try:
             with self._index_lock:
                 hits = []
@@ -629,19 +768,23 @@ class WhooshMemoryProvider(MemoryProvider):
                     hits = whoosh_search(
                         str(self._index_dir), query, top_k=limit,
                         filters={**(filters or {}), "since": period[0], "until": period[1]},
-                        expansion=exp, coverage=min_coverage > 0,
+                        expansion=exp, coverage=min_coverage > 0, **extra,
                     )
                 if not hits:
                     hits = whoosh_search(
                         str(self._index_dir), query, top_k=limit,
-                        filters=filters, expansion=exp, coverage=min_coverage > 0,
+                        filters=filters, expansion=exp, coverage=min_coverage > 0, **extra,
                     )
         except Exception as exc:  # le rappel ne doit jamais bloquer un tour
             logger.debug("whoosh-memory: prefetch échoué: %s", exc)
             hits = []
         if min_coverage > 0:
-            # Un seul mot commun (« sud », « nuit ») ne fait pas un souvenir pertinent.
-            hits = [h for h in hits if h.coverage is None or h.coverage >= min_coverage]
+            # Un seul mot commun (« sud », « nuit ») ne fait pas un souvenir pertinent ; en
+            # hybride, un souvenir proche par le sens passe aussi (similarité des vecteurs).
+            min_sim = self._min_similarity() if hybrid else None
+            hits = [h for h in hits if h.coverage is None or h.coverage >= min_coverage
+                    or (min_sim is not None and h.vector_score is not None
+                        and h.vector_score >= min_sim)]
         if skip_current:
             hits = [h for h in hits if h.path != current]
         if not self._config.get("prefetch_bot_turns", False):
@@ -1595,17 +1738,19 @@ class WhooshMemoryProvider(MemoryProvider):
             exp = self._memory_expansion(self._expansion_mode(args), allow_prf=True)
             period = None if (args.get("since") or args.get("until")) \
                 else self._query_period(query)
+            extra = self._search_kwargs()
             with self._index_lock:
                 hits = []
                 if period is not None:
                     hits = whoosh_search(
                         index_dir, query, top_k=limit, expansion=exp,
-                        filters={**(filters or {}), "since": period[0], "until": period[1]})
+                        filters={**(filters or {}), "since": period[0], "until": period[1]},
+                        **extra)
                     if not hits:
                         period = None
                 if not hits:
                     hits = whoosh_search(index_dir, query, top_k=limit, filters=filters,
-                                         expansion=exp)
+                                         expansion=exp, **extra)
             hits = self._feedback.apply(hits)
             out: dict[str, Any] = {"results": [_hit_dict(h) for h in hits]}
             if period is not None:
@@ -1667,6 +1812,7 @@ class WhooshMemoryProvider(MemoryProvider):
                     type="explicit",
                     meta=self._meta(),
                 )
+            self._schedule_vectors()
             return {"ok": True, "id": doc_id}
 
         if tool_name == "whoosh_forget":
@@ -2268,6 +2414,55 @@ class WhooshMemoryProvider(MemoryProvider):
                 "type": "string",
                 "choices": ["off", "synonyms", "synonyms+prf"],
                 "default": "synonyms",
+            },
+            {
+                "key": "query_variations",
+                "label": "Formes anglaises des mots",
+                "description": "auto : quand Hermes est en anglais, une recherche trouve aussi le "
+                "pluriel et les conjugaisons d'un mot (refund → refunds, refunded) ; on / off : "
+                "toujours / jamais. Mesuré : nettement mieux en anglais, un peu moins bien en "
+                "français.",
+                "type": "string",
+                "choices": ["auto", "on", "off"],
+                "default": "auto",
+            },
+            {
+                "key": "embedding_provider",
+                "label": "Recherche par le sens (embeddings)",
+                "description": "none : recherche par mots seulement. Sinon, chaque souvenir reçoit "
+                "un vecteur calculé en arrière-plan par un modèle local, et la recherche combine "
+                "mots et sens (hybride) une fois tous les souvenirs vectorisés. libembedding : "
+                "léger, conseillé sur ARM et petites machines ; fastembed : ONNX ; "
+                "sentence-transformers : PyTorch ; ollama : serveur Ollama. Le paquet du "
+                "fournisseur doit être installé dans l'environnement de Hermes ; le modèle est "
+                "téléchargé au premier usage.",
+                "type": "string",
+                "choices": ["none", "libembedding", "fastembed", "sentence-transformers", "ollama"],
+                "default": "none",
+            },
+            {
+                "key": "embedding_model",
+                "label": "Modèle d'embeddings",
+                "description": "Nom du modèle chez le fournisseur. Défaut multilingue "
+                "(multilingual-e5-small, 384 dimensions). Changer de modèle relance le calcul de "
+                "tous les vecteurs ; la recherche reste par mots pendant ce temps.",
+                "type": "string",
+                "default": "multilingual-e5-small",
+                "when": {"embedding_provider": ["libembedding", "fastembed",
+                                                "sentence-transformers", "ollama"]},
+            },
+            {
+                "key": "prefetch_min_similarity",
+                "label": "Seuil de similarité du rappel automatique",
+                "description": "En recherche hybride, un souvenir sans assez de mots en commun "
+                "avec la question est quand même injecté si la similarité de son vecteur atteint "
+                "ce seuil (0 à 1). 0 : valeur conseillée pour le modèle (E5 : 0,84 ; BGE : 0,62).",
+                "type": "number",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "when": {"embedding_provider": ["libembedding", "fastembed",
+                                                "sentence-transformers", "ollama"]},
             },
             {
                 "key": "work_notes",

@@ -116,6 +116,7 @@ function createWhooshMemoryUI(env) {
     template_save: "Enregistre les champs ci-dessus (et la consigne pour des photos) comme modèle réutilisable par cet agent. Si le partage des modèles est activé dans la configuration, tu peux aussi le proposer à tous les agents de l'installation.",
     template_delete: "Supprime ce modèle enregistré. Les collections déjà créées avec lui ne changent pas.",
     prompt: "Texte ajouté à la consigne envoyée au modèle de vision : qui est sur les photos, langue, style, ce qu'il faut ignorer. Pour un serveur MCP, il faut aussi renseigner « Argument consigne de l'outil » dans les réglages, sinon la consigne n'est pas transmise.",
+    vectors: "Chaque souvenir reçoit un vecteur calculé en arrière-plan par le modèle d'embeddings choisi dans Configuration › Mémoire. La recherche combine mots et sens une fois tous les souvenirs vectorisés ; avant, elle se fait par mots. Changer de modèle relance le calcul.",
     vision_tool: "Outil du serveur MCP qui décrit les fichiers de cette collection, par exemple un outil pour les vidéos (analyze_animation_json) à côté de celui des photos. Vide : l'outil choisi dans les réglages. Changer d'outil relance les descriptions. Son argument image est détecté (image_base64, video_base64…).",
     media: "Images : photos (jpg, png, webp…). Vidéos : GIF animés et courtes vidéos (mp4, webm, mov…), envoyés tels quels au serveur MCP qui en extrait des images ; taille limitée par le réglage « Taille max d'une vidéo ».",
     prompt_mode: "« Ajoutée » : ta consigne puis la liste des champs à remplir en JSON (modèles capables : Hermes, API OpenAI). « Seule » : ta consigne est envoyée telle quelle ; la réponse libre va dans le champ « description… » (petits modèles comme moondream).",
@@ -883,6 +884,11 @@ function createWhooshMemoryUI(env) {
           data.versions.whoosh_ng ? h("span", null, "· whoosh-ng " + data.versions.whoosh_ng) : null,
           data.versions.restart_needed ? h("span", { className: "font-medium text-destructive", role: "alert" },
             T("· v{0} installée : redémarre Hermes pour l'utiliser", data.versions.installed)) : null) : null,
+        data && data.vectors && data.vectors.enabled ? h("div", { className: "text-xs " +
+          (data.vectors.error ? "text-destructive" : "text-muted-foreground"), title: HELP.vectors },
+          data.vectors.error ? T("Recherche par le sens indisponible : {0}", data.vectors.error)
+            : data.vectors.ready ? T("Recherche par le sens active ({0}, {1} souvenirs)", data.vectors.model, count(data.vectors.done))
+              : T("Recherche par le sens : calcul des vecteurs {0} / {1} ; recherche par mots en attendant", count(data.vectors.done), count(data.vectors.total))) : null,
         data && data.dependencies && data.dependencies.ok === false
           ? h("div", { className: "rounded-md border border-destructive p-3 text-sm text-destructive", role: "alert" },
             h("div", { className: "font-medium" }, T("Dépendance manquante : whoosh-ng")),

@@ -8,29 +8,43 @@ avant chaque tour). Pour les refaire :
 HERMES_CONTRACT_DIR=/chemin/vers/hermes-agent python scripts/bench.py --corpus en
 HERMES_CONTRACT_DIR=/chemin/vers/hermes-agent python scripts/bench.py --corpus fr
 python scripts/bench.py --corpus fr --distractors 10000 --out bench/results-fr-10k.json
+# recherche par le sens (pip install libembedding-ng ; modèle téléchargé au premier usage)
+python scripts/bench.py --corpus fr --embedding-provider libembedding \
+    --embedding-model multilingual-e5-small --out bench/results-fr-e5.json
 ```
 
-Résultats bruts : `bench/results-*.json`. Version mesurée : whoosh-memory 0.22.0 avec le seuil de pertinence du rappel automatique, whoosh-ng 7.2.0,
-Python 3.13, 2 vCPU Intel Xeon 2,3 GHz, sans GPU.
+Résultats bruts : `bench/results-*.json` (`*-e5.json` : avec embeddings). Version mesurée :
+- whoosh-memory 0.22.0 avec le seuil de pertinence (#52), la recherche par le sens et les formes
+  anglaises des mots (#53) ;
+- whoosh-ng 8.0.0 et libembedding-ng 2.1.0 (modèle `intfloat/multilingual-e5-small`, 384
+  dimensions, quantifié int8) ;
+- Python 3.13, 2 vCPU Intel Xeon 2,3 GHz, sans GPU.
 
 ## Méthode
 
 - **Corpus anglais** : celui des mesures publiées d'[ATLAS Memory](https://github.com/MrAryavart/atlas-memory)
-  (`scripts/atlas-bench.py`, licence MIT), repris tel quel. Il compte 20 faits cibles, 300 phrases de
-  bruit générées (graine fixe) et 10 faits à identifiant, soit 330 documents. Mêmes faits, mêmes
-  requêtes, même ordre d'ajout : nos chiffres se comparent directement aux leurs.
+  (`scripts/atlas-bench.py`, licence MIT), repris tel quel. Il compte 20 faits cibles, 300 phrases
+  de bruit générées (graine fixe) et 10 faits à identifiant, soit 330 documents. Mêmes faits,
+  mêmes requêtes, même ordre d'ajout : nos chiffres se comparent directement aux leurs.
 - **Corpus français** : traduction du même corpus, faite sans voir les dictionnaires de synonymes
   du plugin pour ne pas l'avantager. Les paraphrases ne partagent presque aucun mot avec le fait,
   comme dans l'original.
-- **Chemin mesuré** : le plugin est chargé comme Hermes le charge, sur un profil jetable. Chaque
-  document est ajouté par `whoosh_add` et cherché par `whoosh_search`, comme le ferait l'agent.
+- **Chemin mesuré** : le plugin est chargé comme Hermes le charge, sur un profil jetable :
+  - chaque document est ajouté par `whoosh_add` et cherché par `whoosh_search`, comme le ferait
+    l'agent ;
+  - les vecteurs sont calculés par le plugin lui-même, en arrière-plan ;
+  - la recherche hybride n'est mesurée qu'une fois tous les documents vectorisés.
 - **Requêtes** : 50 au total.
   - 20 lexicales : elles reprennent les mots du fait.
   - 20 paraphrases : presque aucun mot commun avec le fait.
   - 10 identifiants : `NET-4471`, `PO-20931`, `HR-07`…
 - **Indicateurs de recherche** : rang du fait attendu parmi les 5 premiers résultats, d'où
-  Recall@1, Recall@5 et MRR. Les modes comparés sont les valeurs du réglage `query_expansion` :
-  `off` (BM25 seul), `synonyms` (le défaut) et `synonyms+prf`.
+  Recall@1, Recall@5 et MRR. Modes comparés :
+  - BM25 seul ;
+  - BM25 + synonymes (défaut sans embeddings) ;
+  - BM25 + synonymes + PRF ;
+  - hybride RRF (défaut avec embeddings) ;
+  - hybride pondéré.
 - **Référence sans requête** : les 5 derniers documents ajoutés.
 - **Rappel automatique** (`prefetch`, réglages par défaut) :
   - 20 questions paraphrasées et 20 questions lexicales liées à un fait, plus 20 questions sans
@@ -38,8 +52,11 @@ Python 3.13, 2 vCPU Intel Xeon 2,3 GHz, sans GPU.
   - on compte les questions qui reçoivent un bloc de souvenirs et celles où le bon fait est
     dedans ;
   - on mesure aussi la taille du bloc, en jetons estimés à caractères ÷ 4.
-- **Coût** : durée d'indexation (un appel `whoosh_add` par document), latence de `whoosh_search`
-  (médiane et p95), taille de l'index sur le disque.
+- **Coût** :
+  - indexation : un appel `whoosh_add` par document, vecteur compris quand les embeddings sont
+    actifs ;
+  - latence de `whoosh_search`, médiane et p95, avec le calcul du vecteur de la requête ;
+  - taille de l'index sur le disque.
 
 ## Recherche (`whoosh_search`)
 
@@ -47,54 +64,71 @@ Python 3.13, 2 vCPU Intel Xeon 2,3 GHz, sans GPU.
 
 | mode | Recall@1 | Recall@5 | MRR | lexicale R@1 | paraphrase R@1 | identifiant R@1 | latence p50 / p95 |
 |---|---|---|---|---|---|---|---|
-| whoosh-memory : BM25 seul | 0,580 | 0,600 | 0,590 | 0,85 | 0,10 | 1,00 | 3,1 / 4,3 ms |
-| **whoosh-memory : BM25 + synonymes (défaut)** | **0,600** | **0,620** | **0,610** | 0,85 | 0,15 | 1,00 | 3,7 / 4,8 ms |
-| whoosh-memory : BM25 + synonymes + PRF | 0,580 | 0,620 | 0,600 | 0,85 | 0,10 | 1,00 | 7,2 / 11,5 ms |
+| BM25 seul | 0,580 | 0,640 | 0,610 | 0,90 | 0,05 | 1,00 | 12 / 22 ms |
+| BM25 + synonymes | 0,600 | 0,660 | 0,630 | 0,90 | 0,10 | 1,00 | 14 / 22 ms |
+| BM25 + synonymes + PRF | 0,600 | 0,660 | 0,630 | 0,90 | 0,10 | 1,00 | 22 / 28 ms |
+| **hybride RRF, e5-small (défaut avec embeddings)** | **0,760** | **0,840** | **0,789** | 0,95 | 0,45 | 1,00 | 20 / 24 ms |
+| hybride pondéré (α 0,65), e5-small | 0,700 | 0,840 | 0,758 | 0,90 | 0,35 | 1,00 | 20 / 28 ms |
 | référence : 5 derniers ajouts | 0,020 | 0,100 | 0,046 | — | — | — | — |
 | *ATLAS publié : fts (BM25 seul)* | *0,580* | *0,660* | *0,609* | *0,90* | *0,05* | *1,00* | — |
-| *ATLAS publié : vec (bge-small)* | *0,840* | *0,980* | *0,891* | *0,95* | *0,65* | *1,00* | — |
-| *ATLAS publié : hybride (défaut)* | *0,820* | *0,980* | *0,876* | *0,90* | *0,65* | *1,00* | — |
+| *ATLAS publié : vec (bge-small-en)* | *0,840* | *0,980* | *0,891* | *0,95* | *0,65* | *1,00* | — |
+| *ATLAS publié : hybride (bge-small-en)* | *0,820* | *0,980* | *0,876* | *0,90* | *0,65* | *1,00* | — |
 
 Les lignes en italique sont recopiées du
 [BENCHMARKS.md d'ATLAS](https://github.com/MrAryavart/atlas-memory/blob/main/BENCHMARKS.md).
-Elles n'ont pas été relancées ici, et ATLAS ne publie pas ses latences.
+Elles n'ont pas été relancées ici, et ATLAS ne publie pas ses latences. ATLAS utilise un modèle
+anglais (bge-small-en). Le plugin utilise par défaut un modèle multilingue de même taille, pour
+servir aussi le français.
 
 ### Corpus français (330 documents)
 
 | mode | Recall@1 | Recall@5 | MRR | lexicale R@1 | paraphrase R@1 | identifiant R@1 | latence p50 / p95 |
 |---|---|---|---|---|---|---|---|
-| BM25 seul | 0,640 | 0,720 | 0,666 | 1,00 | 0,10 | 1,00 | 4,9 / 6,1 ms |
-| **BM25 + synonymes (défaut)** | **0,700** | **0,760** | **0,718** | 1,00 | 0,25 | 1,00 | 5,3 / 9,0 ms |
-| BM25 + synonymes + PRF | 0,700 | 0,720 | 0,704 | 1,00 | 0,25 | 1,00 | 13,7 / 17,0 ms |
+| BM25 seul | 0,640 | 0,700 | 0,661 | 1,00 | 0,10 | 1,00 | 6 / 11 ms |
+| BM25 + synonymes (défaut sans embeddings) | 0,700 | 0,740 | 0,714 | 1,00 | 0,25 | 1,00 | 7 / 9 ms |
+| BM25 + synonymes + PRF | 0,700 | 0,740 | 0,708 | 1,00 | 0,25 | 1,00 | 16 / 30 ms |
+| **hybride RRF, e5-small (défaut avec embeddings)** | **0,760** | **0,860** | **0,800** | 1,00 | 0,40 | 1,00 | 23 / 31 ms |
+| hybride pondéré (α 0,65), e5-small | 0,720 | 0,820 | 0,767 | 1,00 | 0,30 | 1,00 | 22 / 31 ms |
 | référence : 5 derniers ajouts | 0,020 | 0,100 | 0,046 | — | — | — | — |
 
 ### Montée en charge : 10 030 documents (10 000 phrases de bruit)
 
-| corpus | mode | Recall@1 | MRR | latence p50 / p95 | indexation | index |
-|---|---|---|---|---|---|---|
-| anglais | synonymes (défaut) | 0,600 | 0,610 | 7,7 / 10,8 ms | 77 s (7,7 ms/doc) | 4,7 Mo |
-| français | synonymes (défaut) | 0,700 | 0,714 | 15,8 / 41,6 ms | 82 s (8,2 ms/doc) | 4,9 Mo |
-| français | synonymes + PRF | 0,700 | 0,715 | 49,2 / 122 ms | — | — |
+| corpus | mode | Recall@1 | Recall@5 | MRR | latence p50 / p95 | indexation | index |
+|---|---|---|---|---|---|---|---|
+| anglais | BM25 + synonymes | 0,580 | 0,660 | 0,620 | 15 / 37 ms | 92 s (9 ms/doc) | 4,7 Mo |
+| français | BM25 + synonymes | 0,700 | 0,720 | 0,710 | 15 / 41 ms | 91 s (9 ms/doc) | 4,9 Mo |
+| français | hybride RRF, e5-small | 0,720 | 0,800 | 0,760 | 42 / 99 ms | 632 s (63 ms/doc) | 20 Mo |
 
-Le rappel ne bouge pas quand le bruit est multiplié par 33. La latence reste sous 50 ms au p95
-en mode par défaut, et le coût d'une recherche est nul : pas de modèle, pas de réseau.
+À 10 000 souvenirs, l'hybride garde son avance en Recall@5 (0,80 contre 0,72). Le bruit, 33 fois
+plus abondant, gêne davantage les vecteurs que les mots : premier rang 0,72 contre 0,76 à 330
+documents. La latence reste sous 100 ms au p95. L'indexation inclut le calcul de chaque vecteur
+(environ 55 ms par document sur 2 vCPU), fait en arrière-plan.
 
 ## Rappel automatique avant chaque tour (`prefetch`)
 
-Réglages par défaut, dont le seuil de pertinence `prefetch_min_coverage` (0,3). Un souvenir
-n'est injecté que s'il contient au moins 30 % des mots de la question. Chaque mot est pondéré
-par sa rareté, et les mots-outils et interrogatifs ne comptent pas.
+Réglages par défaut :
+- **Seuil de pertinence par les mots** (`prefetch_min_coverage`, 0,3) : un souvenir n'est injecté
+  que s'il contient au moins 30 % des mots de la question. Chaque mot est pondéré par sa rareté ;
+  les mots-outils et interrogatifs ne comptent pas.
+- **Seuil par le sens**, avec embeddings : un souvenir qui n'atteint pas le seuil par les mots
+  passe quand même si la similarité de son vecteur atteint `prefetch_min_similarity` (0,84 pour
+  E5).
 
-| mesure | anglais | français | français, avant le seuil |
-|---|---|---|---|
-| questions paraphrasées : bloc injecté | 4 / 20 | 1 / 20 | 20 / 20 |
-| questions paraphrasées : bon fait dans le bloc | 2 / 20 | 1 / 20 | 6 / 20 |
-| questions lexicales : bon fait dans le bloc | 15 / 20 | 18 / 20 | 20 / 20 |
-| **questions sans rapport : bloc injecté** | **2 / 20** | **0 / 20** | **20 / 20** |
-| taille médiane du bloc | ≈ 85 jetons | ≈ 92 jetons | ≈ 147 jetons |
+| mesure | anglais, mots | anglais, hybride | français, mots | français, hybride | français, avant le seuil |
+|---|---|---|---|---|---|
+| questions paraphrasées : bon fait dans le bloc | 2 / 20 | 4 / 20 | 1 / 20 | **6 / 20** | 6 / 20 |
+| questions lexicales : bon fait dans le bloc | 19 / 20 | 20 / 20 | 18 / 20 | 18 / 20 | 20 / 20 |
+| **questions sans rapport : bloc injecté** | **2 / 20** | **2 / 20** | **0 / 20** | **0 / 20** | **20 / 20** |
+| taille médiane du bloc | ≈ 87 jetons | ≈ 112 jetons | ≈ 92 jetons | ≈ 125 jetons | ≈ 147 jetons |
 
-À 10 030 documents : en anglais, 17 / 20 questions lexicales ont le bon fait dans le bloc et
-2 / 20 questions sans rapport reçoivent un bloc. En français : 19 / 20 et 0 / 20.
+À 10 030 documents, français hybride : 19 / 20 questions lexicales et 5 / 20 paraphrases ont le
+bon fait dans le bloc ; 0 / 20 bloc sur une question sans rapport.
+
+Calibrage du seuil E5, sur le corpus français :
+- similarité du bon fait pour les paraphrases trouvées : de 0,816 à 0,857 ;
+- meilleure similarité sur une question sans rapport : de 0,768 à 0,833.
+
+Les deux plages se chevauchent : 0,84 garde 0 bloc hors sujet au prix de quelques paraphrases.
 
 Pour comparaison, la porte « thoughts » d'ATLAS publie 14 / 20 questions avec une réponse,
 10 / 14 justes et 0 / 20 réponse sur une question sans rapport. Ce n'est pas tout à fait le même
@@ -102,45 +136,54 @@ mécanisme : ATLAS propose une seule pensée, le plugin injecte un bloc de 3 sou
 
 ## Ce que disent ces chiffres
 
-- **Identifiants : 100 %** dans les deux langues, au premier rang. Des codes comme `NET-4471` ou
-  `HR-07` sont trouvés tels quels, ce qui manque souvent à une recherche purement vectorielle.
-- **Requêtes lexicales : très bon en français** (100 % au premier rang). En anglais, 85 % au premier
-  rang et 90 % parmi les 5 premiers. Les deux requêtes absentes des 5 premiers butent sur un
-  pluriel ou une conjugaison (« refund processing » ne trouve pas « Refunds are processed »),
-  car l'index ne ramène pas les mots à leur racine.
-- **Paraphrases : c'est la faiblesse**, comme pour tout BM25 (ATLAS en BM25 seul : 0,05). Les
-  synonymes fournis font passer le premier rang de 0,10 à 0,15 en anglais et de 0,10 à 0,25 en
-  français, loin d'une recherche par vecteurs (0,65 chez ATLAS). C'est la suite prévue : les
-  embeddings (SPEC v0.17, phase D).
+- **La recherche par le sens apporte ce qui manquait.** Avec un petit modèle multilingue
+  (e5-small, 384 dimensions, CPU) :
+  - paraphrases trouvées au premier rang : de 0,25 à 0,40 en français et de 0,10 à 0,45 en
+    anglais ;
+  - Recall@5 : de 0,74 à 0,86 en français et de 0,66 à 0,84 en anglais ;
+  - les requêtes lexicales et les identifiants restent à 95-100 %.
+
+  En anglais, l'hybride approche celui d'ATLAS (0,76 contre 0,82 au premier rang), avec un modèle
+  multilingue et non anglais.
+- **Identifiants : 100 %** dans tous les modes. Des codes comme `NET-4471` ou `HR-07` sont
+  trouvés tels quels, ce qui manque souvent à une recherche purement vectorielle.
+- **RRF plutôt que pondéré** : le RRF est meilleur dans les deux langues (premier rang 0,76
+  contre 0,70 à 0,72). C'est le défaut.
+- **Coût de l'hybride** :
+  - environ 10 à 15 ms de plus par recherche (vecteur de la question) à 330 souvenirs, environ
+    30 ms à 10 000 ;
+  - environ 55 ms par document à l'indexation, en arrière-plan ;
+  - environ 1,5 Ko par document sur le disque.
+- **Deux défauts de whoosh-ng 8.0 contournés** (détails dans `docs/WHOOSH_NG_CONTRACT.md`) :
+  - `HybridSearcher` relit tous les documents à chaque recherche : 258 ms au p50 à 10 000
+    souvenirs, contre 42 ms avec la fusion faite par le plugin ;
+  - des documents avec et sans vecteur ne peuvent pas être fusionnés dans un même segment.
+- **Formes anglaises des mots** (`query_variations`, actif quand Hermes est en anglais) : elles
+  rattrapent les requêtes lexicales qui butaient sur un pluriel ou une conjugaison (« invoice
+  issue date » ne trouvait pas « Invoices are issued »). Lexicale R@1 passe de 0,70 à 0,90 en
+  anglais avec whoosh-ng 8. En français, elles font perdre une requête et doublent la latence :
+  elles restent désactivées.
 - **Le seuil de pertinence règle le rappel automatique en français.** Sans lui, chaque question
   recevait un bloc de souvenirs, même sans rapport (20 / 20, environ 150 jetons par tour pour
-  rien), parce qu'un seul mot commun (« sud », « nuit ») suffisait. Avec le seuil :
-  - 0 / 20 bloc sur une question sans rapport ;
-  - 18 / 20 questions lexicales gardent leur souvenir.
-
-  Le prix : les paraphrases, qui ne partagent presque aucun mot avec le souvenir, ne passent plus
-  (1 / 20). Elles avaient rarement le bon fait de toute façon (6 / 20). Les outils de recherche
-  de l'agent ne sont pas filtrés.
+  rien), parce qu'un seul mot commun (« sud », « nuit ») suffisait. Avec le seuil, 0 / 20.
+  Avec les embeddings, le seuil par le sens laisse passer les paraphrases proches : 6 / 20,
+  autant qu'avant le seuil, sans aucun bloc hors sujet.
 - **Ce qui n'a pas aidé, mesuré puis écarté :**
   - retirer les mots-outils français de la requête : moins bon classement ;
   - un analyseur français avec racinisation (Snowball) : pas de gain sur ce corpus, et il
     demanderait de reconstruire l'index ;
   - limiter les synonymes à la langue de Hermes : aucun effet ;
-  - reclasser les résultats par la part de la question couverte : gain marginal.
-- **PRF** (expansion par les premiers résultats) : aucun gain sur ce corpus et une latence
-  multipliée par 2 à 3. Le défaut `synonyms` est le bon choix.
-- **whoosh-ng 7.3 et 8.0** corrigent un score nul en BM25. Il apparaissait quand un seul mot de
-  la requête existe dans l'index : le document était alors classé n'importe où. Ce correctif
-  change le classement. Sur le corpus anglais, Recall@1 passe de 0,60 à 0,52 avec whoosh-ng 8.0
-  (français inchangé). Ces mesures sont faites avec whoosh-ng 7.2. Le passage à whoosh-ng 8,
-  utile pour les embeddings, sera mesuré avec ce même script.
+  - reclasser par la part de la question couverte : gain marginal ;
+  - PRF : aucun gain et une latence multipliée par 2 à 3.
 
 ## Pas encore mesuré
 
-- Recherche hybride avec vecteurs : pas encore dans le plugin (phase D).
+- Reclassement (reranker) après la fusion.
 - Rappel unifié (`recall_mode: unified`) et collections : ce script ne mesure que l'index mémoire.
   Le seuil de pertinence ne s'applique qu'aux souvenirs, pas encore aux fiches de veille et aux
   collections injectées.
+- Autres modèles d'embeddings (bge-m3, multilingual-e5-base) et machines ARM.
 - Benchmarks publics d'agents (LongMemEval, LoCoMo, sdebench) : ils demandent une boucle d'agent
   complète, avec un modèle de réponse et un juge.
-- Variance sur plusieurs graines et corpus réels : ce corpus est synthétique et court.
+- Variance sur plusieurs graines et corpus réels : ce corpus est synthétique et court (un écart de
+  0,02 vaut une requête).

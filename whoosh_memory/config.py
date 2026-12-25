@@ -55,8 +55,10 @@ DEFAULTS: Dict[str, Any] = {
     "hybrid_weight_bm25": 0.65,
     "hybrid_weight_vector": 0.35,
     # --- Embeddings (local, optional) ---
-    "embedding_provider": "none",  # opt-in : fastembed | ollama | sentence-transformers
-    "embedding_model": "BAAI/bge-small-en-v1.5",
+    "embedding_provider": "none",  # opt-in : libembedding | fastembed | sentence-transformers | ollama
+    "embedding_model": "multilingual-e5-small",  # multilingue, 384 dimensions
+    "query_variations": "auto",  # formes anglaises des mots : auto (Hermes en anglais) | on | off
+    "prefetch_min_similarity": 0,  # 0 : seuil conseillé pour le modèle (vectors.py)
     "embedding_dim": 384,
     "embedding_cache": True,
     # --- File indexing limits / lifecycle ---

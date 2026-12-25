@@ -22,7 +22,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install "whoosh-ng[vector]>=7.1.0,<8" "mcp>=1.24,<3" uvicorn pyyaml pytest ruff "fastapi==0.165.0" "opentelemetry-api==1.45.2" httpx  # versions alignées sur Hermes
+          pip install "whoosh-ng[vector]>=8.0.0,<9" "mcp>=1.24,<3" uvicorn pyyaml pytest ruff "fastapi==0.165.0" "opentelemetry-api==1.45.2" httpx  # versions alignées sur Hermes
 
       # Les tests du fournisseur tournent contre le VRAI contrat Hermes :
       # agent/memory_provider.py et hermes_scope.py (qu'il importe depuis décembre 2026)
@@ -38,7 +38,7 @@ jobs:
           done
 
       - name: Lint
-        run: ruff check __init__.py whoosh_memory/__init__.py whoosh_memory/provider.py whoosh_memory/tools.py whoosh_memory/builtin_memory.py whoosh_memory/skills_index.py whoosh_memory/veille_index.py whoosh_memory/collections.py whoosh_memory/expansion.py whoosh_memory/feedback.py whoosh_memory/notes.py whoosh_memory/relative_dates.py whoosh_memory/secrets_mask.py whoosh_memory/collection_types.py whoosh_memory/deps.py whoosh_memory/templates.py whoosh_memory/photo_schema.py whoosh_memory/photo_index.py whoosh_memory/photo_jobs.py whoosh_memory/progress.py whoosh_memory/code_tools.py whoosh_memory/i18n.py whoosh_memory/http.py scripts/check_commits.py scripts/catalog_entry.py scripts/catalog_pr_body.py scripts/build_ui.py scripts/bench.py bench whoosh_memory/vision dashboard/plugin_api.py tests/
+        run: ruff check __init__.py whoosh_memory/__init__.py whoosh_memory/provider.py whoosh_memory/tools.py whoosh_memory/builtin_memory.py whoosh_memory/skills_index.py whoosh_memory/veille_index.py whoosh_memory/collections.py whoosh_memory/expansion.py whoosh_memory/feedback.py whoosh_memory/notes.py whoosh_memory/relative_dates.py whoosh_memory/secrets_mask.py whoosh_memory/vectors.py whoosh_memory/collection_types.py whoosh_memory/deps.py whoosh_memory/templates.py whoosh_memory/photo_schema.py whoosh_memory/photo_index.py whoosh_memory/photo_jobs.py whoosh_memory/progress.py whoosh_memory/code_tools.py whoosh_memory/i18n.py whoosh_memory/http.py scripts/check_commits.py scripts/catalog_entry.py scripts/catalog_pr_body.py scripts/build_ui.py scripts/bench.py bench whoosh_memory/vision dashboard/plugin_api.py tests/
 
       - name: UI bundles (generated from ui/, valid JavaScript)
         run: |

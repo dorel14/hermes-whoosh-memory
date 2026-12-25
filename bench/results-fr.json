@@ -2,6 +2,7 @@
   "corpus": "fr",
   "distractors": 300,
   "documents": 330,
+  "embeddings": null,
   "queries": 50,
   "limit": 5,
   "retrieval": [
@@ -29,8 +30,8 @@
         }
       },
       "latency_ms": {
-        "p50": 5.27,
-        "p95": 7.06
+        "p50": 5.63,
+        "p95": 11.46
       }
     },
     {
@@ -57,8 +58,8 @@
         }
       },
       "latency_ms": {
-        "p50": 5.93,
-        "p95": 9.21
+        "p50": 5.99,
+        "p95": 9.25
       }
     },
     {
@@ -85,8 +86,8 @@
         }
       },
       "latency_ms": {
-        "p50": 14.66,
-        "p95": 18.8
+        "p50": 18.48,
+        "p95": 29.72
       }
     },
     {
@@ -119,11 +120,12 @@
     "documents": 330,
     "index_seconds": 2.45,
     "index_ms_per_doc": 7.44,
-    "index_bytes": 277612
+    "index_bytes": 278603,
+    "vectorize_seconds": null
   },
   "env": {
     "plugin": "0.22.0",
-    "whoosh_ng": "7.2.0",
+    "whoosh_ng": "8.0.0",
     "python": "3.13.18",
     "machine": "x86_64",
     "cpu_count": 2

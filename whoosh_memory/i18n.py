@@ -103,6 +103,43 @@ EN: dict[str, str] = {
     # -- réglages : sections ---------------------------------------------------------------
     "Modèle de vision (photos)": "Vision model (photos)",
     "Collections": "Collections",
+    "Formes anglaises des mots": "English word forms",
+    "auto : quand Hermes est en anglais, une recherche trouve aussi le pluriel et les "
+    "conjugaisons d'un mot (refund → refunds, refunded) ; on / off : toujours / jamais. Mesuré : "
+    "nettement mieux en anglais, un peu moins bien en français.": "auto: when Hermes is in "
+    "English, a search also finds a word's plural and conjugations (refund → refunds, "
+    "refunded); on / off: always / never. Measured: clearly better in English, slightly worse "
+    "in French.",
+    "whoosh-ng 8 ou plus est requis pour les vecteurs":
+        "whoosh-ng 8 or later is required for vectors",
+    "aucun fournisseur d'embeddings disponible (paquet manquant ou modèle introuvable)":
+        "no embedding provider available (missing package or model not found)",
+    "le modèle n'a renvoyé aucun vecteur": "the model returned no vector",
+    "index sans champ vectoriel (whoosh_modern absent)":
+        "index without a vector field (whoosh_modern missing)",
+    "Recherche par le sens (embeddings)": "Search by meaning (embeddings)",
+    "none : recherche par mots seulement. Sinon, chaque souvenir reçoit un vecteur calculé en "
+    "arrière-plan par un modèle local, et la recherche combine mots et sens (hybride) une fois "
+    "tous les souvenirs vectorisés. libembedding : léger, conseillé sur ARM et petites machines ; "
+    "fastembed : ONNX ; sentence-transformers : PyTorch ; ollama : serveur Ollama. Le paquet du "
+    "fournisseur doit être installé dans l'environnement de Hermes ; le modèle est téléchargé au "
+    "premier usage.": "none: search by words only. Otherwise each memory gets a vector computed "
+    "in the background by a local model, and search combines words and meaning (hybrid) once "
+    "every memory has its vector. libembedding: light, recommended on ARM and small machines; "
+    "fastembed: ONNX; sentence-transformers: PyTorch; ollama: Ollama server. The provider's "
+    "package must be installed in Hermes' environment; the model is downloaded on first use.",
+    "Modèle d'embeddings": "Embedding model",
+    "Nom du modèle chez le fournisseur. Défaut multilingue (multilingual-e5-small, 384 "
+    "dimensions). Changer de modèle relance le calcul de tous les vecteurs ; la recherche reste "
+    "par mots pendant ce temps.": "Model name at the provider. Multilingual default "
+    "(multilingual-e5-small, 384 dimensions). Changing the model recomputes every vector; search "
+    "stays word-based meanwhile.",
+    "Seuil de similarité du rappel automatique": "Automatic recall similarity threshold",
+    "En recherche hybride, un souvenir sans assez de mots en commun avec la question est quand "
+    "même injecté si la similarité de son vecteur atteint ce seuil (0 à 1). 0 : valeur conseillée "
+    "pour le modèle (E5 : 0,84 ; BGE : 0,62).": "In hybrid search, a memory without enough words "
+    "in common with the question is still injected when its vector similarity reaches this "
+    "threshold (0 to 1). 0: recommended value for the model (E5: 0.84; BGE: 0.62).",
     "Seuil de pertinence du rappel automatique": "Automatic recall relevance threshold",
     "Part (0 à 1) des mots de la question, pondérés par leur rareté, qu'un souvenir doit "
     "contenir pour être injecté avant le tour. Évite d'injecter des souvenirs sans rapport pour "

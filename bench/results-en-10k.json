@@ -2,25 +2,26 @@
   "corpus": "en",
   "distractors": 10000,
   "documents": 10030,
+  "embeddings": null,
   "queries": 50,
   "limit": 5,
   "retrieval": [
     {
       "mode": "off",
       "label": "BM25 seul",
-      "recall@1": 0.58,
-      "recall@5": 0.6,
+      "recall@1": 0.54,
+      "recall@5": 0.64,
       "mrr": 0.59,
       "by_kind": {
         "lexicale": {
           "recall@1": 0.85,
-          "recall@5": 0.9,
-          "mrr": 0.875
+          "recall@5": 1.0,
+          "mrr": 0.925
         },
         "paraphrase": {
-          "recall@1": 0.1,
+          "recall@1": 0.0,
           "recall@5": 0.1,
-          "mrr": 0.1
+          "mrr": 0.05
         },
         "identifiant": {
           "recall@1": 1.0,
@@ -29,49 +30,21 @@
         }
       },
       "latency_ms": {
-        "p50": 8.62,
-        "p95": 12.87
+        "p50": 13.13,
+        "p95": 34.08
       }
     },
     {
       "mode": "synonyms",
       "label": "BM25 + synonymes (défaut)",
-      "recall@1": 0.6,
-      "recall@5": 0.62,
-      "mrr": 0.61,
+      "recall@1": 0.58,
+      "recall@5": 0.66,
+      "mrr": 0.62,
       "by_kind": {
         "lexicale": {
           "recall@1": 0.85,
-          "recall@5": 0.9,
-          "mrr": 0.875
-        },
-        "paraphrase": {
-          "recall@1": 0.15,
-          "recall@5": 0.15,
-          "mrr": 0.15
-        },
-        "identifiant": {
-          "recall@1": 1.0,
           "recall@5": 1.0,
-          "mrr": 1.0
-        }
-      },
-      "latency_ms": {
-        "p50": 10.13,
-        "p95": 17.56
-      }
-    },
-    {
-      "mode": "synonyms+prf",
-      "label": "BM25 + synonymes + PRF",
-      "recall@1": 0.56,
-      "recall@5": 0.62,
-      "mrr": 0.59,
-      "by_kind": {
-        "lexicale": {
-          "recall@1": 0.8,
-          "recall@5": 0.9,
-          "mrr": 0.85
+          "mrr": 0.925
         },
         "paraphrase": {
           "recall@1": 0.1,
@@ -85,8 +58,36 @@
         }
       },
       "latency_ms": {
-        "p50": 13.9,
-        "p95": 43.49
+        "p50": 14.78,
+        "p95": 36.88
+      }
+    },
+    {
+      "mode": "synonyms+prf",
+      "label": "BM25 + synonymes + PRF",
+      "recall@1": 0.58,
+      "recall@5": 0.66,
+      "mrr": 0.62,
+      "by_kind": {
+        "lexicale": {
+          "recall@1": 0.85,
+          "recall@5": 1.0,
+          "mrr": 0.925
+        },
+        "paraphrase": {
+          "recall@1": 0.1,
+          "recall@5": 0.15,
+          "mrr": 0.125
+        },
+        "identifiant": {
+          "recall@1": 1.0,
+          "recall@5": 1.0,
+          "mrr": 1.0
+        }
+      },
+      "latency_ms": {
+        "p50": 21.74,
+        "p95": 46.18
       }
     },
     {
@@ -100,30 +101,31 @@
   "prefetch": {
     "paraphrase": {
       "questions": 20,
-      "with_block": 4,
+      "with_block": 8,
       "with_right_fact": 2
     },
     "lexicale": {
       "questions": 20,
-      "with_block": 18,
-      "with_right_fact": 17
+      "with_block": 20,
+      "with_right_fact": 20
     },
     "hors_sujet": {
       "questions": 20,
       "with_block": 2
     },
-    "block_chars_median": 343,
-    "block_tokens_estimate_median": 85
+    "block_chars_median": 352,
+    "block_tokens_estimate_median": 88
   },
   "cost": {
     "documents": 10030,
-    "index_seconds": 82.38,
-    "index_ms_per_doc": 8.21,
-    "index_bytes": 4948283
+    "index_seconds": 91.59,
+    "index_ms_per_doc": 9.13,
+    "index_bytes": 4954803,
+    "vectorize_seconds": null
   },
   "env": {
     "plugin": "0.22.0",
-    "whoosh_ng": "7.2.0",
+    "whoosh_ng": "8.0.0",
     "python": "3.13.18",
     "machine": "x86_64",
     "cpu_count": 2

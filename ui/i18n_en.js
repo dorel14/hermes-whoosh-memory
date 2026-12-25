@@ -2,6 +2,10 @@
 // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
 // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
 var WM_EN = {
+  "Recherche par le sens indisponible : {0}": "Search by meaning unavailable: {0}",
+  "Recherche par le sens active ({0}, {1} souvenirs)": "Search by meaning active ({0}, {1} memories)",
+  "Recherche par le sens : calcul des vecteurs {0} / {1} ; recherche par mots en attendant": "Search by meaning: computing vectors {0} / {1}; word search meanwhile",
+  "Chaque souvenir reçoit un vecteur calculé en arrière-plan par le modèle d'embeddings choisi dans Configuration › Mémoire. La recherche combine mots et sens une fois tous les souvenirs vectorisés ; avant, elle se fait par mots. Changer de modèle relance le calcul.": "Each memory gets a vector computed in the background by the embedding model chosen in Configuration › Memory. Search combines words and meaning once every memory has its vector; until then it uses words. Changing the model restarts the computation.",
   "Outil des réglages ({0})": "Tool from the settings ({0})",
   "vide : outil des réglages": "empty: tool from the settings",
   "Outil MCP de la collection": "Collection MCP tool",

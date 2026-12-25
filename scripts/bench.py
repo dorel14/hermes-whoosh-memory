@@ -8,6 +8,8 @@ profil jetable ; les faits sont ajoutés par l'outil ``whoosh_add`` et cherchés
 
     HERMES_CONTRACT_DIR=/chemin/vers/hermes-agent python scripts/bench.py --corpus en
     python scripts/bench.py --corpus fr --distractors 10000 --out bench/results-fr-10k.json
+    python scripts/bench.py --corpus fr --embedding-provider fastembed \
+        --embedding-model multilingual-e5-small --out bench/results-fr-e5.json
 
 Mesures :
 
@@ -16,7 +18,9 @@ Mesures :
 - référence sans requête : les 5 derniers faits ajoutés ;
 - rappel automatique (``prefetch``, réglages par défaut) : 20 questions liées à un fait et
   20 questions sans rapport ; un bloc injecté ou non, le bon fait dedans, sa taille ;
-- coût : durée d'indexation, latence des recherches (médiane, p95), taille de l'index.
+- coût : durée d'indexation, latence des recherches (médiane, p95), taille de l'index ;
+- avec ``--embedding-provider`` : les mêmes mesures en recherche hybride (vecteurs calculés en
+  arrière-plan par le plugin, comme chez l'utilisateur), plus la durée de vectorisation.
 """
 
 from __future__ import annotations
@@ -91,6 +95,10 @@ def main() -> int:
     ap.add_argument("--distractors", type=int, default=300)
     ap.add_argument("--limit", type=int, default=5)
     ap.add_argument("--out", default="")
+    ap.add_argument("--embedding-provider", default="none",
+                    help="libembedding | fastembed | sentence-transformers | ollama")
+    ap.add_argument("--embedding-model", default="multilingual-e5-small")
+    ap.add_argument("--embedding-dim", type=int, default=384)
     args = ap.parse_args()
 
     c = _corpus(args.corpus)
@@ -98,6 +106,13 @@ def main() -> int:
     home = Path(tempfile.mkdtemp(prefix="whoosh-bench-"))
     lang = "fr" if args.corpus == "fr" else "en"
     (home / "config.yaml").write_text(f"display:\n  language: {lang}\n", encoding="utf-8")
+    use_vectors = args.embedding_provider not in ("", "none")
+    if use_vectors:
+        (home / "whoosh-memory").mkdir(parents=True, exist_ok=True)
+        (home / "whoosh-memory" / "config.json").write_text(json.dumps({
+            "embedding_provider": args.embedding_provider,
+            "embedding_model": args.embedding_model, "embedding_dim": args.embedding_dim,
+        }), encoding="utf-8")
     ctx = _Ctx()
     plugin.register(ctx)
     p = ctx.providers[0]
@@ -119,6 +134,20 @@ def main() -> int:
         last_ids.append(ids[fact])
     index_s = time.perf_counter() - start
     n_docs = len(c.GOLD) + len(c.ID_GOLD) + len(noise)
+    vectors_s = None
+    if use_vectors:
+        start = time.perf_counter()
+        status: dict = {}
+        while time.perf_counter() - start < 3600:
+            p._flush()
+            status = p.vectors_status()
+            if status.get("error") or (status.get("active") and status.get("done") == n_docs):
+                break
+            time.sleep(0.2)
+        vectors_s = round(time.perf_counter() - start, 2)
+        if not status.get("active"):
+            sys.exit(f"vecteurs indisponibles : {status.get('error') or status}")
+        print(f"vecteurs : {status['done']}/{n_docs} en {vectors_s} s ({status.get('key')})")
 
     queries = []
     for fact, lex, para in c.GOLD:
@@ -150,32 +179,41 @@ def main() -> int:
                                 "mrr": round(v["rr"] / v["n"], 3)} for k, v in kinds.items()}}
 
     rows = []
-    for mode in MODES:
-        p._config["query_expansion"] = mode
+    runs = [(mode, mode, LABELS[mode], "false") for mode in MODES]
+    if use_vectors:
+        runs += [("hybrid-rrf", "synonyms", "Hybride RRF + synonymes (défaut)", "auto"),
+                 ("hybrid-weighted", "synonyms", "Hybride pondéré (α 0,65) + synonymes",
+                  "weighted")]
+    for mode, expansion, label, hybrid in runs:
+        p._config["query_expansion"] = expansion
+        p._config["hybrid_enabled"] = "false" if hybrid == "false" else "auto"
+        p._config["hybrid_method"] = "weighted" if hybrid == "weighted" else "rrf"
         ranked, times = [], []
         for _kind, q, _gold in queries:
             t0 = time.perf_counter()
             hits = call("whoosh_search", query=q, limit=args.limit)["results"]
             times.append((time.perf_counter() - t0) * 1000)
             ranked.append([h["doc_id"] for h in hits])
-        row = {"mode": mode, "label": LABELS[mode], **score(ranked),
+        row = {"mode": mode, "label": label, **score(ranked),
                "latency_ms": {"p50": round(statistics.median(times), 2),
                               "p95": round(_pct(times, 0.95), 2)}}
         rows.append(row)
         kinds = " ".join(f"{k}:R1={v['recall@1']:.2f}" for k, v in row["by_kind"].items())
-        print(f"{LABELS[mode]:28s} R@1={row['recall@1']:.3f} R@5={row['recall@5']:.3f} "
+        print(f"{label:36s} R@1={row['recall@1']:.3f} R@5={row['recall@5']:.3f} "
               f"MRR={row['mrr']:.3f} | {kinds} | p50={row['latency_ms']['p50']} ms")
     recent = list(reversed(last_ids[-args.limit:]))
     base = {"mode": "recency", "label": "Référence : 5 derniers ajouts",
             **score([recent for _ in queries])}
     base.pop("by_kind")
     rows.append(base)
-    print(f"{base['label']:28s} R@1={base['recall@1']:.3f} R@5={base['recall@5']:.3f} "
+    print(f"{base['label']:36s} R@1={base['recall@1']:.3f} R@5={base['recall@5']:.3f} "
           f"MRR={base['mrr']:.3f}")
 
     # Rappel automatique : réglages par défaut, une conversation distincte par question. Un
     # fait est « livré » si son identifiant figure dans le bloc injecté.
     p._config["query_expansion"] = "synonyms"
+    p._config["hybrid_enabled"] = "auto"
+    p._config["hybrid_method"] = "rrf"
     sizes: list[int] = []
     counter = iter(range(10**6))
 
@@ -210,7 +248,8 @@ def main() -> int:
     index_dir = home / "whoosh-memory"
     cost = {"documents": n_docs, "index_seconds": round(index_s, 2),
             "index_ms_per_doc": round(index_s * 1000 / n_docs, 2),
-            "index_bytes": _dir_size(index_dir) if index_dir.exists() else _dir_size(home)}
+            "index_bytes": _dir_size(index_dir) if index_dir.exists() else _dir_size(home),
+            "vectorize_seconds": vectors_s}
     print(f"coût : {n_docs} documents indexés en {cost['index_seconds']} s "
           f"({cost['index_ms_per_doc']} ms/doc), index {cost['index_bytes'] / 1024:.0f} Kio")
 
@@ -223,6 +262,8 @@ def main() -> int:
     version = found.group(1) if found else ""
     summary = {
         "corpus": args.corpus, "distractors": len(noise), "documents": n_docs,
+        "embeddings": ({"provider": args.embedding_provider, "model": args.embedding_model,
+                        "dim": args.embedding_dim} if use_vectors else None),
         "queries": len(queries), "limit": args.limit,
         "retrieval": rows, "prefetch": auto, "cost": cost,
         "env": {"plugin": version or getattr(plugin, "__version__", ""),

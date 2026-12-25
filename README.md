@@ -48,7 +48,7 @@ hermes plugins install dorel14/hermes-whoosh-memory --enable
 ```
 
 Hermes installe le plugin dans `$HERMES_HOME/plugins/whoosh-memory/`, puis demande l'accord pour
-installer sa dépendance Python (`whoosh-ng>=7.1.0,<8`, déclarée dans `pyproject.toml`). En mode non
+installer sa dépendance Python (`whoosh-ng>=8.0.0,<9`, déclarée dans `pyproject.toml`). En mode non
 interactif, ajoute `--yes-deps`.
 
 Active-le ensuite comme fournisseur de mémoire (un seul fournisseur externe peut être actif à la fois) :
@@ -676,11 +676,37 @@ L'index est stocké dans `$HERMES_HOME/whoosh-memory/index/`, un index par profi
 - **Mode dégradé.** Sans whoosh-ng, le plugin bascule sur un BM25 en pur Python (`index_bm25.json`).
 - **Vie privée.** Aucun dossier personnel (documents, photos) n'est indexé par défaut.
 
-## Dépendances optionnelles
+## Recherche par le sens (embeddings, optionnel)
 
-Les modules d'embeddings (`embeddings.py`) et d'images (`images.py`) ne sont pas branchés sur le
-fournisseur dans cette version. Ils s'importent sans leurs dépendances (`fastembed`, `Pillow`…), qui
-s'installent à la main si besoin.
+Par défaut, la mémoire cherche par les mots (BM25, synonymes). Avec un modèle d'embeddings local,
+elle cherche aussi par le sens : une question formulée autrement retrouve le souvenir.
+
+1. Installer le fournisseur dans l'environnement Python de Hermes, par exemple
+   `pip install libembedding-ng` (léger, CPU, conseillé sur ARM). `fastembed`,
+   `sentence-transformers` et un serveur `ollama` conviennent aussi.
+2. Dans Configuration › Mémoire : **Recherche par le sens** = `libembedding` (ou le fournisseur
+   installé) et **Modèle d'embeddings** = `multilingual-e5-small` (défaut, multilingue, 384
+   dimensions). Le modèle est téléchargé au premier usage.
+3. Redémarrer Hermes.
+
+Fonctionnement :
+
+- Chaque souvenir reçoit un vecteur **en arrière-plan**, dans le thread d'écriture, jamais pendant
+  un tour. Les souvenirs existants sont rattrapés par lots de 32. L'écran État du tableau de bord
+  affiche l'avancement.
+- La recherche devient **hybride** (mots + sens, fusion RRF) une fois **tous** les souvenirs
+  vectorisés. Avant, elle reste par mots.
+- **Changer de modèle** relance le calcul de tous les vecteurs, sans jamais mélanger les vecteurs de
+  deux modèles. Le modèle de chaque vecteur est enregistré avec lui (`emb_model`).
+- **Visibilité** : les filtres (conversation, utilisateur, groupe) s'appliquent aussi aux résultats
+  vectoriels. Cela demande whoosh-ng 8 ou plus.
+- **Rappel automatique** : en plus du seuil par mots (`prefetch_min_coverage`), un souvenir proche
+  par le sens passe si sa similarité atteint `prefetch_min_similarity`. La valeur 0 prend le seuil
+  conseillé pour le modèle, à affiner avec `scripts/bench.py --embedding-provider …`.
+- Dimension : le modèle doit produire autant de valeurs que l'index (384 par défaut). Sinon,
+  l'écran État le signale et la recherche reste par mots.
+
+Le module d'images (`images.py`) n'est pas branché sur le fournisseur dans cette version.
 
 ## Développement
 

@@ -28,6 +28,7 @@ from __future__ import annotations
 import contextvars
 import importlib
 import importlib.util
+import json
 import logging
 import os
 import re
@@ -287,7 +288,32 @@ def status() -> dict[str, Any]:
         "memory": _memory_detail(),
         "dependencies": _dependencies(),
         "versions": _versions(),
+        "vectors": _vectors_status(),
     }
+
+
+def _vectors_status() -> dict[str, Any]:
+    """Recherche par le sens : réglage et avancement du calcul des vecteurs (fichier
+    ``vectors.json`` écrit par l'agent)."""
+    config = _config()
+    provider = str(config.get("embedding_provider", "none") or "none").lower()
+    out: dict[str, Any] = {"enabled": provider not in ("", "none", "off", "false"),
+                           "provider": provider, "model": str(config.get("embedding_model", ""))}
+    if not out["enabled"]:
+        return out
+    try:
+        state = json.loads((_data_dir() / "vectors.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = {}
+    expected = f"{provider}:{out['model']}:{int(config.get('embedding_dim', 384) or 384)}"
+    current = str(state.get("key", "")) == expected
+    out.update({
+        "done": int(state.get("done", 0) or 0) if current else 0,
+        "total": int(state.get("total", 0) or 0),
+        "ready": bool(state.get("ready")) and current,
+        "error": _t(str(state.get("error", ""))) if state.get("error") else "",
+    })
+    return out
 
 
 def _versions() -> dict[str, Any]:
