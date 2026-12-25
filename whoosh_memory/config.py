@@ -65,9 +65,8 @@ DEFAULTS: Dict[str, Any] = {
     "recency_boost": 0.2,  # bonus des souvenirs récents (×1.2 au plus)
     "recency_half_life_days": 30,  # tâche et résultat des sous-agents indexés
     "pre_compress_hints": True,  # faits connus donnés au résumé de compression  # journal des accès à la mémoire (tableau de bord)
-    "share_facts": False,  # faits ouverts en lecture seule aux agents de share_with
-    "share_entities": False,  # entités et relations, idem
-    "share_with": [],  # agents (profils Hermes) avec qui partager les collections marquées  # entités et relations, dans le même appel que les faits  # passage quotidien par le modèle (doublons, contradictions…)
+    # « quoi à qui » : {agent: ["coll:<nom>", "facts", "entities"]} (onglet Partage & journal)
+    "shares": {},
     "consolidation_interval_hours": 24,
     "consolidation_min_new_facts": 30,  # consolidation plus tôt dès N faits nouveaux
     "work_notes": False,  # notes en cours de travail (façon Hindsight Thoughts)

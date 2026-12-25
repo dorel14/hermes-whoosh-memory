@@ -53,11 +53,32 @@ def homes(tmp_path, monkeypatch, plugin):
 
 
 def _share(root, colls, *, agents, names):
-    (root / "whoosh-memory" / "config.json").write_text(json.dumps({"share_with": agents}))
+    items = ["coll:" + n for n in names]
+    (root / "whoosh-memory" / "config.json").write_text(
+        json.dumps({"shares": {a: items for a in agents if items}}))
+
+
+def test_what_to_whom_is_per_agent(homes):
+    root, lina, bob, colls = homes
+    (root / "whoosh-memory" / "config.json").write_text(json.dumps(
+        {"shares": {"lina": ["coll:recettes"], "bob": ["facts"]}}))
+    assert [(s["agent"], s["collections"]) for s in sharing.incoming(lina)] == [
+        ("default", ["recettes"])]
+    assert sharing.incoming(bob) == []  # faits sans base de faits : rien
+
+
+def test_legacy_format_is_read_and_converted(homes):
+    root, lina, _bob, colls = homes
+    (root / "whoosh-memory" / "config.json").write_text(json.dumps(
+        {"share_with": ["lina", "bob"], "share_facts": True}))
     registry = colls._load()
-    for name in names:
-        registry[name]["shared"] = True
+    registry["recettes"]["shared"] = True
+    registry["secret"]["shared"] = True  # privée : ignorée
     colls._save(registry)
+    config = json.loads((root / "whoosh-memory" / "config.json").read_text())
+    assert sharing.shares_of({**config, "shares": {}}, colls._load()) == {
+        "bob": ["coll:recettes", "facts"], "lina": ["coll:recettes", "facts"]}
+    assert [s["collections"] for s in sharing.incoming(lina)] == [["recettes"]]
 
 
 def test_incoming_needs_both_agent_and_collection(homes):
@@ -156,18 +177,23 @@ def test_dashboard_sharing_routes(homes, monkeypatch):
     c = TestClient(app)
     got = c.get("/api/sharing").json()
     assert got["profile"] == "default" and got["profiles"] == ["bob", "lina"]
-    assert c.put("/api/sharing", json={"share_with": ["inconnu"]}).status_code == 400
-    assert c.put("/api/sharing", json={"share_with": ["lina"]}).json()["share_with"] == ["lina"]
-    assert c.put("/api/sharing/collections/secret", json={"shared": True}).status_code == 400
-    assert c.put("/api/sharing/collections/recettes", json={"shared": True}).json()["shared"]
+    config = root / "whoosh-memory" / "config.json"
+    config.write_text(json.dumps({"share_with": ["lina"], "share_facts": True}))
+    assert c.get("/api/sharing").json()["shares"] == {"lina": ["facts"]}  # ancien format lu
+    bad = ({"shares": {"inconnu": ["facts"]}}, {"shares": {"lina": ["coll:secret"]}},
+           {"shares": {"lina": ["coll:absente"]}}, {"shares": {"lina": ["tout"]}},
+           {"shares": ["lina"]})
+    for body in bad:
+        assert c.put("/api/sharing", json=body).status_code == 400, body
+    want = {"lina": ["coll:recettes", "facts"], "bob": ["entities"]}
+    assert c.put("/api/sharing", json={"shares": want}).json()["shares"] == {
+        "bob": ["entities"], "lina": ["coll:recettes", "facts"]}
+    saved = json.loads(config.read_text())
+    assert "share_with" not in saved and "share_facts" not in saved  # ancien format retiré
     got = c.get("/api/sharing").json()
-    assert got["share_with"] == ["lina"]
-    assert [x["name"] for x in got["collections"] if x["shared"]] == ["recettes"]
+    assert got["shares"]["lina"] == ["coll:recettes", "facts"]
+    assert [x["name"] for x in got["collections"] if x["private"]] == ["secret"]
     assert [s["agent"] for s in sharing.incoming(lina)] == ["default"]
-    assert c.put("/api/sharing", json={"share_facts": "oui"}).status_code == 400
-    assert c.put("/api/sharing", json={"share_facts": True}).json() == {"share_facts": True}
-    got = c.get("/api/sharing").json()
-    assert got["share_facts"] and not got["share_entities"] and got["share_with"] == ["lina"]
     access_log.write(root / "whoosh-memory", {"agent": "lina", "action": "whoosh_search",
                                               "direction": "in", "query": "tarte"})
     log = c.get("/api/access-log?direction=in").json()
@@ -197,7 +223,7 @@ def test_facts_and_entities_shared_by_owner_choice(homes, plugin):
     root, lina, _bob, _colls = homes
     db = _owner_memory(root)
     config = root / "whoosh-memory" / "config.json"
-    config.write_text(json.dumps({"share_with": ["lina"]}))
+    config.write_text(json.dumps({"shares": {"lina": []}}))
     (lina / "whoosh-memory" / "config.json").write_text(json.dumps(
         {"facts_extraction": False, "entities_extraction": False}))
     p = plugin.WhooshMemoryProvider()
@@ -208,8 +234,7 @@ def test_facts_and_entities_shared_by_owner_choice(homes, plugin):
         assert "error" in _call(p, "whoosh_facts", action="list")
         names = {t["name"] for t in p.get_tool_schemas()}
         assert not {"whoosh_facts", "whoosh_entities"} & names
-        config.write_text(json.dumps({"share_with": ["lina"], "share_facts": True,
-                                      "share_entities": True}))
+        config.write_text(json.dumps({"shares": {"lina": ["facts", "entities"]}}))
         p._shared.invalidate()
         names = {t["name"] for t in p.get_tool_schemas()}
         assert {"whoosh_facts", "whoosh_entities"} <= names

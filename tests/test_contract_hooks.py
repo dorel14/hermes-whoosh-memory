@@ -53,9 +53,10 @@ def test_profile_rename_updates_share_lists(tmp_path, plugin, monkeypatch):
     for name in ("default", "bob", "lina2"):
         home = root if name == "default" else root / "profiles" / name
         (home / "whoosh-memory").mkdir(parents=True)
-    (root / "whoosh-memory" / "config.json").write_text(json.dumps({"share_with": ["lina", "bob"]}))
+    (root / "whoosh-memory" / "config.json").write_text(json.dumps(
+        {"shares": {"lina": ["facts"], "bob": ["entities"]}}))
     (root / "profiles" / "bob" / "whoosh-memory" / "config.json").write_text(
-        json.dumps({"share_with": ["default"], "top_k": 3}))
+        json.dumps({"share_with": ["lina", "default"], "share_facts": True, "top_k": 3}))
 
     class Fake:
         def list_profile_names(self):
@@ -69,6 +70,6 @@ def test_profile_rename_updates_share_lists(tmp_path, plugin, monkeypatch):
     plugin.WhooshMemoryProvider().on_profile_renamed("lina", "lina2",
                                                      str(root / "profiles" / "lina2"))
     cfg = json.loads((root / "whoosh-memory" / "config.json").read_text())
-    assert cfg["share_with"] == ["bob", "lina2"]
-    assert json.loads((root / "profiles" / "bob" / "whoosh-memory" / "config.json").read_text()
-                      ) == {"share_with": ["default"], "top_k": 3}
+    assert cfg["shares"] == {"bob": ["entities"], "lina2": ["facts"]}
+    bob = json.loads((root / "profiles" / "bob" / "whoosh-memory" / "config.json").read_text())
+    assert bob["shares"] == {"default": ["facts"], "lina2": ["facts"]}  # ancien format converti

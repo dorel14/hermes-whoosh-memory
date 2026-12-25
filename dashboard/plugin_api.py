@@ -1068,8 +1068,8 @@ def get_memory_doc(id: str = Query(..., min_length=1)) -> dict[str, Any]:
 
 @router.get("/sharing")
 def get_sharing() -> dict[str, Any]:
-    """Agents (profils Hermes) avec qui ce profil partage, collections partagées, et ce que les
-    autres agents partagent avec lui."""
+    """« Quoi à qui » (``shares``), les autres agents, les collections, et ce que les autres
+    agents partagent avec celui-ci."""
     sharing = _sharing()
     home = _home()
     colls, config = _collections()
@@ -1077,11 +1077,9 @@ def get_sharing() -> dict[str, Any]:
     return {
         "profile": sharing.profile_name(home),
         "profiles": sorted(sharing.profiles(exclude=home)),
-        "share_with": sharing.share_with(config),
-        "share_facts": sharing.shares_facts(config),
-        "share_entities": sharing.shares_entities(config),
-        "collections": [{"name": n, "shared": bool(e.get("shared")),
-                         "private": bool(e.get("private")), "kind": e.get("kind", "files")}
+        "shares": sharing.shares_of(config, registry),
+        "collections": [{"name": n, "private": bool(e.get("private")),
+                         "kind": e.get("kind", "files")}
                         for n, e in sorted(registry.items()) if isinstance(e, dict)],
         "incoming": [{"agent": s["agent"], "collections": s["collections"],
                       "facts": s["facts"], "entities": s["entities"]}
@@ -1091,44 +1089,63 @@ def get_sharing() -> dict[str, Any]:
 
 @router.put("/sharing")
 def put_sharing(body: dict = Body(...)) -> dict[str, Any]:
-    """Corps : ``{"share_with": [agents]}`` (profils Hermes existants) et/ou
-    ``{"share_facts": bool, "share_entities": bool}`` (faits et entités en lecture seule)."""
-    values: dict[str, Any] = {}
-    if "share_with" in body:
-        wanted = body.get("share_with")
-        if not isinstance(wanted, list):
-            raise _http(400, "share_with est une liste")
-        known = set(_sharing().profiles(exclude=_home()))
-        names = sorted({str(n).strip() for n in wanted if str(n).strip()})
-        unknown = [n for n in names if n not in known]
-        if unknown:
-            raise _http(400, f"agent(s) inconnu(s) : {', '.join(unknown)}")
-        values["share_with"] = names
-    for key in ("share_facts", "share_entities"):
-        if key in body:
-            if not isinstance(body[key], bool):
-                raise _http(400, f"{key} est un booléen")
-            values[key] = body[key]
-    if not values:
-        raise _http(400, "rien à changer (share_with, share_facts, share_entities)")
-    _provider().save_config(values, str(_home()))
-    return values
+    """Corps : ``{"shares": {agent: ["coll:<nom>", "facts", "entities"]}}``, tout le partage.
 
-
-@router.put("/sharing/collections/{name}")
-def put_collection_shared(name: str, body: dict = Body(...)) -> dict[str, Any]:
-    """Corps : ``{"shared": bool}``. Une collection privée ne se partage pas."""
+    Agents : profils Hermes existants. Collections : existantes et non privées. L'ancien format
+    (``share_with``, drapeau ``shared``, ``share_facts``, ``share_entities``) est remplacé et
+    retiré du fichier."""
+    sharing = _sharing()
+    wanted = body.get("shares")
+    if not isinstance(wanted, dict):
+        raise _http(400, "shares est un objet {agent: [contenus]}")
+    known = set(sharing.profiles(exclude=_home()))
     colls, _config = _collections()
     registry = colls._load()
-    entry = registry.get(name)
-    if not isinstance(entry, dict):
-        raise _http(404, "collection inconnue")
-    shared = bool(body.get("shared"))
-    if shared and entry.get("private"):
-        raise _http(400, "une collection privée ne peut pas être partagée")
-    entry["shared"] = shared
-    colls._save(registry)
-    return {"name": name, "shared": shared}
+    shares: dict[str, list[str]] = {}
+    for agent, items in wanted.items():
+        name = str(agent).strip()
+        if name not in known:
+            raise _http(400, f"agent inconnu : {name}")
+        if not isinstance(items, list):
+            raise _http(400, f"contenus de {name} : une liste")
+        kept = sorted({str(i) for i in items})
+        for item in kept:
+            if not sharing.valid_item(item):
+                raise _http(400, f"contenu inconnu : {item}")
+            if item.startswith("coll:"):
+                entry = registry.get(item[5:])
+                if not isinstance(entry, dict):
+                    raise _http(400, f"collection inconnue : {item[5:]}")
+                if entry.get("private"):
+                    raise _http(400, f"une collection privée ne se partage pas : {item[5:]}")
+        if kept:
+            shares[name] = kept
+    _provider().save_config({"shares": shares}, str(_home()))
+    _drop_legacy_sharing(colls, registry)
+    return {"shares": shares}
+
+
+def _drop_legacy_sharing(colls: Any, registry: dict[str, Any]) -> None:
+    """Retire l'ancien format de partage, remplacé par ``shares``."""
+    path = _data_dir() / "config.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = None
+    if isinstance(data, dict) and any(k in data for k in _LEGACY_SHARING):
+        for key in _LEGACY_SHARING:
+            data.pop(key, None)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(path)
+    if any(isinstance(e, dict) and "shared" in e for e in registry.values()):
+        for entry in registry.values():
+            if isinstance(entry, dict):
+                entry.pop("shared", None)
+        colls._save(registry)
+
+
+_LEGACY_SHARING = ("share_with", "share_facts", "share_entities")
 
 
 @router.get("/access-log")

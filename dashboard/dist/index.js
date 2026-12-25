@@ -15,11 +15,17 @@
   // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
   // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
   var WM_EN = {
-    "Faits et entités": "Facts and entities",
-    "Partager les faits": "Share facts",
-    "Partager les entités": "Share entities",
-    "En lecture seule. L'autre agent n'en voit que ce que ses propres règles de visibilité autorisent (conversation, auteur).": "Read-only. The other agent only sees what its own visibility rules allow (conversation, author).",
-    "Rien de coché : rien n'est partagé.": "Nothing checked: nothing is shared.",
+    "Partagé avec {0}": "Shared with {0}",
+    "{0} avec {1}": "{0} with {1}",
+    "personnes, projets, lieux et leurs liens": "people, projects, places and their links",
+    "faits tirés des conversations": "facts drawn from conversations",
+    "Entités et relations": "Entities and relations",
+    "Faits": "Facts",
+    "collection": "collection",
+    "collection privée : jamais partagée": "private collection: never shared",
+    "Le seul endroit où se règle le partage. Lecture seule pour les autres agents ; faits et entités filtrés par leurs propres règles de visibilité (conversation, auteur).": "The only place where sharing is set. Read-only for other agents; facts and entities filtered by their own visibility rules (conversation, author).",
+    "Ce que {0} partage, et avec qui": "What {0} shares, and with whom",
+    "Une ligne par contenu, une colonne par agent (profil Hermes) : cochez ce que chaque agent peut lire. Les collections apparaissent chez lui en lecture seule, sous le nom agent/collection, dans ses outils de recherche (pas dans le rappel automatique) ; les faits et les entités dans whoosh_facts et whoosh_entities. Chacun de ses accès est noté dans le journal des accès de cet agent. Une collection privée ne se partage pas.": "One row per content, one column per agent (Hermes profile): check what each agent may read. Collections show up on their side read-only, named agent/collection, in their search tools (not in the automatic recall); facts and entities in whoosh_facts and whoosh_entities. Each access is written to this agent's access log. A private collection is never shared.",
     "échange": "exchange",
     "échec d'outil": "tool failure",
     "média reçu": "received media",
@@ -56,13 +62,7 @@
     "archive ×{0}": "archive ×{0}",
     "récent ({0} j) ×{1}": "recent ({0} d) ×{1}",
     "confirmé {0} fois ×{1}": "confirmed {0} times ×{1}",
-    "Partage entre agents": "Sharing between agents",
-    "Cet agent : {0}": "This agent: {0}",
-    "Partager avec": "Share with",
     "Aucun autre agent (profil Hermes).": "No other agent (Hermes profile).",
-    "Collections partagées": "Shared collections",
-    "Une collection privée ne se partage pas.": "A private collection cannot be shared.",
-    "Partagé avec cet agent": "Shared with this agent",
     "Rien pour l'instant.": "Nothing yet.",
     "Journal des accès": "Access log",
     "tous les agents": "all agents",
@@ -81,7 +81,6 @@
     "mémoire": "memory",
     "erreur": "error",
     "Aucun accès enregistré.": "No access recorded.",
-    "Cochez les agents (profils Hermes) avec qui partager, puis les collections partagées. Ils les voient en lecture seule, sous le nom agent/collection, dans leurs outils de recherche (pas dans le rappel automatique). Chacun de leurs accès est noté dans le journal des accès de cet agent. Une collection privée ne se partage pas. Les faits et les entités se partagent aussi, au choix, en lecture seule dans whoosh_facts et whoosh_entities.": "Check the agents (Hermes profiles) to share with, then the shared collections. They see them read-only, named agent/collection, in their search tools (not in automatic recall). Each of their accesses is written to this agent's access log. A private collection cannot be shared. Facts and entities can be shared too, if you choose, read-only in whoosh_facts and whoosh_entities.",
     "Chaque lecture de la mémoire : outils de recherche, rappel automatique, et accès des autres agents aux collections partagées (↘). Les secrets sont masqués dans les requêtes. Réglage « Journal des accès ».": "Every read of the memory: search tools, automatic recall, and other agents' accesses to shared collections (↘). Secrets are masked in queries. Setting \"Access log\".",
     "{0} entité(s), {1} relation(s)": "{0} entity(ies), {1} relation(s)",
     "entités": "entities",
@@ -634,7 +633,7 @@
       kind: "Photos : chaque image est envoyée au modèle de vision, qui remplit les champs ci-dessous ; la fiche est ensuite indexée. Fichiers : le texte des documents est indexé, les champs sont lus dans leurs métadonnées. Veille : sources enregistrées par l'agent. Fiches : entrées remplies par l'agent selon tes champs (contacts, lectures, recettes, matériel…).",
       sessions: "Chaque conversation retenue par la mémoire, avec dans l'ordre : les échanges, les rappels automatiques et les outils de mémoire utilisés (journal des accès), les notes envoyées pendant le travail et leur verdict, les actions et échecs d'outils, les médias reçus, et les faits tirés de la conversation.",
       memory_graph: "Tous les souvenirs et leurs liens de provenance : un fait relié aux conversations dont il vient, un résumé aux faits qu'il résume, une entité à ses relations et aux souvenirs qui la citent. Molette : zoom ; glisser : déplacer ; survol : voisins ; clic : texte, liens, épingler, oublier ; « Vue locale » : un souvenir et ses voisins.",
-      sharing: "Cochez les agents (profils Hermes) avec qui partager, puis les collections partagées. Ils les voient en lecture seule, sous le nom agent/collection, dans leurs outils de recherche (pas dans le rappel automatique). Chacun de leurs accès est noté dans le journal des accès de cet agent. Une collection privée ne se partage pas. Les faits et les entités se partagent aussi, au choix, en lecture seule dans whoosh_facts et whoosh_entities.",
+      sharing: "Une ligne par contenu, une colonne par agent (profil Hermes) : cochez ce que chaque agent peut lire. Les collections apparaissent chez lui en lecture seule, sous le nom agent/collection, dans ses outils de recherche (pas dans le rappel automatique) ; les faits et les entités dans whoosh_facts et whoosh_entities. Chacun de ses accès est noté dans le journal des accès de cet agent. Une collection privée ne se partage pas.",
       access_log: "Chaque lecture de la mémoire : outils de recherche, rappel automatique, et accès des autres agents aux collections partagées (↘). Les secrets sont masqués dans les requêtes. Réglage « Journal des accès ».",
       private: "Une collection privée n'est visible que des admins et des agents autorisés (cron, sous-agents). Les autres utilisateurs ne la voient pas et ne peuvent pas y chercher.",
       description: "Affichée à l'agent dans son prompt : c'est elle qui lui dit quand chercher dans cette collection. Dis quoi et quand.",
@@ -1498,59 +1497,52 @@
           }))) : h("div", { className: "text-xs text-muted-foreground" }, T("Aucune note pour l'instant.")));
     }
 
-    // Partage entre agents (étape 6) : avec qui, quelles collections ; ce que les autres partagent.
+    // Partage entre agents : une seule grille « quoi × à qui » (réglage shares).
     function SharingPanel(props) {
       var _d = useState(null), data = _d[0], setData = _d[1];
       var _m = useState(""), msg = _m[0], setMsg = _m[1];
       function load() { api("/sharing").then(setData).catch(function (e) { setMsg(errText(e)); }); }
       useEffect(load, [props.version]);
-      function toggleAgent(name) {
-        var list = data.share_with.indexOf(name) >= 0
-          ? data.share_with.filter(function (n) { return n !== name; }) : data.share_with.concat([name]);
-        api("/sharing", "PUT", { share_with: list }).then(function () { setMsg(""); load(); })
+      function toggle(agent, item) {
+        var shares = {};
+        Object.keys(data.shares).forEach(function (a) { shares[a] = data.shares[a].slice(); });
+        var list = shares[agent] || [];
+        shares[agent] = list.indexOf(item) >= 0 ? list.filter(function (i) { return i !== item; }) : list.concat([item]);
+        if (!shares[agent].length) delete shares[agent];
+        api("/sharing", "PUT", { shares: shares }).then(function () { setMsg(""); load(); })
           .catch(function (e) { setMsg(errText(e)); });
-      }
-      function toggleFlag(key) {
-        var body = {}; body[key] = !data[key];
-        api("/sharing", "PUT", body).then(function () { setMsg(""); load(); })
-          .catch(function (e) { setMsg(errText(e)); });
-      }
-      function toggleCollection(c) {
-        api("/sharing/collections/" + encodeURIComponent(c.name), "PUT", { shared: !c.shared })
-          .then(function () { setMsg(""); load(); }).catch(function (e) { setMsg(errText(e)); });
       }
       if (!data) return msg ? h("div", { className: "text-xs text-destructive" }, msg) : null;
+      var rows = data.collections.map(function (c) {
+        return { item: "coll:" + c.name, label: c.name, locked: c.private,
+          sub: c.private ? T("collection privée : jamais partagée") : T("collection") };
+      }).concat([
+        { item: "facts", label: T("Faits"), sub: T("faits tirés des conversations") },
+        { item: "entities", label: T("Entités et relations"), sub: T("personnes, projets, lieux et leurs liens") }]);
+      function has(agent, item) { return (data.shares[agent] || []).indexOf(item) >= 0; }
       return h(Card, null,
         h(CardHeader, null, h("div", { className: "flex items-center" },
-          h(CardTitle, null, T("Partage entre agents")), h(Help, { text: HELP.sharing }))),
+          h(CardTitle, null, T("Ce que {0} partage, et avec qui", data.profile)), h(Help, { text: HELP.sharing }))),
         h(CardContent, { className: "flex flex-col gap-3 text-sm" },
           msg ? h("div", { className: "text-xs text-destructive" }, msg) : null,
-          h("div", { className: "text-xs text-muted-foreground" }, T("Cet agent : {0}", data.profile)),
-          h("div", { className: "flex flex-col gap-1" },
-            h("div", { className: "font-medium" }, T("Partager avec")),
-            data.profiles.length ? h("div", { className: "flex flex-wrap gap-3" }, data.profiles.map(function (n) {
-              return h("label", { key: n, className: "flex items-center gap-1" },
-                h("input", { type: "checkbox", checked: data.share_with.indexOf(n) >= 0, onChange: function () { toggleAgent(n); } }), n);
-            })) : h("div", { className: "text-xs text-muted-foreground" }, T("Aucun autre agent (profil Hermes)."))),
-          h("div", { className: "flex flex-col gap-1" },
-            h("div", { className: "font-medium" }, T("Collections partagées")),
-            data.collections.length ? h("div", { className: "flex flex-wrap gap-3" }, data.collections.map(function (c) {
-              return h("label", { key: c.name, className: "flex items-center gap-1", title: c.private ? T("Une collection privée ne se partage pas.") : "" },
-                h("input", { type: "checkbox", checked: c.shared, disabled: c.private && !c.shared, onChange: function () { toggleCollection(c); } }),
-                c.name + (c.private ? " (" + T("privée") + ")" : ""));
-            })) : h("div", { className: "text-xs text-muted-foreground" }, T("Aucune collection pour l'instant."))),
-          h("div", { className: "flex flex-col gap-1" },
-            h("div", { className: "font-medium" }, T("Faits et entités")),
-            h("div", { className: "flex flex-wrap gap-3" },
-              h("label", { className: "flex items-center gap-1" },
-                h("input", { type: "checkbox", checked: !!data.share_facts, onChange: function () { toggleFlag("share_facts"); } }), T("Partager les faits")),
-              h("label", { className: "flex items-center gap-1" },
-                h("input", { type: "checkbox", checked: !!data.share_entities, onChange: function () { toggleFlag("share_entities"); } }), T("Partager les entités"))),
-            h("div", { className: "text-xs text-muted-foreground" }, T("En lecture seule. L'autre agent n'en voit que ce que ses propres règles de visibilité autorisent (conversation, auteur)."))),
-          data.share_with.length && !data.share_facts && !data.share_entities && !data.collections.some(function (c) { return c.shared; })
-            ? h("div", { className: "text-xs text-muted-foreground" }, T("Rien de coché : rien n'est partagé.")) : null,
-          h("div", { className: "flex flex-col gap-1" },
-            h("div", { className: "font-medium" }, T("Partagé avec cet agent")),
+          h("div", { className: "text-xs text-muted-foreground" }, T("Le seul endroit où se règle le partage. Lecture seule pour les autres agents ; faits et entités filtrés par leurs propres règles de visibilité (conversation, auteur).")),
+          data.profiles.length ? h("div", { className: "overflow-x-auto" }, h("table", { className: "w-full text-sm" },
+            h("thead", null, h("tr", { className: "text-left text-xs text-muted-foreground" },
+              h("th", { className: "py-1 pr-2 font-medium" }, T("Contenu")),
+              data.profiles.map(function (a) { return h("th", { key: a, className: "py-1 px-2 text-center font-medium" }, a); }))),
+            h("tbody", null, rows.map(function (r) {
+              return h("tr", { key: r.item, className: "border-t border-border" },
+                h("td", { className: "py-2 pr-2" }, h("div", { className: "font-medium" }, r.label),
+                  h("div", { className: "text-xs text-muted-foreground" }, r.sub)),
+                data.profiles.map(function (a) {
+                  return h("td", { key: a, className: "py-2 px-2 text-center" },
+                    h("input", { type: "checkbox", checked: !r.locked && has(a, r.item), disabled: !!r.locked,
+                      "aria-label": T("{0} avec {1}", r.label, a), onChange: function () { toggle(a, r.item); } }));
+                }));
+            }))))
+            : h("div", { className: "text-xs text-muted-foreground" }, T("Aucun autre agent (profil Hermes).")),
+          h("div", { className: "flex flex-col gap-1 border-t border-border pt-3" },
+            h("div", { className: "font-medium" }, T("Partagé avec {0}", data.profile)),
             data.incoming.length ? data.incoming.map(function (s) {
               return h("div", { key: s.agent, className: "text-xs" },
                 h("strong", null, s.agent), " : " + s.collections.map(function (n) { return s.agent + "/" + n; })

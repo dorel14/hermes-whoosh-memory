@@ -481,7 +481,7 @@ class WhooshMemoryProvider(MemoryProvider):
 
     def on_profile_renamed(self, old_name: str, new_name: str, hermes_home: str) -> None:
         """Un agent renommé : son ancien nom est remplacé dans les partages des autres agents
-        (``share_with``), pour que ce qu'ils partageaient avec lui le reste."""
+        (``shares``), pour que ce qu'ils partageaient avec lui le reste."""
         try:
             changed = sharing.rename_everywhere(old_name, new_name)
         except Exception as exc:

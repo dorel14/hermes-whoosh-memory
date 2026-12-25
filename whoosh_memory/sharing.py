@@ -1,20 +1,22 @@
-"""Partage de collections entre agents (profils Hermes), étape 6.
+"""Partage entre agents (profils Hermes) : collections, faits et entités.
 
-Le partage se décide chez le propriétaire, en deux réglages, depuis son tableau de bord :
+Le partage se décide chez le propriétaire, en un seul réglage, depuis son tableau de bord :
+``shares`` (config.json), « quoi à qui » ::
 
-- ``share_with`` (config.json) : les agents (noms de profils Hermes) avec qui il partage ;
-- ``shared`` (registre des collections) : les collections partagées.
+    {"default": ["coll:maison", "facts"], "bob": ["coll:recettes", "entities"]}
 
-Un agent B voit une collection de A, en lecture seule, sous le nom ``A/collection``, si A liste
-B dans ``share_with`` et a marqué la collection ``shared``. Une collection privée n'est jamais
-partagée. Rien n'est copié : B lit l'index de A. Le rappel automatique de B ne les utilise pas ;
-seuls les outils de recherche le font, et chaque accès est écrit dans le journal de A
-(:mod:`access_log`).
+Un agent B voit une collection de A, en lecture seule, sous le nom ``A/collection``, si
+``shares[B]`` contient ``coll:<collection>``. Une collection privée n'est jamais partagée. Rien
+n'est copié : B lit l'index de A. Le rappel automatique de B ne les utilise pas ; seuls les outils
+de recherche le font, et chaque accès est écrit dans le journal de A (:mod:`access_log`).
 
-Faits et entités (au choix du propriétaire) : ``share_facts`` et ``share_entities`` (config.json,
-désactivés par défaut) ouvrent ses faits et ses entités, en lecture seule, aux mêmes agents. B les
-lit dans la base de A, ouverte en lecture seule, filtrés par ses propres règles de visibilité
+``facts`` et ``entities`` ouvrent les faits et les entités de A à B, en lecture seule : B les lit
+dans la base de A, ouverte en lecture seule, filtrés par ses propres règles de visibilité
 (conversation, auteur) ; chaque accès est écrit dans le journal de A.
+
+Ancien format (avant ``shares``) : ``share_with`` (agents), drapeau ``shared`` des collections du
+registre, ``share_facts`` et ``share_entities``. Il est lu tant que ``shares`` n'existe pas, et
+converti par :func:`shares_of`.
 
 Les profils viennent de Hermes (``hermes_cli.profiles``) ; hors de Hermes, aucun partage.
 """
@@ -79,25 +81,59 @@ def _read_json(path: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+FACTS, ENTITIES = "facts", "entities"
+_COLL = "coll:"
+
+
 def share_with(config: dict[str, Any]) -> list[str]:
+    """Ancien format : agents avec qui partager (lu seulement pour la conversion)."""
     raw = config.get("share_with") or []
     if isinstance(raw, str):
         raw = raw.replace(";", ",").split(",")
     return sorted({str(x).strip() for x in raw if str(x).strip()})
 
 
-def shares_facts(config: dict[str, Any]) -> bool:
-    return bool(config.get("share_facts"))
-
-
-def shares_entities(config: dict[str, Any]) -> bool:
-    return bool(config.get("share_entities"))
-
-
-def shared_names(registry: dict[str, Any]) -> list[str]:
-    """Collections partageables d'un registre : marquées ``shared`` et pas privées."""
+def _legacy_names(registry: dict[str, Any]) -> list[str]:
     return sorted(n for n, e in registry.items()
                   if isinstance(e, dict) and e.get("shared") and not e.get("private"))
+
+
+def shares_of(config: dict[str, Any], registry: Optional[dict[str, Any]] = None
+              ) -> dict[str, list[str]]:
+    """« Quoi à qui » : ``{agent: [items]}``, items ``coll:<nom>``, ``facts``, ``entities``.
+
+    Lit ``shares`` ; à défaut, convertit l'ancien format (``share_with`` + drapeau ``shared`` des
+    collections + ``share_facts`` / ``share_entities``), d'où ``registry``."""
+    raw = config.get("shares")
+    legacy_keys = any(config.get(k) for k in ("share_with", "share_facts", "share_entities"))
+    # ``shares`` vide (valeur par défaut) + ancien format présent : l'ancien format fait foi.
+    if isinstance(raw, dict) and (raw or not legacy_keys):
+        out: dict[str, list[str]] = {}
+        for agent, items in raw.items():
+            name = str(agent).strip()
+            if not name or not isinstance(items, list):
+                continue
+            kept = sorted({str(i) for i in items if valid_item(str(i))})
+            if kept:
+                out[name] = kept
+        return out
+    legacy = [_COLL + n for n in _legacy_names(registry or {})]
+    if config.get("share_facts"):
+        legacy.append(FACTS)
+    if config.get("share_entities"):
+        legacy.append(ENTITIES)
+    return {a: sorted(legacy) for a in share_with(config)} if legacy else {}
+
+
+def valid_item(item: str) -> bool:
+    return item in (FACTS, ENTITIES) or (item.startswith(_COLL) and len(item) > len(_COLL))
+
+
+def collections_in(items: list[str], registry: dict[str, Any]) -> list[str]:
+    """Collections d'une liste d'items qui existent encore et ne sont pas privées."""
+    names = {i[len(_COLL):] for i in items if i.startswith(_COLL)}
+    return sorted(n for n in names
+                  if isinstance(registry.get(n), dict) and not registry[n].get("private"))
 
 
 def incoming(home: Path) -> list[dict[str, Any]]:
@@ -107,13 +143,14 @@ def incoming(home: Path) -> list[dict[str, Any]]:
     out = []
     for name, other in profiles(exclude=home).items():
         data_dir = other / "whoosh-memory"
-        config = _read_json(data_dir / "config.json")
-        if me not in share_with(config):
+        registry = _read_json(data_dir / "collections" / "registry.json")
+        items = shares_of(_read_json(data_dir / "config.json"), registry).get(me, [])
+        if not items:
             continue
-        names = shared_names(_read_json(data_dir / "collections" / "registry.json"))
+        names = collections_in(items, registry)
         has_db = (data_dir / "facts.db").is_file()
-        facts_on = has_db and shares_facts(config)
-        entities_on = has_db and shares_entities(config)
+        facts_on = has_db and FACTS in items
+        entities_on = has_db and ENTITIES in items
         if names or facts_on or entities_on:
             out.append({"agent": name, "home": other, "collections": names,
                         "facts": facts_on, "entities": entities_on})
@@ -121,8 +158,8 @@ def incoming(home: Path) -> list[dict[str, Any]]:
 
 
 def rename_everywhere(old: str, new: str) -> list[str]:
-    """Remplace ``old`` par ``new`` dans le ``share_with`` de chaque agent. Renvoie les agents
-    dont la configuration a changé."""
+    """Remplace l'agent ``old`` par ``new`` dans le partage de chaque agent (``shares``, converti
+    depuis l'ancien format au passage). Renvoie les agents dont la configuration a changé."""
     if not old or not new or old == new:
         return []
     changed = []
@@ -132,12 +169,15 @@ def rename_everywhere(old: str, new: str) -> list[str]:
         for name in mod.list_profile_names():
             homes[name] = Path(mod.get_profile_dir(name)).expanduser()
     for name, home in homes.items():
-        path = home / "whoosh-memory" / "config.json"
+        data_dir = home / "whoosh-memory"
+        path = data_dir / "config.json"
         data = _read_json(path)
-        current = share_with(data)
+        current = shares_of(data, _read_json(data_dir / "collections" / "registry.json"))
         if old not in current:
             continue
-        data["share_with"] = sorted({new if n == old else n for n in current})
+        items = current.pop(old)
+        current[new] = sorted(set(current.get(new, [])) | set(items))
+        data["shares"] = current
         tmp = path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(path)
@@ -206,5 +246,5 @@ class SharedCollections:
         self._at = 0.0
 
 
-__all__ = ["SharedCollections", "incoming", "profile_name", "profiles", "rename_everywhere",
-           "share_with", "shared_names", "shares_entities", "shares_facts"]
+__all__ = ["ENTITIES", "FACTS", "SharedCollections", "collections_in", "incoming", "profile_name",
+           "profiles", "rename_everywhere", "share_with", "shares_of", "valid_item"]

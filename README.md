@@ -934,24 +934,26 @@ résultat sont résumés en un souvenir : arguments principaux, réussite ou éc
 - **Sous-agents.** Le travail d'un sous-agent (`on_delegation`) devient un souvenir de la
   conversation, de type `delegation` : la tâche et son résultat. Réglage `index_delegations`.
 - **Renommage d'un agent.** Renommer un agent (`on_profile_renamed`) met à jour les partages
-  (`share_with`) des autres agents.
+  (`shares`) des autres agents.
 
 ### Partage entre agents et journal des accès
 
-**Partage.** Chaque agent (profil Hermes) décide de ce qu'il partage, depuis la page Collections
-de son tableau de bord, section « Partage entre agents ». Il coche :
-- les agents avec qui il partage (`share_with`) ;
-- les collections partagées.
+**Partage.** Chaque agent (profil Hermes) décide de ce qu'il partage, et avec qui, à un seul
+endroit : la grille « quoi × à qui » de son tableau de bord. Une ligne par contenu (chaque
+collection, les faits, les entités et relations), une colonne par autre agent ; une case cochée
+ouvre ce contenu à cet agent. Réglage `shares` :
 
-Un agent avec qui l'on partage voit ces collections en lecture seule, sous le nom
+```json
+{"shares": {"default": ["coll:maison", "facts"], "bob": ["coll:recettes", "entities"]}}
+```
+
+**Collections.** L'agent voit les collections qu'on lui ouvre en lecture seule, sous le nom
 `agent/collection`, dans `whoosh_collections list` et `whoosh_collection_search`. Il ne peut ni y
 écrire ni les modifier, et le rappel automatique ne s'en sert pas. Une collection privée ne se
-partage jamais. Rien n'est copié : l'index du propriétaire est lu directement. Retirer un agent ou
-décocher une collection coupe l'accès en moins de 30 secondes.
+partage jamais. Rien n'est copié : l'index du propriétaire est lu directement. Décocher une case
+coupe l'accès en moins de 30 secondes.
 
-**Faits et entités** (au choix, désactivés par défaut). Deux cases de la même section,
-« Partager les faits » et « Partager les entités » (`share_facts`, `share_entities`), les ouvrent
-aux mêmes agents :
+**Faits et entités** (non cochés par défaut) :
 - ils apparaissent dans `whoosh_facts` et `whoosh_entities` de l'autre agent, avec un champ
   `agent` et un id `agent/…` ; `retract` et `delete` les refusent ;
 - l'autre agent n'en voit que ce que **ses propres** règles de visibilité autorisent (dans un
@@ -959,6 +961,10 @@ aux mêmes agents :
 - la base du propriétaire est ouverte en lecture seule (SQLite `mode=ro`), rien n'est copié ;
 - chaque lecture est écrite dans le journal du propriétaire ; le rappel automatique de l'autre
   agent ne s'en sert pas.
+
+**Ancien format.** `share_with`, le drapeau `shared` des collections, `share_facts` et
+`share_entities` sont encore lus tant que `shares` n'existe pas (tout ce qui était coché était
+ouvert à tous les agents de `share_with`). Le premier enregistrement depuis la grille les remplace.
 
 **Journal des accès** (réglage `access_log`, actif par défaut). Une ligne par lecture de la
 mémoire : outils de recherche, rappel automatique (quand il injecte quelque chose) et outils de
