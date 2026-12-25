@@ -753,6 +753,18 @@ leurs liens (« Lina travaille sur whoosh-ng »). Cela ne coûte pas d'appel en 
 - **Oubli** : oublier les tours retire les relations qui n'avaient qu'eux pour source, puis les
   entités devenues orphelines. L'export JSONL inclut entités et relations.
 
+### Profil de l'utilisateur
+
+En conversation privée, le rappel commence par le **profil** de la personne qui écrit, réglage
+`user_profile`, actif dès que les faits le sont. Il ne demande aucun appel au modèle, ne paraît
+jamais dans un groupe et ne dépasse pas `user_profile_max_chars` (500 caractères).
+
+- **Avec les faits seuls** : ce que les faits disent d'elle (sujet `user`), contraintes et
+  préférences d'abord, faits déclarés avant faits supposés.
+- **Avec la consolidation par le modèle** : le résumé du sujet `user` qu'elle a écrit.
+
+Les faits déjà dans le profil ne sont pas répétés dans le rappel.
+
 ### Synthèse : `whoosh_reflect`
 
 Avec **Outil de synthèse** (`reflect_tool`, désactivé par défaut), l'agent dispose de

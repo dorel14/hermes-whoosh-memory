@@ -49,6 +49,8 @@ DEFAULTS: Dict[str, Any] = {
     "entities_extraction": False,
     "access_log": True,
     "index_delegations": True,
+    "user_profile": True,  # profil (faits « user ») en tête du rappel, conversations privées
+    "user_profile_max_chars": 500,
     "reflect_tool": False,  # outil whoosh_reflect (un appel au modèle auxiliaire par usage)
     "recency_boost": 0.2,  # bonus des souvenirs récents (×1.2 au plus)
     "recency_half_life_days": 30,  # tâche et résultat des sous-agents indexés

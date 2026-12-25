@@ -50,6 +50,13 @@ Do not search for a general question that does not depend on the history.
 3. **Answer** citing what you found (date, conversation); keep what comes from memory apart from what
    you infer.
 
+## User profile
+
+In a private chat, the recalled block can start with "User profile (from earlier conversations…)":
+what the facts say about the person writing (constraints, preferences, goals). Use it to adapt your
+answer silently; do not recite it. It can be outdated: what the user says now wins, and a fact that
+changed is updated at the end of the conversation. It never appears in a group.
+
 ## Facts, entities, synthesis
 
 The recalled block may contain facts ("Fait · …"), summaries ("Résumé · …") and entities

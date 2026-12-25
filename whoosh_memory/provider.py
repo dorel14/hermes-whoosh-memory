@@ -43,6 +43,7 @@ from . import (
     entities,
     facts,
     notes,
+    profile,
     reflect,
     sharing,
     vision,
@@ -1019,16 +1020,34 @@ class WhooshMemoryProvider(MemoryProvider):
                 block = f"{block}\n\n{pending}" if block else pending
         return block
 
+    def _user_profile(self) -> dict[str, Any]:
+        """Profil de la personne qui écrit (conversation privée, faits actifs), ou vide."""
+        if (self._facts is None or not self._config.get("user_profile", True)
+                or self._is_shared_chat()):
+            return {"text": "", "ids": []}
+        try:
+            return profile.build(self._facts, self._meta(),
+                                 max_chars=int(self._config.get("user_profile_max_chars", 500)))
+        except Exception as exc:
+            logger.debug("whoosh-memory: profil indisponible : %s", exc)
+            return {"text": "", "ids": []}
+
     def _prefetch_block(self, query: str, *, session_id: str = "") -> str:
         self._last_recall_count = None
         if not self._initialized or is_trivial_prompt(query):
             return ""
+        card = self._user_profile()
         if self._recall_mode() == "unified":
             recalled = self.recall(query, session_id=session_id)
-            if not recalled["count"]:
+            lines = [c for c in recalled["lines"] if c["id"] not in card["ids"]]
+            if not lines and not card["text"]:
                 return ""
-            self._last_recall_count = recalled["count"]
-            return recalled["block"]
+            self._last_recall_count = len(lines) + (1 if card["text"] else 0)
+            block = recalled["block"]
+            if len(lines) != len(recalled["lines"]):
+                block = "\n".join([RECALL_HEADER_UNIFIED, *[c["text"] for c in lines]]) \
+                    if lines else ""
+            return "\n\n".join(b for b in (card["text"], block) if b)
         top_k = int(self._config.get("prefetch_top_k", 3))
         max_chars = int(self._config.get("prefetch_max_chars", 3000))
         blocks: list[str] = []
@@ -1037,6 +1056,8 @@ class WhooshMemoryProvider(MemoryProvider):
         lines = [RECALL_HEADER]
         used = len(lines[0])
         for hit in hits:
+            if hit.doc_id in card["ids"]:
+                continue  # déjà dans le profil
             if count >= top_k:
                 break
             line = self._recall_line(hit)
@@ -1057,6 +1078,9 @@ class WhooshMemoryProvider(MemoryProvider):
         if coll_block:
             blocks.append(coll_block)
             count += coll_count
+        if card["text"]:
+            blocks.insert(0, card["text"])
+            count += 1
         if not count:
             return ""
         self._last_recall_count = count
@@ -3063,6 +3087,25 @@ class WhooshMemoryProvider(MemoryProvider):
                 "conversation.",
                 "type": "boolean",
                 "default": False,
+            },
+            {
+                "key": "user_profile",
+                "label": "Profil de l'utilisateur dans le rappel",
+                "description": "En conversation privée, met en tête du rappel ce que les faits "
+                "disent de la personne qui écrit (contraintes, préférences, objectifs), ou le "
+                "résumé « user » écrit par la consolidation. Jamais dans un groupe. Demande les "
+                "faits tirés des conversations ; sans appel au modèle.",
+                "type": "boolean",
+                "default": True,
+            },
+            {
+                "key": "user_profile_max_chars",
+                "label": "Taille du profil (caractères)",
+                "description": "Budget du profil de l'utilisateur dans le rappel.",
+                "type": "integer",
+                "default": 500,
+                "minimum": 100,
+                "maximum": 3000,
             },
             {
                 "key": "reflect_tool",

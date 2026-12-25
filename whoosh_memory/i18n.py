@@ -103,6 +103,18 @@ EN: dict[str, str] = {
     # -- réglages : sections ---------------------------------------------------------------
     "Modèle de vision (photos)": "Vision model (photos)",
     "Collections": "Collections",
+    "Profil de l'utilisateur dans le rappel": "User profile in the recall",
+    "En conversation privée, met en tête du rappel ce que les faits disent de la personne qui "
+    "écrit (contraintes, préférences, objectifs), ou le résumé « user » écrit par la "
+    "consolidation. Jamais dans un groupe. Demande les faits tirés des conversations ; sans appel "
+    "au modèle.":
+        "In private chats, puts at the top of the recall what the facts say about the person "
+        "writing (constraints, preferences, goals), or the \"user\" summary written by the "
+        "consolidation. Never in a group. Requires facts learned from conversations; no model "
+        "call.",
+    "Taille du profil (caractères)": "Profile size (characters)",
+    "Budget du profil de l'utilisateur dans le rappel.":
+        "Budget of the user profile in the recall.",
     "Outil de synthèse (whoosh_reflect)": "Synthesis tool (whoosh_reflect)",
     "Donne à l'agent un outil qui répond à une question en combinant plusieurs souvenirs (ce qui "
     "a changé, ce qui a été décidé, une chronologie), avec les souvenirs utilisés et ce qui "
