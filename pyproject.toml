@@ -7,11 +7,13 @@
 # donc déclaré ici, avec une borne haute, et vérifié en CI contre le uv.lock de Hermes
 # (scripts/check_hermes_pins.py).
 #
-# - whoosh-ng[vector] : moteur de recherche, et numpy pour la recherche par le sens ;
-# - Pillow : vignettes et réduction des images (déjà figé par Hermes) ;
-# - libembedding-ng : embeddings locaux (recherche par le sens, images), seulement là où il
-#   publie une roue compatible avec tout système récent ; ailleurs le plugin reste en BM25.
-#   Sans marqueur, une plateforme sans roue ferait refuser l'activation du plugin entier.
+# - whoosh-ng[vector] : moteur de recherche, et numpy (son extra) pour la recherche par le sens ;
+# - Pillow : vignettes et réduction des images, besoin propre au plugin (déjà figé par Hermes) ;
+# - whoosh-ng[libembedding] (libembedding-ng, l'extra de whoosh-ng) : embeddings locaux
+#   (recherche par le sens, images), seulement là où libembedding-ng publie une roue
+#   compatible avec tout système récent ; ailleurs le plugin reste en BM25. Sans marqueur, une
+#   plateforme sans roue ferait refuser l'activation du plugin entier. Les dépendances de
+#   whoosh-ng passent toutes par ses extras : leurs bornes restent celles de whoosh-ng.
 #
 # Non déclarés : `mcp` (extra `mcp` de Hermes, déjà présent dès qu'un serveur MCP est déclaré)
 # et les fournisseurs d'embeddings fastembed, sentence-transformers et ollama (lourds,
@@ -28,7 +30,7 @@ authors = [{ name = "David Orel (dorel14)" }]
 dependencies = [
     "whoosh-ng[vector]>=8.0.0,<9",
     "Pillow>=10,<14",
-    "libembedding-ng>=2.1,<3; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'x86_64')) or (sys_platform == 'darwin' and platform_machine == 'arm64' and platform_release >= '23')",
+    "whoosh-ng[vector,libembedding]>=8.0.0,<9; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'x86_64')) or (sys_platform == 'darwin' and platform_machine == 'arm64' and platform_release >= '23')",
 ]
 
 [project.urls]

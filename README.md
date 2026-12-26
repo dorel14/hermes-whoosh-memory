@@ -53,9 +53,12 @@ installer ses dépendances Python, déclarées dans `pyproject.toml`. En mode no
 
 | Dépendance | Pour quoi | Installée |
 |---|---|---|
-| `whoosh-ng[vector]>=8.0.0,<9` | moteur de recherche ; numpy pour la recherche par le sens | partout |
-| `Pillow>=10,<14` | vignettes et réduction des images | partout (déjà figé par Hermes) |
-| `libembedding-ng>=2.1,<3` | embeddings locaux (recherche par le sens, images) | Linux x86_64 / aarch64, Windows x64, macOS 14+ Apple Silicon |
+| `whoosh-ng[vector]>=8.0.0,<9` | moteur de recherche ; numpy (extra `vector`) pour la recherche par le sens | partout |
+| `whoosh-ng[vector,libembedding]` | libembedding-ng (extra `libembedding`) : embeddings locaux | Linux x86_64 / aarch64, Windows x64, macOS 14+ Apple Silicon |
+| `Pillow>=10,<14` | vignettes et réduction des images (besoin propre au plugin) | partout (déjà figé par Hermes) |
+
+Les dépendances de whoosh-ng passent toutes par ses extras : leurs bornes restent celles que
+whoosh-ng déclare.
 
 **Ne rien installer avec `pip`.** Hermes (son gestionnaire de paquets, PM) installe ces
 dépendances dans son propre environnement, sous ses versions figées, et les réinstalle à chaque
@@ -1032,8 +1035,8 @@ Fichier `access.jsonl`, limité à 2 Mo, avec un ancien fichier gardé.
 Par défaut, la mémoire cherche par les mots (BM25, synonymes). Avec un modèle d'embeddings local,
 elle cherche aussi par le sens : une question formulée autrement retrouve le souvenir.
 
-1. Rien à installer : `libembedding-ng` (léger, CPU) est une dépendance déclarée du plugin,
-   installée par Hermes avec lui sur Linux x86_64 et aarch64, Windows x64 et macOS 14+ (Apple
+1. Rien à installer : `libembedding-ng` (léger, CPU) vient de l'extra `libembedding` de
+   whoosh-ng, déclaré par le plugin et installé par Hermes avec lui sur Linux x86_64 et aarch64, Windows x64 et macOS 14+ (Apple
    Silicon). Ailleurs (Raspberry Pi 32 bits, Mac Intel, Android), il n'a pas de roue compatible
    avec tous les systèmes : la mémoire reste en BM25.
 2. Dans l'onglet Réglages, groupe Recherche : **Recherche par le sens** = `libembedding` et

@@ -38,6 +38,7 @@ ROOT = Path(__file__).resolve().parents[1]
 #: leurs métadonnées publiées. À tenir à jour quand une contrainte change en amont.
 EXTRA_DEPENDENCIES = {
     ("whoosh-ng", "vector"): ["numpy>=2"],
+    ("whoosh-ng", "libembedding"): ["libembedding-ng>=2.1,<3"],
 }
 
 

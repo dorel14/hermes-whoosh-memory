@@ -1,7 +1,7 @@
 """Vérification des dépendances du plugin dans l'environnement Python de Hermes.
 
-Hermes (PM) installe les dépendances déclarées dans ``pyproject.toml`` (whoosh-ng, numpy,
-Pillow, libembedding-ng là où il a une roue) dans son environnement partagé quand le plugin est
+Hermes (PM) installe les dépendances déclarées dans ``pyproject.toml`` (whoosh-ng et ses
+extras vector et libembedding, Pillow) dans son environnement partagé quand le plugin est
 **activé** (``plugins.enabled``) et que l'utilisateur accepte les dépendances, puis les garde à
 chaque ``hermes update``. Rien ne doit être installé à la main avec pip : une mise à jour de
 Hermes reconstruit l'environnement sans ce qui n'est pas déclaré.
