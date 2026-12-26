@@ -1,7 +1,7 @@
 ---
 name: faits
 description: "Use the facts, entities and synthesis of whoosh-memory: what is known now, its history, who or what is related, and answers built from several memories."
-version: 0.22.0
+version: 0.23.0
 author: David Orel (dorel14)
 license: MIT
 metadata:

@@ -5,6 +5,140 @@ messages de commit. Les versions antérieures à 0.11.0 sont décrites dans les 
 
 <!-- version list -->
 
+## v0.23.0 (2026-12-26)
+
+### Bug Fixes
+
+- **dashboard**: Keep the memory graph inside its frame
+  ([`4fa4e76`](https://github.com/dorel14/hermes-whoosh-memory/commit/4fa4e76e12820418164e59003f57f0ead8b7ea8c))
+
+- **memory**: Mask secrets in tool-call summaries
+  ([`e5fee11`](https://github.com/dorel14/hermes-whoosh-memory/commit/e5fee11ed55903ba6076ed739e399f2859621816))
+
+- **memory**: Start the work-notes check thread with spawn_context_thread
+  ([`9627c36`](https://github.com/dorel14/hermes-whoosh-memory/commit/9627c36435e44d91fc48ddf784fe6e21d85d8969))
+
+- **privacy**: Find authors by Hermes' hashed ID and never show raw IDs
+  ([`acf4748`](https://github.com/dorel14/hermes-whoosh-memory/commit/acf474841f1108cbd6482bf9a8006e7df53ee018))
+
+- **recall**: Relevance threshold for automatic recall
+  ([`796df3b`](https://github.com/dorel14/hermes-whoosh-memory/commit/796df3bf2603c6199c50d4b0ec7302937f6a1e04))
+
+- **search**: Multi-word synonyms no longer break collection searches
+  ([`ee9a4d0`](https://github.com/dorel14/hermes-whoosh-memory/commit/ee9a4d08c7763c0721acf63367a9664447a4ceec))
+
+### Build System
+
+- **deps**: Declare every runtime dependency to Hermes' package manager
+  ([`4eb4622`](https://github.com/dorel14/hermes-whoosh-memory/commit/4eb4622b2e6d38a7577b6b2ec0a8b12c60605d10))
+
+- **deps**: Get libembedding-ng through whoosh-ng's libembedding extra
+  ([`9a17661`](https://github.com/dorel14/hermes-whoosh-memory/commit/9a17661147b3e0b03996362e1533f8302b553945))
+
+- **deps**: Whoosh-ng 8.0.1 et libembedding-ng 2.2+, contournements retirés
+  ([`8d59ef0`](https://github.com/dorel14/hermes-whoosh-memory/commit/8d59ef0d26e537fdd90ab8d7f5b9c8041bb61200))
+
+### Documentation
+
+- **bench**: Portée des mesures de reclassement précisée
+  ([`4333418`](https://github.com/dorel14/hermes-whoosh-memory/commit/4333418969bfe54f17090fb7da0b93d9178265f8))
+
+- **bench**: Reproducible recall measurements
+  ([`c385cbf`](https://github.com/dorel14/hermes-whoosh-memory/commit/c385cbf71365b749638b889bd53ddda25f7a043b))
+
+- **bench**: Rerankers multilingues de libembedding-ng 2.3 mesurés
+  ([`4d8787a`](https://github.com/dorel14/hermes-whoosh-memory/commit/4d8787ae0066f99461afd90f8ba46a613c994caa))
+
+- **skills**: Teach the new tools (facts, entities, reflect, sharing, videos)
+  ([`7c57dd3`](https://github.com/dorel14/hermes-whoosh-memory/commit/7c57dd34d044907af1163055051f526fc19d6ae2))
+
+### Features
+
+- **collections**: Per-collection MCP tool and video collections
+  ([`21aac36`](https://github.com/dorel14/hermes-whoosh-memory/commit/21aac36c5703a86968eae13f937d68696b1e1e02))
+
+- **dashboard**: Closed lists, available models and a folder browser
+  ([`464f1f6`](https://github.com/dorel14/hermes-whoosh-memory/commit/464f1f65cd26c9f73aaf876f2cee17668d31cb14))
+
+- **dashboard**: Obsidian-like memory graph
+  ([`b4de232`](https://github.com/dorel14/hermes-whoosh-memory/commit/b4de232f7554f7fd6e654c68fc49571ad5a0546c))
+
+- **dashboard**: Per-conversation view of what the memory did
+  ([`7cbbffb`](https://github.com/dorel14/hermes-whoosh-memory/commit/7cbbffbddb7006ca0cebf691f21faa32cbf861a7))
+
+- **dashboard**: Tabbed page with overview, settings and vision views
+  ([`52ce6b2`](https://github.com/dorel14/hermes-whoosh-memory/commit/52ce6b273019c573bf52fff62201804113e9bad3))
+
+- **memory**: Entities and relations extracted with facts
+  ([`aa22d61`](https://github.com/dorel14/hermes-whoosh-memory/commit/aa22d61b296fb2656aff295ba04d4239895ea9b4))
+
+- **memory**: Explorer, pinning, full forgetting, export and import
+  ([`6968640`](https://github.com/dorel14/hermes-whoosh-memory/commit/6968640e2047a1bde0334d72a8a04f96594dbecc))
+
+- **memory**: Fact consolidation (duplicates, outdated values, contradictions, summaries)
+  ([`6f5c58a`](https://github.com/dorel14/hermes-whoosh-memory/commit/6f5c58a7605b3ac2b422173e7d6be027b00dfa30))
+
+- **memory**: Facts extracted and dated from conversations
+  ([`355f123`](https://github.com/dorel14/hermes-whoosh-memory/commit/355f1230ad3ac2e143d4bd9a94e928194e2c5c3b))
+
+- **memory**: Hermes contract hooks for compression, delegation and profile rename
+  ([`cb693b9`](https://github.com/dorel14/hermes-whoosh-memory/commit/cb693b9b2c8e6b525120f1368edc2005839a5137))
+
+- **memory**: How two entities are linked, and an entity graph in the dashboard
+  ([`39e5eb2`](https://github.com/dorel14/hermes-whoosh-memory/commit/39e5eb2af4558e5190709b0acbcf0d6010102aed))
+
+- **memory**: Notes that expire (whoosh_add expires)
+  ([`023a1c3`](https://github.com/dorel14/hermes-whoosh-memory/commit/023a1c394aec599f1dcf2b5e02ee783cd5169b05))
+
+- **memory**: Optional cross-encoder reranking with whoosh-ng rerankers
+  ([`3d0d105`](https://github.com/dorel14/hermes-whoosh-memory/commit/3d0d1050eaea2deec9fdd58bcf4ff4086048ea06))
+
+- **memory**: Optional one-sentence summary of each collection document
+  ([`1dd2eff`](https://github.com/dorel14/hermes-whoosh-memory/commit/1dd2effb7d206df310ffe1117f976477fbda20d3))
+
+- **memory**: Recency and importance in ranking, and why each memory is recalled
+  ([`c59b829`](https://github.com/dorel14/hermes-whoosh-memory/commit/c59b829a88309a5fd68547cb12f17ff9e49fee89))
+
+- **memory**: Remember what the agent does (tool calls and failures)
+  ([`853f4ce`](https://github.com/dorel14/hermes-whoosh-memory/commit/853f4ce92dc94d417c726008a8bc50ab2c2fe8ee))
+
+- **memory**: Rewrite long messages into a search question for the recall
+  ([`9cd95a8`](https://github.com/dorel14/hermes-whoosh-memory/commit/9cd95a86eefc636b259dffe2d141eb2127efb3ae))
+
+- **memory**: Share collections between agents and access log
+  ([`6501bb6`](https://github.com/dorel14/hermes-whoosh-memory/commit/6501bb65eb509f4fc1aeaceb1a5468525aaf413f))
+
+- **memory**: User profile at the top of the recall in private chats
+  ([`0ff3ba2`](https://github.com/dorel14/hermes-whoosh-memory/commit/0ff3ba288ceca0038f839980a8fa58197b53da6c))
+
+- **memory**: Visual memory for photos, GIFs and videos users send
+  ([`a2e0ac8`](https://github.com/dorel14/hermes-whoosh-memory/commit/a2e0ac8a6de994f36654a74cfb30b55329e9963e))
+
+- **memory**: What was true on a date, and consolidation after N new facts
+  ([`8d4149e`](https://github.com/dorel14/hermes-whoosh-memory/commit/8d4149e0fef6e764b854fc850b06ec61a88147b9))
+
+- **memory**: Whoosh_reflect, an answer built from several memories
+  ([`399fbe6`](https://github.com/dorel14/hermes-whoosh-memory/commit/399fbe69039323bdca1533360c453a59816e9b65))
+
+- **recall**: Search by meaning with local embeddings (SPEC v0.17 phase D)
+  ([`fd08e88`](https://github.com/dorel14/hermes-whoosh-memory/commit/fd08e881a1d6b7b115e967ffa78407933788eee5))
+
+- **settings**: Hide the recall indicator by default, toggle in the dashboard
+  ([`c74f34e`](https://github.com/dorel14/hermes-whoosh-memory/commit/c74f34e3d291d056957a23a2394f84818200137c))
+
+- **settings**: Settings live only in the page tabs
+  ([`8233f47`](https://github.com/dorel14/hermes-whoosh-memory/commit/8233f47dc06d0b485c70e5be4edb215959b8aadd))
+
+- **sharing**: One what-to-whom sharing grid (shares setting)
+  ([`9c2791a`](https://github.com/dorel14/hermes-whoosh-memory/commit/9c2791ab492c76e00972f45432c76e5ac3a3f8bf))
+
+- **sharing**: Share facts and entities with other agents, by owner choice
+  ([`9ca8969`](https://github.com/dorel14/hermes-whoosh-memory/commit/9ca8969f818d9c7e1f7ac0e253adbc974e21f537))
+
+- **skills**: Recap skill for daily or weekly briefs from memory
+  ([`993fc21`](https://github.com/dorel14/hermes-whoosh-memory/commit/993fc21ba4f985fe88e4c94ef52d8f4690fee3b4))
+
+
 ## v0.22.0 (2026-12-23)
 
 

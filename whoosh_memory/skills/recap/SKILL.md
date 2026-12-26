@@ -1,7 +1,7 @@
 ---
 name: recap
 description: "Write a daily or weekly brief from whoosh-memory: what was decided, what changed, open commitments, tool failures to fix, and how to schedule it as a Hermes cron job."
-version: 0.22.0
+version: 0.23.0
 author: David Orel (dorel14)
 license: MIT
 metadata:
