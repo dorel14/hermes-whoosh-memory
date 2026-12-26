@@ -92,7 +92,11 @@ Ces informations viennent de Hermes : `initialize` reçoit `chat_id`, `chat_name
 
 - On peut alors chercher, par exemple, « ce qu'on s'est dit sur Telegram la semaine dernière »
   (`platform="telegram"`, `since=…`) ou « ce que Paul a demandé » (`author="paul"`).
-- Les résultats et le rappel automatique affichent la date, la conversation et l'auteur.
+- Les résultats et le rappel automatique affichent la date, la conversation et l'auteur. Un auteur
+  sans nom est montré sous la forme `user_<empreinte>`, comme Hermes avec `privacy.redact_pii`,
+  jamais par son identifiant brut. `author=` accepte le nom, l'identifiant ou cette empreinte
+  (retrouvée en hachant les identifiants de l'index, SHA-256 comme Hermes) ; la règle de
+  visibilité s'applique toujours par-dessus.
 - Les index créés avant la v0.9 sont migrés à l'ouverture : les champs manquants sont ajoutés, les
   anciens souvenirs sont conservés et restent visibles des admins.
 

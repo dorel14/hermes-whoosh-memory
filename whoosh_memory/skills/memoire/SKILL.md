@@ -38,7 +38,8 @@ Do not search for a general question that does not depend on the history.
 1. **Search**: `whoosh_search(query="precise words of the topic", limit=5)`.
    - Use words that would appear in the original text (proper nouns, technical terms), not a whole
      question. Search in the language the conversation was held in.
-   - Filters: `platform="telegram"`, `author="david"` (ID or name), `since="2026-11-01"`,
+   - Filters: `platform="telegram"`, `author="david"` (name, ID, or the `user_<hash>` form
+     Hermes shows you when IDs are hidden), `since="2026-11-01"`,
      `until="2026-11-30"`, `this_chat=true` (this conversation only).
    - Synonyms are searched for you (dictionaries of the plugin, the profile and the collection):
      `expanded_terms` lists the words added. Do not rephrase with synonyms yourself, unless

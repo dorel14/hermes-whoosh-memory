@@ -16,6 +16,7 @@ Contrat respecté (voir docs/HERMES_CONTRACT.md) :
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -2070,7 +2071,8 @@ class WhooshMemoryProvider(MemoryProvider):
                             "type": "string",
                             "description": "telegram, discord, cli… (source platform).",
                         },
-                        "author": {"type": "string", "description": "ID or name."},
+                        "author": {"type": "string",
+                                   "description": "Name, ID or user_<hash> as shown to you."},
                         "since": {"type": "string", "description": "Date YYYY-MM-DD."},
                         "until": {"type": "string", "description": "Date YYYY-MM-DD (inclusive)."},
                         "this_chat": {
@@ -2947,9 +2949,8 @@ class WhooshMemoryProvider(MemoryProvider):
             eq["scope"] = self._scope
         author = str(args.get("author") or "").strip()
         if author:
-            eq["author_key" if not author.isdigit() else "author_id"] = (
-                author.lower() if not author.isdigit() else author
-            )
+            field, value = self._author_filter(author)
+            eq[field] = value
         if eq:
             rule["eq"] = eq
         since = parse_date(args.get("since"))
@@ -2960,6 +2961,38 @@ class WhooshMemoryProvider(MemoryProvider):
             rule["until"] = int(until) + 86399  # date incluse
         rule = {k: v for k, v in rule.items() if v is not None}
         return rule or None
+
+    def _author_filter(self, author: str) -> tuple[str, str]:
+        """Champ et valeur pour chercher un auteur : son identifiant, l'empreinte de Hermes
+        (``user_<12 hexa>``, ce que voit le modèle avec ``privacy.redact_pii``) ou son nom.
+
+        L'empreinte est retrouvée en hachant les identifiants présents dans l'index, comme Hermes
+        (SHA-256, 12 premiers caractères) : rien à migrer, anciens souvenirs compris. Le filtre
+        de visibilité reste appliqué par-dessus : une empreinte ne donne pas accès aux souvenirs
+        d'un autre utilisateur."""
+        ids = self._author_ids()
+        if author in ids:
+            return "author_id", author
+        match = _HASHED_USER_RE.fullmatch(author.lower())
+        if match:
+            found = next((i for i in ids if author_hash(i) == match.group(1)), None)
+            return "author_id", found or author  # empreinte inconnue : aucun résultat
+        if author.isdigit():
+            return "author_id", author
+        return "author_key", author.lower()
+
+    def _author_ids(self) -> set[str]:
+        """Identifiants d'auteurs présents dans l'index mémoire (lexique du champ)."""
+        try:
+            index = _Index(self._index_dir)
+            if index._whoosh is None:
+                return set()
+            with index._whoosh.searcher() as searcher:
+                return {t.decode("utf-8", "replace") if isinstance(t, bytes) else str(t)
+                        for t in searcher.lexicon("author_id")}
+        except Exception as exc:  # champ absent (vieil index) ou index illisible
+            logger.debug("whoosh-memory: lexique des auteurs illisible : %s", exc)
+            return set()
 
     # -- collections -------------------------------------------------------------
 
@@ -4128,6 +4161,24 @@ def _hit_label(meta: dict) -> str:
     return f" ({' · '.join(parts)})" if parts else ""
 
 
+_HASHED_USER_RE = re.compile(r"user_([0-9a-f]{12})")
+
+
+def author_hash(author_id: str) -> str:
+    """Empreinte d'un identifiant, comme ``gateway.session._hash_id`` de Hermes."""
+    return hashlib.sha256(author_id.encode("utf-8")).hexdigest()[:12]
+
+
+def _author_label(meta: dict) -> str:
+    """Auteur montré au modèle : son nom, sinon l'empreinte ``user_<12 hexa>`` de Hermes, jamais
+    l'identifiant brut (que ``privacy.redact_pii`` cache au modèle)."""
+    name = str(meta.get("author_name") or "")
+    if name:
+        return name
+    author_id = str(meta.get("author_id") or "")
+    return f"user_{author_hash(author_id)}" if author_id else ""
+
+
 def _hit_dict(hit: Any) -> dict:
     data = asdict(hit)
     meta = data.pop("meta", {}) or {}
@@ -4137,7 +4188,7 @@ def _hit_dict(hit: Any) -> dict:
             "date": _iso_date(meta.get("created_at")) if meta.get("created_at") else "",
             "platform": meta.get("platform", ""),
             "chat": meta.get("chat_name", ""),
-            "author": meta.get("author_name") or meta.get("author_id", ""),
+            "author": _author_label(meta),
             "author_is_bot": bool(meta.get("author_is_bot")),
         }
     )
