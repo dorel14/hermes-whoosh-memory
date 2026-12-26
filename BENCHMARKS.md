@@ -243,11 +243,11 @@ chaque paire question/passage, et l'ordre suit cette note.
 
 | Modèle | Corpus | R@1 | R@5 | MRR | Paraphrases au 1er rang | Latence p50 |
 |---|---|---|---|---|---|---|
-| sans reclassement (rappel) | EN | 0.76 | 0.84 | 0.789 | 0.45 | 42 ms |
+| sans reclassement (rappel) | EN | 0.76 | 0.84 | 0.789 | 0.45 | 20 ms |
 | `jinaai/jina-reranker-v1-turbo-en-quantized` (38 Mo) | EN | 0.72 | 0.80 | 0.750 | 0.35 | 133 ms |
 | `onnx-community/gte-multilingual-reranker-base` (340 Mo, int8) | EN | **0.82** | **0.88** | **0.844** | **0.55** | 358 ms |
 | `Horizon-Labs/multilingual-reranker-small` (290 Mo, int8) | EN | **0.82** | 0.84 | 0.827 | **0.55** | 401 ms |
-| sans reclassement (rappel) | FR | 0.76 | 0.86 | 0.80 | 0.40 | 42 ms |
+| sans reclassement (rappel) | FR | 0.76 | 0.86 | 0.80 | 0.40 | 20 ms |
 | `jinaai/jina-reranker-v1-turbo-en-quantized` | FR | 0.64 | 0.74 | 0.671 | 0.15 | 160 ms |
 | `onnx-community/gte-multilingual-reranker-base` | FR | 0.76 | **0.88** | 0.801 | **0.45** | 382 ms |
 | `Horizon-Labs/multilingual-reranker-small` | FR | 0.72 | **0.88** | 0.776 | 0.35 | 386 ms |
@@ -263,15 +263,22 @@ Les autres modèles du registre ne sont pas utilisables ici :
 - **`jinaai/jina-reranker-v2-base-multilingual`** est sous licence CC-BY-NC-4.0 (pas d'usage
   commercial), et libembedding-ng refuse de le charger par défaut.
 
-**Conclusion (décembre 2026) :** `onnx-community/gte-multilingual-reranker-base` est le premier
-reclassement CPU qui améliore le classement. En anglais, le premier rang passe de 0,76 à 0,82 et
-les paraphrases trouvées au premier rang de 0,45 à 0,55. En français, il ne perd rien et gagne un
-peu au 5e rang (0,86 → 0,88). `Horizon-Labs/multilingual-reranker-small` gagne autant en anglais
-mais perd au premier rang en français ; il n'est pas plus rapide ici. Le coût reste réel : environ
-340 ms de plus par recherche sur 2 vCPU, et 340 Mo à télécharger. Le réglage reste donc
-**désactivé par défaut** et hors du rappel automatique (`rerank_in_recall` décoché). Sur cette
-machine, gte-multilingual est le modèle conseillé pour les outils de recherche et la synthèse.
-Il s'applique aux outils de recherche et à la synthèse, et au rappel automatique seulement si
+Les lignes « sans reclassement » ont été rejouées avec les mêmes versions (mêmes scores qu'avant,
+20 ms au p50). La ligne jina date de whoosh-ng 8.0.0 et libembedding-ng 2.1.0.
+
+**Portée de ces mesures :** 50 questions par langue, donc une question vaut 0,02. Les écarts entre
+les rerankers multilingues et la référence tiennent à deux ou trois questions : ils indiquent une
+tendance, pas un classement. La mesure de libembedding-ng sur BEIR SciFact (anglais, 300 questions,
+`benchmarks/reranking/results_beir_multilingual.md`) est plus solide : nDCG@10 de 0,713 sans
+reranker, 0,738 avec gte-multilingual, 0,737 avec Horizon small, 0,732 avec jina turbo. Elle ne
+couvre pas le français.
+
+**Coût :** 0,6 s pour 20 passages courts mesurés à part sur 2 vCPU (libembedding-ng annonce 0,8 s
+sur 2 cœurs), et environ 0,4 à 0,5 s de plus par recherche dans ce banc.
+
+**Conclusion :** gte-multilingual est le modèle conseillé (tendance favorable ici, gain mesuré sur
+SciFact, pas de perte en français). Le réglage reste désactivé par défaut à cause de la latence. Il
+s'applique aux outils de recherche et à la synthèse, et au rappel automatique seulement si
 `rerank_in_recall` est coché.
 
 ## Pas encore mesuré
