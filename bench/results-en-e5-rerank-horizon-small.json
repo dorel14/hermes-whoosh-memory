@@ -1,0 +1,194 @@
+{
+  "corpus": "en",
+  "distractors": 300,
+  "documents": 330,
+  "embeddings": {
+    "provider": "libembedding",
+    "model": "multilingual-e5-small",
+    "dim": 384
+  },
+  "rerank_model": "Horizon-Labs/multilingual-reranker-small",
+  "queries": 50,
+  "limit": 5,
+  "retrieval": [
+    {
+      "mode": "off",
+      "label": "BM25 seul",
+      "recall@1": 0.64,
+      "recall@5": 0.64,
+      "mrr": 0.64,
+      "by_kind": {
+        "lexicale": {
+          "recall@1": 1.0,
+          "recall@5": 1.0,
+          "mrr": 1.0
+        },
+        "paraphrase": {
+          "recall@1": 0.1,
+          "recall@5": 0.1,
+          "mrr": 0.1
+        },
+        "identifiant": {
+          "recall@1": 1.0,
+          "recall@5": 1.0,
+          "mrr": 1.0
+        }
+      },
+      "latency_ms": {
+        "p50": 10.7,
+        "p95": 450.38
+      }
+    },
+    {
+      "mode": "synonyms",
+      "label": "BM25 + synonymes (défaut)",
+      "recall@1": 0.66,
+      "recall@5": 0.66,
+      "mrr": 0.66,
+      "by_kind": {
+        "lexicale": {
+          "recall@1": 1.0,
+          "recall@5": 1.0,
+          "mrr": 1.0
+        },
+        "paraphrase": {
+          "recall@1": 0.15,
+          "recall@5": 0.15,
+          "mrr": 0.15
+        },
+        "identifiant": {
+          "recall@1": 1.0,
+          "recall@5": 1.0,
+          "mrr": 1.0
+        }
+      },
+      "latency_ms": {
+        "p50": 11.9,
+        "p95": 445.79
+      }
+    },
+    {
+      "mode": "synonyms+prf",
+      "label": "BM25 + synonymes + PRF",
+      "recall@1": 0.66,
+      "recall@5": 0.66,
+      "mrr": 0.66,
+      "by_kind": {
+        "lexicale": {
+          "recall@1": 1.0,
+          "recall@5": 1.0,
+          "mrr": 1.0
+        },
+        "paraphrase": {
+          "recall@1": 0.15,
+          "recall@5": 0.15,
+          "mrr": 0.15
+        },
+        "identifiant": {
+          "recall@1": 1.0,
+          "recall@5": 1.0,
+          "mrr": 1.0
+        }
+      },
+      "latency_ms": {
+        "p50": 55.98,
+        "p95": 463.48
+      }
+    },
+    {
+      "mode": "hybrid-rrf",
+      "label": "Hybride RRF + synonymes (défaut)",
+      "recall@1": 0.82,
+      "recall@5": 0.84,
+      "mrr": 0.827,
+      "by_kind": {
+        "lexicale": {
+          "recall@1": 1.0,
+          "recall@5": 1.0,
+          "mrr": 1.0
+        },
+        "paraphrase": {
+          "recall@1": 0.55,
+          "recall@5": 0.6,
+          "mrr": 0.567
+        },
+        "identifiant": {
+          "recall@1": 1.0,
+          "recall@5": 1.0,
+          "mrr": 1.0
+        }
+      },
+      "latency_ms": {
+        "p50": 401.14,
+        "p95": 500.63
+      }
+    },
+    {
+      "mode": "hybrid-weighted",
+      "label": "Hybride pondéré (α 0,65) + synonymes",
+      "recall@1": 0.82,
+      "recall@5": 0.86,
+      "mrr": 0.837,
+      "by_kind": {
+        "lexicale": {
+          "recall@1": 1.0,
+          "recall@5": 1.0,
+          "mrr": 1.0
+        },
+        "paraphrase": {
+          "recall@1": 0.55,
+          "recall@5": 0.65,
+          "mrr": 0.592
+        },
+        "identifiant": {
+          "recall@1": 1.0,
+          "recall@5": 1.0,
+          "mrr": 1.0
+        }
+      },
+      "latency_ms": {
+        "p50": 439.75,
+        "p95": 500.52
+      }
+    },
+    {
+      "mode": "recency",
+      "label": "Référence : 5 derniers ajouts",
+      "recall@1": 0.02,
+      "recall@5": 0.1,
+      "mrr": 0.046
+    }
+  ],
+  "prefetch": {
+    "paraphrase": {
+      "questions": 20,
+      "with_block": 11,
+      "with_right_fact": 4
+    },
+    "lexicale": {
+      "questions": 20,
+      "with_block": 20,
+      "with_right_fact": 20
+    },
+    "hors_sujet": {
+      "questions": 20,
+      "with_block": 2
+    },
+    "block_chars_median": 448,
+    "block_tokens_estimate_median": 112
+  },
+  "cost": {
+    "documents": 330,
+    "index_seconds": 11.9,
+    "index_ms_per_doc": 36.07,
+    "index_bytes": 842527,
+    "vectorize_seconds": 0.02
+  },
+  "env": {
+    "plugin": "0.22.0",
+    "whoosh_ng": "8.0.1",
+    "python": "3.12.3",
+    "machine": "x86_64",
+    "cpu_count": 2
+  }
+}

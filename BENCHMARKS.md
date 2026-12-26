@@ -245,10 +245,16 @@ chaque paire question/passage, et l'ordre suit cette note.
 |---|---|---|---|---|---|---|
 | sans reclassement (rappel) | EN | 0.76 | 0.84 | 0.789 | 0.45 | 42 ms |
 | `jinaai/jina-reranker-v1-turbo-en-quantized` (38 Mo) | EN | 0.72 | 0.80 | 0.750 | 0.35 | 133 ms |
+| `onnx-community/gte-multilingual-reranker-base` (340 Mo, int8) | EN | **0.82** | **0.88** | **0.844** | **0.55** | 358 ms |
+| `Horizon-Labs/multilingual-reranker-small` (290 Mo, int8) | EN | **0.82** | 0.84 | 0.827 | **0.55** | 401 ms |
 | sans reclassement (rappel) | FR | 0.76 | 0.86 | 0.80 | 0.40 | 42 ms |
 | `jinaai/jina-reranker-v1-turbo-en-quantized` | FR | 0.64 | 0.74 | 0.671 | 0.15 | 160 ms |
+| `onnx-community/gte-multilingual-reranker-base` | FR | 0.76 | **0.88** | 0.801 | **0.45** | 382 ms |
+| `Horizon-Labs/multilingual-reranker-small` | FR | 0.72 | **0.88** | 0.776 | 0.35 | 386 ms |
 
-Résultats bruts : `bench/results-{en,fr}-e5-rerank-jina-turbo.json`.
+Les deux rerankers multilingues (licence Apache-2.0) sont mesurés avec whoosh-ng 8.0.1 et
+libembedding-ng 2.3.0 (`threads=0` : cœurs physiques), Python 3.12, même machine. Résultats bruts :
+`bench/results-{en,fr}-e5-rerank-{jina-turbo,gte-multilingual,horizon-small}.json`.
 
 Les autres modèles du registre ne sont pas utilisables ici :
 
@@ -257,11 +263,16 @@ Les autres modèles du registre ne sont pas utilisables ici :
 - **`jinaai/jina-reranker-v2-base-multilingual`** est sous licence CC-BY-NC-4.0 (pas d'usage
   commercial), et libembedding-ng refuse de le charger par défaut.
 
-**Conclusion :** aucun reclassement disponible sur CPU n'améliore le classement ici. Le petit
-modèle anglais fait moins bien que la fusion hybride, et nettement moins bien en français. Le
-modèle multilingue est trop lent. Le réglage reste donc **désactivé par défaut**. Il sert sur une
-machine plus puissante, ou avec un futur petit modèle multilingue. Il s'applique aux outils de
-recherche et à la synthèse, et au rappel automatique seulement si `rerank_in_recall` est coché.
+**Conclusion (décembre 2026) :** `onnx-community/gte-multilingual-reranker-base` est le premier
+reclassement CPU qui améliore le classement. En anglais, le premier rang passe de 0,76 à 0,82 et
+les paraphrases trouvées au premier rang de 0,45 à 0,55. En français, il ne perd rien et gagne un
+peu au 5e rang (0,86 → 0,88). `Horizon-Labs/multilingual-reranker-small` gagne autant en anglais
+mais perd au premier rang en français ; il n'est pas plus rapide ici. Le coût reste réel : environ
+340 ms de plus par recherche sur 2 vCPU, et 340 Mo à télécharger. Le réglage reste donc
+**désactivé par défaut** et hors du rappel automatique (`rerank_in_recall` décoché). Sur cette
+machine, gte-multilingual est le modèle conseillé pour les outils de recherche et la synthèse.
+Il s'applique aux outils de recherche et à la synthèse, et au rappel automatique seulement si
+`rerank_in_recall` est coché.
 
 ## Pas encore mesuré
 

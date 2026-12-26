@@ -145,13 +145,14 @@ EN: dict[str, str] = {
     "Nombre maximal de documents résumés à chaque passage ; le reste suit aux passages suivants.":
         "Maximum number of documents summarized per run; the rest follow in later runs.",
     "Modèle de reclassement": "Reranking model",
-    "Vide : aucun. Sinon un cross-encoder local de libembedding-ng (ex. "
-    "BAAI/bge-reranker-v2-m3) relit les premiers résultats avec la question et "
-    "les remet dans l'ordre. Plus précis, mais plus lent sur CPU (voir BENCHMARKS.md) : appliqué "
+    "Vide : aucun. Sinon un cross-encoder local de libembedding-ng (conseillé : "
+    "onnx-community/gte-multilingual-reranker-base) relit les premiers résultats avec la "
+    "question et les remet dans l'ordre. Plus précis, mais plus lent sur CPU "
+    "(voir BENCHMARKS.md) : appliqué "
     "aux outils de recherche et à la synthèse, au rappel automatique seulement si « Reclasser "
     "aussi le rappel » est coché.":
-        "Empty: none. Otherwise a local libembedding-ng cross-encoder (e.g. "
-        "BAAI/bge-reranker-v2-m3) rereads the top results with the question "
+        "Empty: none. Otherwise a local libembedding-ng cross-encoder (recommended: "
+        "onnx-community/gte-multilingual-reranker-base) rereads the top results with the question "
         "and reorders them. More precise but slower on CPU (see BENCHMARKS.md): applied to the "
         "search tools and synthesis, to the automatic recall only if \"Rerank the automatic "
         "recall too\" is checked.",

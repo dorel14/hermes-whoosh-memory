@@ -3679,8 +3679,9 @@ class WhooshMemoryProvider(MemoryProvider):
                 "key": "rerank_model",
                 "label": "Modèle de reclassement",
                 "description": "Vide : aucun. Sinon un cross-encoder local de libembedding-ng "
-                "(ex. BAAI/bge-reranker-v2-m3) relit les premiers résultats "
-                "avec la question et les remet dans l'ordre. Plus précis, mais plus lent sur CPU "
+                "(conseillé : onnx-community/gte-multilingual-reranker-base) relit les premiers "
+                "résultats avec la question et les remet dans l'ordre. Plus précis, mais plus "
+                "lent sur CPU "
                 "(voir BENCHMARKS.md) : appliqué aux outils de recherche et à la synthèse, au "
                 "rappel automatique seulement si « Reclasser aussi le rappel » est coché.",
                 "type": "string",
