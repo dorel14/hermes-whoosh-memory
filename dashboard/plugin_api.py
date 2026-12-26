@@ -28,6 +28,7 @@ from __future__ import annotations
 import contextvars
 import importlib
 import importlib.util
+import json
 import logging
 import os
 import re
@@ -228,13 +229,15 @@ def browse(path: str = Query(default="")) -> dict[str, Any]:
     if not path:
         return {"path": "", "parent": None, "roots": [str(r) for r in roots], "dirs": [
             {"name": str(r), "path": str(r)} for r in roots
-        ], "images": 0, "sample": []}
+        ], "images": 0, "videos": 0, "sample": []}
     folder = _resolve(path, roots)
     if not folder.is_dir():
         raise _http(404, "dossier introuvable")
     exts = set(photo_index.PHOTO_EXTENSIONS)
+    video_exts = set(photo_index.VIDEO_EXTENSIONS) - exts
     dirs: list[dict[str, Any]] = []
     images: list[str] = []
+    videos = 0
     try:
         entries = sorted(os.scandir(folder), key=lambda e: e.name.lower())
     except OSError as exc:
@@ -249,6 +252,8 @@ def browse(path: str = Query(default="")) -> dict[str, Any]:
                     dirs.append({"name": entry.name, "path": str(real)})
             elif Path(entry.name).suffix.lower() in exts:
                 images.append(entry.name)
+            elif Path(entry.name).suffix.lower() in video_exts:
+                videos += 1
         except OSError:
             continue
     parent = folder.parent if folder not in roots and _inside(folder.parent, roots) else None
@@ -258,6 +263,7 @@ def browse(path: str = Query(default="")) -> dict[str, Any]:
         "roots": [str(r) for r in roots],
         "dirs": dirs,
         "images": len(images),
+        "videos": videos,
         "sample": images[:12],
     }
 
@@ -282,7 +288,58 @@ def status() -> dict[str, Any]:
         "memory": _memory_detail(),
         "dependencies": _dependencies(),
         "versions": _versions(),
+        "vectors": _vectors_status(),
+        "facts": _facts_status(),
     }
+
+
+def _facts_status() -> dict[str, Any]:
+    """Faits tirés des conversations : réglage et compteurs de ``facts.db``."""
+    enabled = bool(_config().get("facts_extraction", False))
+    path = _data_dir() / "facts.db"
+    if not enabled and not path.exists():
+        return {"enabled": False}
+    try:
+        facts = importlib.import_module(f"{_PKG}.facts")
+        store = facts.FactStore(path) if path.exists() else None
+        stats = store.stats() if store is not None else {}
+        review = sum(1 for f in store.active(limit=5000) if f.get("review")) if store else 0
+        last = int(store.get_state("last_consolidation", "0") or 0) if store else 0
+        summaries = len(store.summaries()) if store else 0
+        graph = {}
+        if store is not None and _config().get("entities_extraction", False):
+            graph = importlib.import_module(f"{_PKG}.entities").EntityStore(path).stats()
+    except Exception as exc:
+        return {"enabled": enabled, "error": str(exc)}
+    return {"enabled": enabled, "active": stats.get("active", 0),
+            "superseded": stats.get("superseded", 0), "retracted": stats.get("retracted", 0),
+            "sessions": stats.get("sessions", 0), "to_review": review, "summaries": summaries,
+            "last_consolidation": last, "entities": graph.get("entities"),
+            "relations": graph.get("relations")}
+
+
+def _vectors_status() -> dict[str, Any]:
+    """Recherche par le sens : réglage et avancement du calcul des vecteurs (fichier
+    ``vectors.json`` écrit par l'agent)."""
+    config = _config()
+    provider = str(config.get("embedding_provider", "none") or "none").lower()
+    out: dict[str, Any] = {"enabled": provider not in ("", "none", "off", "false"),
+                           "provider": provider, "model": str(config.get("embedding_model", ""))}
+    if not out["enabled"]:
+        return out
+    try:
+        state = json.loads((_data_dir() / "vectors.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = {}
+    expected = f"{provider}:{out['model']}:{int(config.get('embedding_dim', 384) or 384)}"
+    current = str(state.get("key", "")) == expected
+    out.update({
+        "done": int(state.get("done", 0) or 0) if current else 0,
+        "total": int(state.get("total", 0) or 0),
+        "ready": bool(state.get("ready")) and current,
+        "error": _t(str(state.get("error", ""))) if state.get("error") else "",
+    })
+    return out
 
 
 def _versions() -> dict[str, Any]:
@@ -469,8 +526,13 @@ def codemode_connect() -> dict[str, Any]:
 
 
 @router.get("/settings")
-def get_settings() -> dict[str, Any]:
-    sections = _provider().tab_settings_schema(_LANG.get())
+def get_settings(view: str = Query("")) -> dict[str, Any]:
+    """Réglages et valeurs. ``view=all`` : tous les réglages, rangés pour les onglets Réglages et
+    Vision de la page ; sinon les sections de la page de réglages du plugin (vision, collections,
+    affichage)."""
+    provider = _provider()
+    sections = (provider.grouped_settings_schema(_LANG.get()) if view == "all"
+                else provider.tab_settings_schema(_LANG.get()))
     config = _config()
     values: dict[str, Any] = {}
     secrets: dict[str, bool] = {}
@@ -486,12 +548,12 @@ def get_settings() -> dict[str, Any]:
 
 @router.put("/settings")
 def put_settings(body: dict = Body(...)) -> dict[str, Any]:
-    """Enregistre les réglages de l'onglet.
+    """Enregistre des réglages (tous les réglages du plugin).
 
     Corps : ``{"values": {clé: valeur}, "secrets": {clé: valeur}, "clear_secrets": [clé]}``.
     """
     provider = _provider()
-    fields = {f["key"]: f for s in provider.tab_settings_schema() for f in s["fields"]}
+    fields = {f["key"]: f for s in provider.grouped_settings_schema() for f in s["fields"]}
     values = body.get("values") or {}
     secrets = body.get("secrets") or {}
     clear = body.get("clear_secrets") or []
@@ -499,7 +561,7 @@ def put_settings(body: dict = Body(...)) -> dict[str, Any]:
         raise _http(400, "values et secrets sont des objets, clear_secrets une liste")
     unknown = sorted((set(values) | set(secrets) | set(clear)) - set(fields))
     if unknown:
-        raise _http(400, f"réglage(s) inconnu(s) ou hors de l'onglet : {', '.join(unknown)}")
+        raise _http(400, f"réglage(s) inconnu(s) : {', '.join(unknown)}")
     plain = {}
     for key, value in values.items():
         if fields[key].get("secret"):
@@ -673,6 +735,8 @@ def create_collection(body: dict = Body(...)) -> dict[str, Any]:
             settings=body.get("settings") if kind == "veille" else None,
             synonyms=body.get("synonyms"),
             query_bridge=str(body.get("query_bridge") or ""),
+            media=str(body.get("media") or "images"),
+            vision_tool=str(body.get("vision_tool") or ""),
         )
     except collections_mod.CollectionError as exc:
         raise _error(exc) from exc
@@ -698,6 +762,8 @@ def update_collection(name: str, body: dict = Body(...)) -> dict[str, Any]:
             settings=body.get("settings"),
             synonyms=body.get("synonyms"),
             query_bridge=body.get("query_bridge"),
+            media=body.get("media"),
+            vision_tool=body.get("vision_tool"),
         )
     except collections_mod.CollectionError as exc:
         raise _error(exc) from exc
@@ -872,6 +938,231 @@ def redescribe_photo(name: str, body: dict = Body(...)) -> dict[str, Any]:
 # -- Tester le rappel (SPEC v0.17, phase C) --
 
 
+# -- Explorateur, export et import de la mémoire --
+
+
+def _governance():
+    _engine()
+    return importlib.import_module(f"{_PKG}.governance")
+
+
+def _feedback_store():
+    _engine()
+    return importlib.import_module(f"{_PKG}.feedback").FeedbackStore(_data_dir() / "feedback.json")
+
+
+@router.get("/memory/docs")
+def memory_docs(q: str = Query(""), type: str = Query(""), offset: int = Query(0, ge=0),
+                limit: int = Query(50, ge=1, le=200)) -> dict[str, Any]:
+    """Souvenirs de l'index mémoire (tableau de bord : admin, tout est visible)."""
+    return _governance().list_docs(_data_dir(), query=q, doc_type=type, offset=offset,
+                                   limit=limit, pinned=_feedback_store().pinned())
+
+
+@router.post("/memory/pin")
+def memory_pin(body: dict = Body(...)) -> dict[str, Any]:
+    doc_id = str(body.get("id") or "").strip()
+    if not doc_id:
+        raise _http(400, "id est obligatoire")
+    return _feedback_store().set_pinned(doc_id, bool(body.get("pinned", True)))
+
+
+@router.post("/memory/forget")
+def memory_forget(body: dict = Body(...)) -> dict[str, Any]:
+    """Oubli complet : le souvenir, les faits qui n'avaient que lui pour source, leurs
+    documents et les réglages de confiance."""
+    doc_id = str(body.get("id") or "").strip()
+    if not doc_id:
+        raise _http(400, "id est obligatoire")
+    tools = importlib.import_module(f"{_PKG}.tools")
+    index_dir = str(_data_dir() / "index")
+    removed = tools.whoosh_forget(index_dir, id=doc_id)
+    retracted: list[str] = []
+    facts_db = _data_dir() / "facts.db"
+    if facts_db.exists():
+        store = importlib.import_module(f"{_PKG}.facts").FactStore(facts_db)
+        if doc_id.startswith("fact:"):
+            store.retract(doc_id)
+        else:
+            retracted = store.drop_source(doc_id)
+            for fact_id in retracted:
+                tools.whoosh_forget(index_dir, id=fact_id)
+    feedback = _feedback_store()
+    for item in (doc_id, *retracted):
+        feedback.forget(item)
+    return {"removed": removed, "facts_retracted": retracted}
+
+
+@router.get("/memory/export")
+def memory_export() -> dict[str, Any]:
+    """Export JSONL (format versionné, voir ``governance``), renvoyé en texte à télécharger."""
+    version = str((_versions() or {}).get("plugin") or "")
+    content = "\n".join(_governance().export_lines(_data_dir(), plugin_version=version)) + "\n"
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    return {"filename": f"whoosh-memory-{stamp}.jsonl", "content": content,
+            "lines": content.count("\n")}
+
+
+@router.post("/memory/import")
+def memory_import(body: dict = Body(...)) -> dict[str, Any]:
+    content = str(body.get("content") or "")
+    if not content.strip():
+        raise _http(400, "content est obligatoire")
+    try:
+        return _governance().import_lines(_data_dir(), content.splitlines())
+    except ValueError as exc:
+        raise _http(400, _t(str(exc))) from exc
+
+
+# -- partage entre agents et journal des accès (étape 6) ------------------------------
+
+
+def _sharing():
+    _engine()
+    return importlib.import_module(f"{_PKG}.sharing")
+
+
+@router.get("/memory/graph")
+def get_entity_graph(limit: int = Query(150, ge=1, le=500)) -> dict[str, Any]:
+    """Entités et relations (vue du graphe de l'explorateur ; tableau de bord = admin)."""
+    path = _data_dir() / "facts.db"
+    if not _config().get("entities_extraction", False) or not path.exists():
+        return {"enabled": False, "nodes": [], "edges": []}
+    module = importlib.import_module(f"{_PKG}.entities")
+    return {"enabled": True, **module.graph(module.EntityStore(path), limit=limit)}
+
+
+@router.get("/memory/sessions")
+def get_sessions(q: str = Query(""), limit: int = Query(50, ge=1, le=500)) -> dict[str, Any]:
+    """Conversations connues de la mémoire, de la plus récente à la plus ancienne."""
+    _engine()
+    module = importlib.import_module(f"{_PKG}.sessions_view")
+    return {"sessions": module.list_sessions(_data_dir(), limit=limit, query=q)}
+
+
+@router.get("/memory/session")
+def get_session(id: str = Query(..., min_length=1)) -> dict[str, Any]:
+    """Une conversation : échanges, rappels, notes, actions, faits et médias."""
+    _engine()
+    module = importlib.import_module(f"{_PKG}.sessions_view")
+    return module.session_detail(_data_dir(), id)
+
+
+@router.get("/memory/map")
+def get_memory_map(limit: int = Query(300, ge=10, le=1500), focus: str = Query(""),
+                   depth: int = Query(1, ge=1, le=3)) -> dict[str, Any]:
+    """Graphe de toute la mémoire, façon Obsidian : souvenirs et liens de provenance."""
+    _engine()
+    module = importlib.import_module(f"{_PKG}.memory_graph")
+    out = module.build(_data_dir(), limit=limit, focus=focus, depth=depth)
+    pins = _feedback_store().pinned()
+    for node in out["nodes"]:
+        node["pinned"] = node["id"] in pins
+    return out
+
+
+@router.get("/memory/doc")
+def get_memory_doc(id: str = Query(..., min_length=1)) -> dict[str, Any]:
+    """Texte d'un souvenir (panneau du graphe)."""
+    tools = importlib.import_module(f"{_PKG}.tools")
+    doc = tools.whoosh_open(str(_data_dir() / "index"), id=id, max_chars=4000)
+    if doc is None:
+        raise _http(404, "souvenir introuvable")
+    return doc
+
+
+@router.get("/sharing")
+def get_sharing() -> dict[str, Any]:
+    """« Quoi à qui » (``shares``), les autres agents, les collections, et ce que les autres
+    agents partagent avec celui-ci."""
+    sharing = _sharing()
+    home = _home()
+    colls, config = _collections()
+    registry = colls._load()
+    return {
+        "profile": sharing.profile_name(home),
+        "profiles": sorted(sharing.profiles(exclude=home)),
+        "shares": sharing.shares_of(config, registry),
+        "collections": [{"name": n, "private": bool(e.get("private")),
+                         "kind": e.get("kind", "files")}
+                        for n, e in sorted(registry.items()) if isinstance(e, dict)],
+        "incoming": [{"agent": s["agent"], "collections": s["collections"],
+                      "facts": s["facts"], "entities": s["entities"]}
+                     for s in sharing.incoming(home)],
+    }
+
+
+@router.put("/sharing")
+def put_sharing(body: dict = Body(...)) -> dict[str, Any]:
+    """Corps : ``{"shares": {agent: ["coll:<nom>", "facts", "entities"]}}``, tout le partage.
+
+    Agents : profils Hermes existants. Collections : existantes et non privées. L'ancien format
+    (``share_with``, drapeau ``shared``, ``share_facts``, ``share_entities``) est remplacé et
+    retiré du fichier."""
+    sharing = _sharing()
+    wanted = body.get("shares")
+    if not isinstance(wanted, dict):
+        raise _http(400, "shares est un objet {agent: [contenus]}")
+    known = set(sharing.profiles(exclude=_home()))
+    colls, _config = _collections()
+    registry = colls._load()
+    shares: dict[str, list[str]] = {}
+    for agent, items in wanted.items():
+        name = str(agent).strip()
+        if name not in known:
+            raise _http(400, f"agent inconnu : {name}")
+        if not isinstance(items, list):
+            raise _http(400, f"contenus de {name} : une liste")
+        kept = sorted({str(i) for i in items})
+        for item in kept:
+            if not sharing.valid_item(item):
+                raise _http(400, f"contenu inconnu : {item}")
+            if item.startswith("coll:"):
+                entry = registry.get(item[5:])
+                if not isinstance(entry, dict):
+                    raise _http(400, f"collection inconnue : {item[5:]}")
+                if entry.get("private"):
+                    raise _http(400, f"une collection privée ne se partage pas : {item[5:]}")
+        if kept:
+            shares[name] = kept
+    _provider().save_config({"shares": shares}, str(_home()))
+    _drop_legacy_sharing(colls, registry)
+    return {"shares": shares}
+
+
+def _drop_legacy_sharing(colls: Any, registry: dict[str, Any]) -> None:
+    """Retire l'ancien format de partage, remplacé par ``shares``."""
+    path = _data_dir() / "config.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = None
+    if isinstance(data, dict) and any(k in data for k in _LEGACY_SHARING):
+        for key in _LEGACY_SHARING:
+            data.pop(key, None)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(path)
+    if any(isinstance(e, dict) and "shared" in e for e in registry.values()):
+        for entry in registry.values():
+            if isinstance(entry, dict):
+                entry.pop("shared", None)
+        colls._save(registry)
+
+
+_LEGACY_SHARING = ("share_with", "share_facts", "share_entities")
+
+
+@router.get("/access-log")
+def get_access_log(limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0),
+                   agent: str = Query(""), action: str = Query(""),
+                   direction: str = Query(""), q: str = Query("")) -> dict[str, Any]:
+    _engine()
+    module = importlib.import_module(f"{_PKG}.access_log")
+    return module.read(_data_dir(), limit=limit, offset=offset, agent=agent, action=action,
+                       direction=direction, query=q)
+
+
 @router.post("/recall/test")
 def recall_test(body: dict = Body(...)) -> dict[str, Any]:
     """Ce que le rappel automatique injecterait pour une requête, vu d'une session locale
@@ -925,12 +1216,63 @@ def vision_mcp_tools(body: dict = Body(default={})) -> dict[str, Any]:
     _engine()
     vision = importlib.import_module(f"{_PKG}.vision")
     overrides = {k: v for k, v in (body.get("values") or {}).items() if k in _MCP_KEYS}
-    config = {**_config(), **overrides, "vision_backend": "mcp"}
+    saved = _config()
+    backend_kind = str(saved.get("vision_backend") or "none")
+    config = {**saved, **overrides, "vision_backend": "mcp"}
     try:
         backend = vision.build_backend(config, _home())
         tools = backend.list_tools()
     except vision.VisionError as exc:
-        return {"tools": [], "error": _t(str(exc))}
+        return {"tools": [], "error": _t(str(exc)), "backend": backend_kind}
     except Exception as exc:  # serveur injoignable, délai dépassé…
-        return {"tools": [], "error": _t(f"serveur MCP injoignable : {exc}")}
-    return {"tools": tools}
+        return {"tools": [], "error": _t(f"serveur MCP injoignable : {exc}"),
+                "backend": backend_kind}
+    return {"tools": tools, "backend": backend_kind,
+            "default_tool": str(saved.get("vision_mcp_tool") or "")}
+
+
+@router.post("/settings/options")
+def settings_options(body: dict = Body(default={})) -> dict[str, Any]:
+    """Choix d'un réglage qui dépend de ce qui est disponible. Corps :
+    ``{"key": "embedding_model" | "rerank_model" | "vision_openai_model", "values": {...}}``
+    (``values`` : réglages en cours de saisie, pas encore enregistrés). Renvoie
+    ``{"options": [{"value", "label", "installed"}], "source", "error"}``."""
+    _engine()
+    options = importlib.import_module(f"{_PKG}.setting_options")
+    key = str(body.get("key") or "")
+    config = {**_config(), **{k: v for k, v in (body.get("values") or {}).items()
+                              if k in _OPTION_KEYS}}
+    cache = config.get("embedding_cache_dir") or (_data_dir() / "embeddings_cache")
+    cache_dir = Path(os.path.expanduser(str(cache)))
+    if key == "embedding_model":
+        return options.embedding_models(
+            str(config.get("embedding_provider") or "none"), cache_dir=cache_dir,
+            ollama_host=str(config.get("ollama_host") or "http://localhost:11434"))
+    if key == "rerank_model":
+        return options.rerank_models(cache_dir=cache_dir)
+    if key == "vision_openai_model":
+        vision = importlib.import_module(f"{_PKG}.vision")
+        headers = vision.auth_headers(
+            str(config.get("vision_auth") or "none"), token=vision._secret(),
+            header=str(config.get("vision_auth_header") or ""),
+            username=str(config.get("vision_auth_username") or ""))
+        return options.openai_models(str(config.get("vision_openai_base_url") or ""), headers)
+    raise _http(400, f"réglage sans liste : {key}")
+
+
+_OPTION_KEYS = ("embedding_provider", "ollama_host", "vision_openai_base_url", "vision_auth",
+                "vision_auth_header", "vision_auth_username")
+
+
+@router.get("/dirs")
+def get_dirs(path: str = Query("")) -> dict[str, Any]:
+    """Sous-dossiers d'un dossier (navigateur des dossiers autorisés) : ni fichiers, ni dossiers
+    cachés, ni dossiers d'identifiants."""
+    _engine()
+    options = importlib.import_module(f"{_PKG}.setting_options")
+    try:
+        return options.list_dirs(path)
+    except FileNotFoundError as exc:
+        raise _http(404, "dossier introuvable") from exc
+    except OSError as exc:
+        raise _http(403, f"lecture impossible : {exc}") from exc

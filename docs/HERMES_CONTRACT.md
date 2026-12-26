@@ -288,10 +288,10 @@ configuration, lue par `hermes_cli.config.load_config_readonly()` (API publique)
 
 ## 17. Réglages dans l'onglet du plugin
 
-- La page Configuration › Mémoire affiche `get_config_schema()` et enregistre avec `save_config`
-  (fusion). Le plugin n'y expose plus que les réglages mémoire ; les réglages `vision_*`, `photos_*` et
-  `collections_*` sont servis par `tab_settings_schema()` et l'onglet (`GET/PUT
-  /api/plugins/whoosh-memory/settings`).
+- `get_config_schema()` renvoie `[]` (permis : « [] if none ») : Configuration › Mémoire et
+  `hermes memory setup` ne montrent aucun réglage, `hermes memory setup` sert seulement à activer le
+  plugin. Tous les réglages sont servis par `grouped_settings_schema()` aux onglets Réglages et Vision
+  de la page (`GET /api/plugins/whoosh-memory/settings?view=all`, `PUT …/settings`).
 - Les valeurs simples passent par `WhooshMemoryProvider.save_config` (même `config.json`). Les secrets
   (`secret: true`) passent par `hermes_cli.config.save_env_value` / `remove_env_value` (module autorisé
   par `plugin_api.json`) : ils vont dans le `.env` du profil, jamais dans `config.json`, et l'API ne
@@ -314,7 +314,7 @@ configuration, lue par `hermes_cli.config.load_config_readonly()` (API publique)
   `$HERMES_HOME/desktop-plugins/<id>/` de la machine qui sert le Webapp, même sans Desktop. La partie
   interface est désactivée par défaut (Capacités › Plugins).
 - Contributions utilisées : `ROUTES_AREA` (`/whoosh-memory`), `SIDEBAR_NAV_AREA` (codicon `database`),
-  `ctx.registerSettingsPage` (Paramètres › Plugins, appelée avec `?.` pour les hôtes plus anciens). Les
+  pas de `ctx.registerSettingsPage` : les réglages sont dans les onglets de la page. Les
   données passent par `ctx.rest(path, {method, body})` → `/api/plugins/whoosh-memory/<path>` avec le
   profil de l'agent actif (`?profile=`), et `ctx.onEvent`. `ctx.rest` ne renvoie que du JSON : aperçus
   d'images par `GET /thumb.json` (`data:` URL).
@@ -424,3 +424,27 @@ Revue du catalogue (2026-12-23). Une collection peut couvrir n'importe quel doss
   (module absent), seuls les motifs `SENSITIVE_PATTERNS` du plugin s'appliquent.
 - `collections_manager_contexts` vaut désormais `cron` par défaut : un agent délégué ne gère les
   collections que si l'utilisateur ajoute `subagent`.
+
+## 24. Faits tirés des conversations : `PluginLlm` et tâche auxiliaire (hermes-agent 7cc97ea7)
+
+- **Modèle** : `agent.plugin_llm.PluginLlm(plugin_id="whoosh-memory").complete_structured(
+  instructions=…, input=[PluginLlmTextInput(text=…)], json_schema=…, schema_name="memory_facts",
+  task="whoosh_memory_facts", timeout=120, purpose=…)`. C'est l'API des plugins, avec les
+  contrôles de confiance de Hermes (`plugins.entries.whoosh-memory.llm.*`). La réponse est lue
+  dans `result.parsed`, sinon dans le texte.
+- **Tâche** : `ctx.register_auxiliary_task("whoosh_memory_facts", display_name=…,
+  description=…)` dans `register(ctx)`. Le contexte des plugins de mémoire transmet tout
+  `register_*` à un vrai `PluginContext` (`plugins/memory/__init__.py`, `__getattr__`). Le
+  modèle se règle dans `auxiliary.whoosh_memory_facts` de config.yaml, sinon le modèle
+  auxiliaire par défaut.
+- **Quand** :
+  - `on_session_end` ;
+  - `on_session_switch`, pour la conversation quittée ;
+  - au démarrage, pour les conversations restées en attente (5 au plus).
+
+  L'appel se fait dans le thread d'écriture du plugin, sans tenir le verrou de l'index, et jamais
+  pendant un tour. Contextes secondaires (`cron`, `subagent`, `flush`) : rien, comme pour les
+  écritures.
+- **Entrée** : les tours indexés de la conversation, déjà caviardés par Hermes avant
+  `sync_turn` (`_redact_for_provider`). Les secrets restants sont masqués dans le texte des faits
+  (`redact_secrets`).

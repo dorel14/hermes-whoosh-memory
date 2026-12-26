@@ -216,6 +216,28 @@ def _set_expansion(entry: dict[str, Any], synonyms: Any, bridge: Optional[str], 
             entry.pop("query_bridge", None)
 
 
+def _media(value: Any) -> str:
+    media = str(value or "images").strip().lower()
+    if media not in photo_index.MEDIA:
+        raise CollectionError(f"media inconnu : {media!r} ({', '.join(photo_index.MEDIA)})")
+    return media
+
+
+def _vision_tool(value: Any) -> str:
+    tool = str(value or "").strip()
+    if len(tool) > 128 or any(c.isspace() for c in tool):
+        raise CollectionError(f"vision_tool invalide : {tool!r}")
+    return tool
+
+
+def describe_variant(entry: dict[str, Any]) -> str:
+    """Empreinte de ce qui change les descriptions en dehors du schéma : consigne, son mode et
+    l'outil MCP propre à la collection (absent : empreinte inchangée pour les anciennes)."""
+    variant = f"{entry.get('prompt_mode', '')}\n{entry.get('prompt', '')}"
+    tool = str(entry.get("vision_tool") or "")
+    return f"{variant}\n{tool}" if tool else variant
+
+
 def _prompt_mode(mode: Any) -> str:
     mode = str(mode or "complete").strip().lower()
     if mode not in PROMPT_MODES:
@@ -401,11 +423,15 @@ class Collections:
         schema: Any = None,
         synonyms: Any = None,
         query_bridge: str = "",
+        media: str = "images",
+        vision_tool: str = "",
     ) -> dict[str, Any]:
         """``kind`` : ``files`` (défaut), ``photos`` (déduit de ``photo_schema``), ``veille``
         (sources web enregistrées par l'agent, ``settings`` : voir :data:`VEILLE_DEFAULTS`) ou
         ``records`` (fiches remplies par l'agent). ``schema`` : champs ajoutés aux champs de base
-        (``photo_schema`` en est l'ancien nom, gardé pour les photos)."""
+        (``photo_schema`` en est l'ancien nom, gardé pour les photos). Photos : ``media``
+        (``images`` ou ``videos`` : GIF animés et courtes vidéos, serveur MCP requis) et
+        ``vision_tool`` (outil MCP de la collection ; vide : celui des réglages)."""
         spec = schema if schema is not None else photo_schema
         kind = (kind or ("photos" if photo_schema is not None else "files")).strip().lower()
         if kind not in collection_types.KINDS:
@@ -453,9 +479,12 @@ class Collections:
                 recall=False,  # descriptions d'images : jamais injectées avant les tours
                 prompt=(prompt or "").strip(),
                 prompt_mode=_prompt_mode(prompt_mode),
+                media=_media(media),
             )
+            if _vision_tool(vision_tool):
+                entry["vision_tool"] = _vision_tool(vision_tool)
             if not entry["extensions"]:
-                entry["extensions"] = photo_index.default_extensions()
+                entry["extensions"] = photo_index.default_extensions(entry["media"])
         if kind == "veille":
             if entry["sources"]:
                 raise CollectionError("une collection de veille n'a pas de dossier source "
@@ -483,6 +512,8 @@ class Collections:
         schema: Any = None,
         synonyms: Any = None,
         query_bridge: Optional[str] = None,
+        media: Optional[str] = None,
+        vision_tool: Optional[str] = None,
     ) -> dict[str, Any]:
         registry = self._load()
         entry = registry.get(name)
@@ -499,6 +530,17 @@ class Collections:
                 entry["prompt"] = prompt.strip()
             if prompt_mode is not None:
                 entry["prompt_mode"] = _prompt_mode(prompt_mode)
+        if media is not None or vision_tool is not None:
+            if not _is_photos(entry):
+                raise CollectionError("media et vision_tool ne s'appliquent qu'à une collection "
+                                      "de photos")
+            if media is not None:
+                entry["media"] = _media(media)
+            if vision_tool is not None:
+                if _vision_tool(vision_tool):
+                    entry["vision_tool"] = _vision_tool(vision_tool)
+                else:
+                    entry.pop("vision_tool", None)
         if settings is not None:
             if not _is_veille(entry):
                 raise CollectionError("settings ne s'applique qu'à une collection de veille")
@@ -718,7 +760,7 @@ class Collections:
                 describe,
                 limit=max(0, int(limit)),
                 full=full,
-                variant=f"{entry.get('prompt_mode', '')}\n{entry.get('prompt', '')}",
+                variant=describe_variant(entry),
                 progress=progress,
                 enforce_required=not (entry.get("prompt_mode") == "replace"
                                       and str(entry.get("prompt") or "").strip()),
@@ -1211,7 +1253,7 @@ class Collections:
             out["failure_count"] = len(failures)
             out["quality"] = photo_index.quality(
                 self.base_dir / name, photo_index.fields_from_entry(entry),
-                f"{entry.get('prompt_mode', '')}\n{entry.get('prompt', '')}")
+                describe_variant(entry))
             out["failures"] = [
                 {"path": p, **(v if isinstance(v, dict) else {"error": str(v)})}
                 for p, v in sorted(failures.items())[:50]

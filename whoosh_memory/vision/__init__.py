@@ -30,6 +30,7 @@ __all__ = [
     "build_backend",
     "config_schema",
     "load_image",
+    "load_video",
     "register_aux_task",
     "result_from_payload",
     "SECRET_ENV",
@@ -121,6 +122,26 @@ def build_backend(config: dict[str, Any], hermes_home: Optional[Path] = None) ->
             json_mode=bool(config.get("vision_openai_json_mode", True)),
         )
     raise VisionError(f"vision_backend inconnu : {kind!r} ({', '.join(BACKENDS)})")
+
+
+VIDEO_SUFFIXES = {".gif", ".mp4", ".webm", ".mov", ".mkv", ".m4v"}
+_VIDEO_MIME = {".gif": "image/gif", ".mp4": "video/mp4", ".webm": "video/webm",
+               ".mov": "video/quicktime", ".mkv": "video/x-matroska", ".m4v": "video/mp4"}
+
+
+def load_video(path: str | os.PathLike[str], *, max_mb: float = 9) -> tuple[bytes, str]:
+    """Lit un GIF animé ou une courte vidéo tel quel (pas de réduction : le serveur MCP en
+    extrait les images). Au-delà de ``max_mb`` Mo : :class:`VisionError`."""
+    p = Path(path)
+    suffix = p.suffix.lower()
+    if suffix not in VIDEO_SUFFIXES:
+        raise VisionError(f"extension vidéo non prise en charge : {p.suffix or '(aucune)'}")
+    if not p.is_file():
+        raise VisionError(f"fichier introuvable : {p}")
+    size = p.stat().st_size
+    if size > max_mb * 1024 * 1024:
+        raise VisionError(f"vidéo trop lourde ({size / 1048576:.1f} Mo > {max_mb:g} Mo)")
+    return p.read_bytes(), _VIDEO_MIME[suffix]
 
 
 def load_image(path: str | os.PathLike[str], *, max_side: int = 1280) -> tuple[bytes, str]:
@@ -233,7 +254,8 @@ def config_schema(hermes_home: Optional[Path] = None) -> list[dict[str, Any]]:
         {
             "key": "vision_openai_model",
             "label": "Modèle",
-            "placeholder": "moondream / llava / qwen2.5vl",
+            "description": "Modèles listés par le serveur (GET /models).",
+            "options": "vision_openai_model",
             "default": "",
             "when": openai,
         },
@@ -283,6 +305,7 @@ def config_schema(hermes_home: Optional[Path] = None) -> list[dict[str, Any]]:
             "label": "Argument image de l'outil",
             "description": "Vide : détection automatique (image, image_url, image_base64, path…).",
             "default": "",
+            "tool_param": True,
             "when": mcp,
         },
         {
@@ -321,6 +344,7 @@ def config_schema(hermes_home: Optional[Path] = None) -> list[dict[str, Any]]:
             "description": "Nom du paramètre qui reçoit la consigne (ex. question, prompt). Vide "
             "si l'outil n'en prend pas : aucune consigne n'est alors envoyée.",
             "default": "",
+            "tool_param": True,
             "when": mcp,
         },
         {
@@ -330,8 +354,8 @@ def config_schema(hermes_home: Optional[Path] = None) -> list[dict[str, Any]]:
             "collection de photos est décrite (ex. schema, json_schema). Vide : détecté parmi les "
             "paramètres de l'outil ; none : jamais envoyé. Si l'outil demande aussi un mode JSON, "
             "ajoute-le dans les arguments fixes (ex. {\"format\": \"json\"}).",
-            "placeholder": "schema",
             "default": "",
+            "tool_param": True,
             "when": mcp,
         },
         {

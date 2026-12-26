@@ -5,7 +5,7 @@
 //
 // - page /whoosh-memory et bouton dans la barre latérale : indexations, collections, navigateur
 //   de dossiers du serveur ;
-// - Paramètres › Plugins › Whoosh Memory : modèle de vision et règles des collections ;
+// - les réglages sont dans les onglets Réglages et Vision de la page (aucune page de réglages) ;
 // - les données viennent de dashboard/plugin_api.py par ctx.rest (profil de l'agent actif) ;
 // - l'avancement arrive par l'évènement plugin.whoosh-memory.progress, avec un relevé régulier
 //   en secours ;
@@ -16,7 +16,6 @@ import {
   Badge,
   Button,
   Input,
-  ListRow,
   ROUTES_AREA,
   SIDEBAR_NAV_AREA,
   Select,
@@ -27,14 +26,12 @@ import {
   Switch,
   Textarea,
   host,
-  pluginSettingsHref,
   useI18n
 } from '@hermes/plugin-sdk'
 import * as React from 'react'
 
 const PLUGIN_ID = 'whoosh-memory'
 const PAGE = '/whoosh-memory'
-const SETTINGS_PAGE = 'settings'
 
 // -- styles : classes utilitaires du cœur -> styles en ligne sur les variables du thème --------
 
@@ -202,18 +199,6 @@ function h(type, props, ...children) {
   return React.createElement(type, props, ...children)
 }
 
-// Ligne de réglage native (libellé et description à gauche, champ à droite ou dessous).
-function SettingRow(props) {
-  return React.createElement(ListRow, {
-    title: props.label,
-    description: props.help || undefined,
-    hint: props.hint || undefined,
-    action: props.wide ? undefined : props.control,
-    below: props.wide ? h('div', { style: { marginTop: '0.5rem' } }, props.control) : undefined,
-    wide: props.wide
-  })
-}
-
 function useLang() {
   const i18n = useI18n()
   return (i18n && i18n.locale) || 'en'
@@ -321,14 +306,13 @@ const profiles = {
   set: setProfile
 }
 
-function makeUI(ctx, { inlineSettings }) {
+function makeUI(ctx) {
   return createWhooshMemoryUI({
     React,
     h,
     components: { Card, CardHeader, CardTitle, CardContent, Badge: SmallBadge },
     messages: WM_EN,
     useLang,
-    SettingRow: inlineSettings ? SettingRow : null,
     button(props, active, children) {
       const p = { ...props, size: 'sm', variant: active ? 'secondary' : 'outline' }
       delete p.className
@@ -364,9 +348,8 @@ function makeUI(ctx, { inlineSettings }) {
     pollActive: 3000,
     pollIdle: 15000,
     liveText: 'Mise à jour en direct pendant un travail (relevé toutes les 3 s en secours).',
-    settingsWhere: 'Paramètres › Plugins › Whoosh Memory',
-    inlineSettings,
-    openSettings: inlineSettings ? null : () => host.navigate(pluginSettingsHref(PLUGIN_ID, SETTINGS_PAGE))
+    // Tous les réglages sont dans les onglets Réglages et Vision de la page.
+    settingsWhere: "l’onglet « Réglages » de la page Whoosh Memory"
   })
 }
 
@@ -380,8 +363,7 @@ export default {
   id: PLUGIN_ID,
   name: 'Whoosh Memory',
   register(ctx) {
-    const pageUI = makeUI(ctx, { inlineSettings: false })
-    const settingsUI = makeUI(ctx, { inlineSettings: true })
+    const pageUI = makeUI(ctx)
 
     ctx.registerMany([
       {
@@ -396,12 +378,5 @@ export default {
         data: { path: PAGE, label: 'Whoosh Memory', codicon: 'database' }
       }
     ])
-
-    ctx.registerSettingsPage?.({
-      id: SETTINGS_PAGE,
-      title: 'Whoosh Memory',
-      icon: 'database',
-      render: () => h(settingsUI.Settings, { onSaved: () => {} })
-    })
   }
 }

@@ -49,7 +49,12 @@ it is then indexed and filterable. The model writes the values in the language s
    - A collection has at most 30 fields; `filename` and `path` are added automatically.
    - Field names and choice values are kept as written: write them in the language the users will
      search with.
-3. **Instructions** (`prompt`): context and style. `prompt_mode="complete"` (default) puts them
+3. **Videos and GIFs**: add `media="videos"` (`.gif .mp4 .webm .mov .mkv .m4v`). They need the
+   MCP vision backend and a tool that accepts a video, for example
+   `vision_tool="analyze_animation_json"`. `vision_tool` also works for an image collection, to use
+   another MCP tool than the default one. Videos larger than `photos_video_max_mb` (9 MB by default)
+   are skipped.
+4. **Instructions** (`prompt`): context and style. `prompt_mode="complete"` (default) puts them
    before the field instructions; `prompt_mode="replace"` sends them alone, for a small model
    (moondream) that answers in free text: the answer then goes into the field whose name contains
    "description". `{fields}` in the instructions is replaced by the list of fields.
@@ -93,3 +98,21 @@ To go through many results or chain several searches, use a codemode script (ski
   limit, filter with `where` and do not offer images beyond it.
 - Creating, changing or indexing a collection requires an admin or an allowed agent (cron,
   sub-agent); photo collections are never injected into the context automatically.
+
+## Media users send you
+
+Photos, GIFs and videos sent in a conversation are deleted from Hermes' cache after 24 hours.
+Depending on the "Visual memory" setting (`media_memory`):
+
+- `auto`: each received media is kept for you, described by the vision model, as a memory of that
+  conversation. Nothing to do.
+- `tool`: call `whoosh_media_keep(note="...")` when a media is worth keeping (the user asks you to
+  remember it, or it will matter later). Without `path`, it keeps the media of the current message;
+  add a note with who or what it is ("Léo's birthday, sent by Marie").
+- `off`: `whoosh_media_keep` is not in your tools; do not promise to remember a picture.
+
+Find them later with `whoosh_search(query="beach photo Marie")`: the result gives the description,
+who sent it, where, and the file path (to show it again or analyse it with a vision tool). A media
+received in a group is only found in that group; in private, only for that person. Deleting the
+memory with `whoosh_forget` also deletes the kept copy. For a whole folder of photos, use a photo
+collection instead (above).

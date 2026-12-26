@@ -72,10 +72,23 @@ equipment…). Every kind can have a **schema** of extra fields, on top of its b
   "read_on": "2026-11"})` (`query` optional).
 - `action="update", schema=...`: adding fields is fine; changing a field's type is refused.
 
-## Photo collections
+## Photo and video collections
 
-For images described by a vision model (chosen fields, batch descriptions, `where` filters), follow
-the skill `whoosh-memory:photos`.
+For images, GIFs and videos described by a vision model (chosen fields, batch descriptions, `where`
+filters), follow the skill `whoosh-memory:photos`.
+
+## Collections shared by another agent
+
+Another agent (Hermes profile) can share some of its collections with you. They appear in
+`whoosh_collections(action="list")` as `agent/collection` (for example `default/recipes`) with
+`read_only: true` and `shared_from`.
+
+- Search them like your own: `whoosh_collection_search(query="...", collections=["default/recipes"])`
+  or without `collections` (all collections, shared ones included). Each result says which agent it
+  comes from: say it when you use it.
+- They are read-only: no `whoosh_collection_add`, no change. Ask the owner (or its admin) instead.
+- Each access is written in the owner's access log. What is shared, and with whom, is decided in
+  the owner's dashboard, never by you.
 
 ## Rules
 
@@ -87,5 +100,9 @@ the skill `whoosh-memory:photos`.
 - A `private=true` collection is only visible to admins and allowed agents.
 - `recall=true` brings the collection up automatically before each turn: keep it for short,
   often-useful content, otherwise the context fills up for nothing.
+- With the `collection_summaries` setting on (off by default), each document of a local collection
+  gets a one-sentence summary written in the background by Hermes' auxiliary model. Search results
+  then carry a `summary` field and the automatic recall shows it instead of the snippet: read it
+  first, and open the document with `whoosh_open` only when the summary says it is relevant.
 - For regular reindexing, create a cron job that calls `whoosh_collections(action="index", name=...)`
   (with the `memory` toolset enabled).

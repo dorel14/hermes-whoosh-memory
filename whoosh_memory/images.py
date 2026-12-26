@@ -34,12 +34,13 @@ logger = logging.getLogger("hermes.plugins.whoosh-memory.images")
 
 
 def _pil_image():
-    """Importe Pillow à la demande (dépendance optionnelle, extra ``images``)."""
+    """Importe Pillow à la demande (dépendance déclarée du plugin, déjà figée par Hermes)."""
     try:
         from PIL import Image
     except ImportError as exc:  # pragma: no cover - dépend de l'environnement
         raise RuntimeError(
-            "whoosh-memory : Pillow est requis pour les images (pip install Pillow)."
+            "whoosh-memory : Pillow manque dans l'environnement de Hermes : réinstallez les "
+            "dépendances du plugin (« hermes pm repair »), puis redémarrez Hermes."
         ) from exc
     return Image
 

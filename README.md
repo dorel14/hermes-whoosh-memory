@@ -48,8 +48,32 @@ hermes plugins install dorel14/hermes-whoosh-memory --enable
 ```
 
 Hermes installe le plugin dans `$HERMES_HOME/plugins/whoosh-memory/`, puis demande l'accord pour
-installer sa dépendance Python (`whoosh-ng>=7.1.0,<8`, déclarée dans `pyproject.toml`). En mode non
-interactif, ajoute `--yes-deps`.
+installer ses dépendances Python, déclarées dans `pyproject.toml`. En mode non interactif, ajoute
+`--yes-deps`.
+
+| Dépendance | Pour quoi | Installée |
+|---|---|---|
+| `whoosh-ng[vector]>=8.0.1,<9` | moteur de recherche ; numpy (extra `vector`) pour la recherche par le sens | partout |
+| `whoosh-ng[vector,libembedding]` | libembedding-ng (extra `libembedding`) : embeddings locaux | Linux x86_64 / aarch64, Windows x64, macOS 14+ Apple Silicon |
+| `Pillow>=10,<14` | vignettes et réduction des images (besoin propre au plugin) | partout (déjà figé par Hermes) |
+
+Les dépendances de whoosh-ng passent toutes par ses extras : leurs bornes restent celles que
+whoosh-ng déclare.
+
+**Ne rien installer avec `pip`.** Hermes (son gestionnaire de paquets, PM) installe ces
+dépendances dans son propre environnement, sous ses versions figées, et les réinstalle à chaque
+`hermes update`. Ce qui est ajouté à la main avec `pip` disparaît à la mise à jour suivante. Si
+une dépendance manque :
+
+- `hermes pm status` dit pourquoi (conflit avec une version figée de Hermes, accord refusé) ;
+- `hermes plugins disable whoosh-memory` puis `hermes plugins enable whoosh-memory`, en
+  acceptant les dépendances, relance l'installation ;
+- `hermes pm repair` reconstruit un environnement abîmé ;
+- puis redémarrer Hermes.
+
+Chaque version du plugin est vérifiée en CI contre le `uv.lock` de Hermes
+(`scripts/check_hermes_pins.py`) : bornes hautes partout, et aucune contrainte qui exclut une
+version figée par Hermes.
 
 Active-le ensuite comme fournisseur de mémoire (un seul fournisseur externe peut être actif à la fois) :
 
@@ -59,7 +83,8 @@ memory:
   provider: whoosh-memory
 ```
 
-puis `hermes memory setup` pour régler les options.
+puis `hermes memory setup` pour activer le plugin. Les options se règlent dans les onglets
+**Réglages** et **Vision** de la page Whoosh Memory.
 
 ## Outils exposés à l'agent
 
@@ -91,7 +116,11 @@ Ces informations viennent de Hermes : `initialize` reçoit `chat_id`, `chat_name
 
 - On peut alors chercher, par exemple, « ce qu'on s'est dit sur Telegram la semaine dernière »
   (`platform="telegram"`, `since=…`) ou « ce que Paul a demandé » (`author="paul"`).
-- Les résultats et le rappel automatique affichent la date, la conversation et l'auteur.
+- Les résultats et le rappel automatique affichent la date, la conversation et l'auteur. Un auteur
+  sans nom est montré sous la forme `user_<empreinte>`, comme Hermes avec `privacy.redact_pii`,
+  jamais par son identifiant brut. `author=` accepte le nom, l'identifiant ou cette empreinte
+  (retrouvée en hachant les identifiants de l'index, SHA-256 comme Hermes) ; la règle de
+  visibilité s'applique toujours par-dessus.
 - Les index créés avant la v0.9 sont migrés à l'ouverture : les champs manquants sont ajoutés, les
   anciens souvenirs sont conservés et restent visibles des admins.
 
@@ -222,6 +251,15 @@ acceptée. `filename` et `path` sont remplis par le plugin.
   décris en français »). `prompt_mode="complete"` (défaut) la place avant les consignes des champs ;
   `"replace"` l'envoie seule, pour un petit modèle comme moondream qui répond en texte libre.
   `{champs}` est remplacé par la liste des champs. Changer la consigne relance les descriptions.
+- **Outil MCP de la collection** (`vision_tool`) : remplace pour cette collection l'outil des
+  réglages (`vision_mcp_tool`), sur le même serveur. Son argument image est redétecté
+  (`video_base64`…) au lieu de reprendre `vision_mcp_image_arg`. Changer d'outil relance les
+  descriptions. Ignoré si le modèle de vision n'est pas un serveur MCP.
+- **Vidéos** (`media="videos"`) : GIF animés et courtes vidéos (`gif mp4 webm mov mkv m4v` par
+  défaut), envoyés tels quels à l'outil MCP, qui en extrait des images (ex.
+  `analyze_animation_json`). Serveur MCP obligatoire ; au-delà de `photos_video_max_mb` (9 Mo par
+  défaut), la vidéo est écartée. Pas d'aperçu des vidéos dans le tableau de bord (GIF : première
+  image).
 - Le schéma de l'index est déduit avec `SchemaDiscovery` de whoosh-ng quand il est disponible (options de
   champ natives à partir de whoosh-ng 5.5), sinon construit directement.
 
@@ -300,6 +338,7 @@ Réglage `recall_mode` (page Mémoire de Hermes) : `blocks` (défaut, comporteme
 - Onglet Whoosh Memory, écran d'état : panneau **Tester le rappel**. Il montre le bloc qui serait
   injecté et le classement unifié ligne par ligne, vu d'une session locale.
 - Surcoût mesuré : ≈ 20 ms par tour (`docs/PERF.md`).
+- Qualité du rappel mesurée (Recall@1/5, MRR, rappel automatique, latence), comparée à ATLAS Memory sur le même corpus : `BENCHMARKS.md`, à refaire avec `scripts/bench.py`.
 
 ### Contrôler le contenu d'une collection (aperçu)
 
@@ -551,10 +590,24 @@ seule source (`ui/core.js`, `python scripts/build_ui.py`) et servies par le mêm
 
 | Interface | Fichier | Où la trouver |
 |---|---|---|
-| Webapp et Hermes Desktop | `desktop/plugin.js` (Desktop Plugin SDK) | bouton **Whoosh Memory** dans la barre latérale (page `/whoosh-memory`) ; réglages dans **Paramètres › Plugins › Whoosh Memory** |
-| Ancien dashboard | `dashboard/dist/index.js` | entrée **Whoosh Memory** de la section « Plugins » du menu, réglages en bas de l'onglet |
+| Webapp et Hermes Desktop | `desktop/plugin.js` (Desktop Plugin SDK) | bouton **Whoosh Memory** dans la barre latérale (page `/whoosh-memory`) ; réglages dans ses onglets **Réglages** et **Vision** |
+| Ancien dashboard | `dashboard/dist/index.js` | entrée **Whoosh Memory** de la section « Plugins » du menu, mêmes onglets |
 
-Contenu de la page :
+La page est rangée en cinq onglets, toujours visibles en haut :
+
+| Onglet | Contenu |
+|---|---|
+| **Vue d'ensemble** (par défaut) | chiffres (souvenirs, faits, entités, collections, skills) ; les collections en cartes, avec filtre, « + Nouvelle collection » (le formulaire s'ouvre au-dessus des cartes) et l'aperçu ; à droite les index internes (mémoire, skills, veille, vecteurs, dernière consolidation, taille) et l'activité récente |
+| **Mémoire** | explorateur, graphe, conversations, test du rappel, notes de travail, mémoire de Hermes (MEMORY.md / USER.md), un panneau à la fois |
+| **Partage & journal** | grille « quoi × à qui » et journal des accès |
+| **Réglages** | tous les réglages généraux en 7 groupes (rappel automatique, recherche, faits et entités, contenu indexé, collections, confidentialité et accès, outils et intégrations), avec une recherche ; les réglages oui / non sont des interrupteurs (dont `recall_indicator`, groupe Rappel) |
+| **Vision** | état du modèle de vision, réglages en sous-onglets (fournisseur, authentification, outil MCP, photos et vidéos) et **Tester** sur une image d'une collection de photos |
+
+Les réglages ne se règlent **que** dans ces onglets : ni Configuration › Mémoire, ni
+`hermes memory setup`, ni Paramètres › Plugins ne les montrent (`get_config_schema` renvoie `[]`,
+ce que le contrat de Hermes permet). Un seul fichier derrière : `config.json`.
+
+Détail :
 
 - **Indexations** : nombre de documents des index mémoire, skills et veille, et une barre d'avancement
   par tâche en cours (index des skills, scan d'une collection, description de photos), avec l'élément en
@@ -569,16 +622,15 @@ Contenu de la page :
   `collections_allowed_roots`), on voit le nombre d'images de chaque dossier et un aperçu, puis
   « Choisir ce dossier » ;
 - **Réglages** : modèle de vision (backend, serveur MCP, consigne, clés d'API…) et règles des
-  collections (racines autorisées, contextes d'agent gestionnaires). Ces réglages ne sont pas dans
-  Configuration › Mémoire ; les clés d'API sont enregistrées dans le `.env` du profil, jamais dans
-  `config.json` ;
+  collections (racines autorisées, contextes d'agent gestionnaires). Les clés d'API sont
+  enregistrées dans le `.env` du profil (API de Hermes), jamais dans `config.json` ;
 - pour une collection de veille, le formulaire montre la fiche enregistrée pour chaque source (champs
   remplis par l'agent et champs tenus à jour automatiquement) ;
 - une bulle d'aide (« ? » ou survol) sur chaque champ et chaque bouton.
 
 **Langue** : la page suit la langue choisie dans Hermes (Paramètres › Apparence du Webapp et de
 Desktop ; navigateur pour l'ancien dashboard), en français ou en anglais (anglais pour toute autre
-langue). Les libellés de Configuration › Mémoire suivent `display.language` de Hermes. Les textes de
+langue). Les textes de
 l'interface sont dans `ui/core.js` (français) et `ui/i18n_en.js` (anglais), ceux renvoyés par le
 serveur dans `whoosh_memory/i18n.py` ; un test vérifie que tout texte a sa traduction.
 
@@ -600,8 +652,8 @@ autorisées. Les indexations lancées depuis la page tournent en arrière-plan p
 
 ## Backend vision (pour les photos)
 
-Le modèle qui décrit les photos se choisit avec `vision_backend`, dans **Paramètres › Plugins ›
-Whoosh Memory** (Webapp, Hermes Desktop) ou la section **Réglages** de l'onglet de l'ancien dashboard.
+Le modèle qui décrit les photos se choisit avec `vision_backend`, dans l'onglet **Vision** de la
+page Whoosh Memory.
 Seuls les champs utiles au choix en cours s'affichent : avec un serveur MCP déclaré dans Hermes, la
 page indique l'URL, le transport et les en-têtes repris et ne demande aucune authentification ; les
 champs d'authentification n'apparaissent qu'en saisie manuelle ou pour une API OpenAI, et seulement
@@ -635,19 +687,19 @@ SDK `mcp`, fourni par l'extra `mcp` de Hermes.
 
 ## Configuration
 
-Fichier : `$HERMES_HOME/whoosh-memory/config.json`. Les réglages mémoire ci-dessous se modifient via
-`hermes memory setup` ou Configuration › Mémoire. Les réglages du modèle de vision
-(`vision_*`, `photos_*`) et des collections (`collections_*`) se modifient dans la section **Réglages**
-de la page Whoosh Memory ; les réglages de veille sont propres à chaque collection de veille.
+Fichier : `$HERMES_HOME/whoosh-memory/config.json`. Tous les réglages se modifient dans les onglets
+**Réglages** et **Vision** de la page Whoosh Memory ; les réglages de veille sont propres à chaque
+collection de veille.
 
 | Clé | Défaut | Rôle |
 |-----|--------|------|
 | `index_sessions` | `true` | Indexer chaque tour de conversation |
 | `prefetch_top_k` | `3` | Nombre de souvenirs injectés avant un tour |
+| `prefetch_min_coverage` | `0.3` | Part (0 à 1) des mots de la question, pondérés par leur rareté, qu'un souvenir doit contenir pour être injecté avant un tour ; `0` : aucun seuil. Les outils de recherche ne sont pas filtrés |
 | `prefetch_max_chars` | `3000` | Budget de caractères du contexte injecté |
 | `prefetch_bot_turns` | `false` | Rappeler aussi, dans un groupe, les messages d'autres bots (toujours cherchables, marqués `author_is_bot`) |
 | `prefetch_current_session` | `false` | Rappeler aussi les échanges de la conversation en cours (déjà dans le contexte : les réinjecter fait répéter l'agent) |
-| `recall_indicator` | `true` | Ligne « 🧠 whoosh-memory — recalled N memories » dans le chat ; `false` la masque sans couper le rappel |
+| `recall_indicator` | `false` | Ligne « 🧠 whoosh-memory — recalled N memories » dans le chat ; `true` l'affiche. Le rappel a lieu dans tous les cas. Interrupteur dans l'onglet Réglages, groupe Rappel automatique |
 | `skills_index` | `true` | Indexer le contenu des skills |
 | `skills_max_file_kb` | `256` | Taille maximale d'un fichier annexe indexé |
 | `recall_scope` | `auto` | Règles de visibilité des souvenirs (`auto` ou `all`) |
@@ -658,6 +710,21 @@ de la page Whoosh Memory ; les réglages de veille sont propres à chaque collec
 
 L'index est stocké dans `$HERMES_HOME/whoosh-memory/index/`, un index par profil Hermes.
 
+**Listes fermées dans le tableau de bord.** Un réglage à choix se règle dans une liste, jamais en
+texte libre. Une valeur enregistrée absente de la liste reste affichée, marquée « introuvable ».
+- **Modèles** : la liste vient de ce qui est disponible, avec un bouton pour la relire. Modèles
+  d'embeddings du fournisseur choisi (registre libembedding-ng, fastembed, cache Hugging Face pour
+  sentence-transformers, modèles installés dans Ollama) ; rerankers de libembedding-ng ; modèles
+  d'une API de vision compatible OpenAI (`GET /models`). ● marque un modèle déjà téléchargé. Les
+  modèles que libembedding-ng refuse pour leur licence ne sont pas proposés (sauf
+  `LIBEMBEDDING_ALLOW_RESTRICTED_LICENSES=1`).
+- **Serveur MCP de vision** : outil et arguments (image, consigne, schéma) choisis parmi ce que le
+  serveur expose ; idem pour l'outil des vidéos reçues.
+- **Plusieurs choix** : plateformes admin (celles de Hermes) et contextes gestionnaires
+  (`primary`, `subagent`, `cron`, `flush`) se cochent.
+- **Dossiers autorisés** : choisis en naviguant (« Parcourir… »), dossiers seulement ; dossiers
+  cachés et dossiers d'identifiants (`.ssh`, `.hermes`…) jamais montrés.
+
 ## Comportement
 
 - **Sans blocage.** Les écritures passent par une file traitée par un thread unique (`spawn_context_thread`).
@@ -665,11 +732,341 @@ L'index est stocké dans `$HERMES_HOME/whoosh-memory/index/`, un index par profi
 - **Mode dégradé.** Sans whoosh-ng, le plugin bascule sur un BM25 en pur Python (`index_bm25.json`).
 - **Vie privée.** Aucun dossier personnel (documents, photos) n'est indexé par défaut.
 
-## Dépendances optionnelles
+## Explorer, épingler, oublier, exporter
 
-Les modules d'embeddings (`embeddings.py`) et d'images (`images.py`) ne sont pas branchés sur le
-fournisseur dans cette version. Ils s'importent sans leurs dépendances (`fastembed`, `Pillow`…), qui
-s'installent à la main si besoin.
+L'écran État du tableau de bord a un panneau **Explorer la mémoire** :
+
+- **Parcourir** : tous les souvenirs du profil (tours, faits, notes, MEMORY.md), du plus récent au
+  plus ancien, filtrés par mots et par type.
+- **Épingler** : le souvenir monte dans le rappel (score × 1,5) et échappe à la durée de
+  conservation. L'agent peut aussi épingler, avec `whoosh_feedback` et le verdict `pin` / `unpin`.
+- **Oublier** : le souvenir, les faits qui n'avaient que lui pour source, leurs documents et leurs
+  réglages de confiance.
+- **Exporter / importer** : un fichier JSONL versionné (`whoosh-memory-export`, version 1) avec
+  les souvenirs, tous les faits (historique compris) et les épinglages. Les vecteurs ne sont pas
+  exportés : ils sont recalculés à l'arrivée. Un import ne double rien : même identifiant, même
+  souvenir.
+- **Durée de conservation** (`memory_retention_days`, onglet Réglages) : au démarrage, les
+  tours de conversation plus anciens sont supprimés, sauf les épinglés. Les faits, notes et
+  entrées de MEMORY.md restent. Avec 0 (défaut), tout est gardé.
+
+## Faits tirés des conversations (optionnel)
+
+Avec **Faits tirés des conversations** (`facts_extraction`, onglet Réglages), le
+modèle auxiliaire de Hermes lit chaque conversation terminée et en extrait les faits durables :
+préférences, décisions, engagements, faits sur les projets et les personnes.
+
+- Chaque fait garde :
+  - ses **sources** : les tours de la conversation ;
+  - ses **dates** : valable depuis, jusqu'à, enregistré le ;
+  - sa **certitude** : dit tel quel, ou déduit (marqué « supposé »).
+- **Une nouvelle valeur remplace l'ancienne sans l'effacer** : « préfère Python » puis « préfère
+  Rust » donne un fait actuel et un fait remplacé, avec sa date de fin. L'agent consulte
+  l'historique avec `whoosh_facts` (`history`).
+- Les faits actuels sont des souvenirs comme les autres : le rappel automatique et `whoosh_search`
+  les trouvent. Quand un fait est injecté, ses tours sources ne le sont pas, ce qui économise des
+  jetons.
+- **Visibilité** : un fait garde celle de sa conversation. Un fait d'un groupe ne sort pas du
+  groupe et ne remplace jamais un fait d'une conversation privée.
+- **Oubli** : oublier les tours d'un fait (`whoosh_forget`) retire le fait s'il n'a plus d'autre
+  source.
+- **Coût** : un appel au modèle par conversation, en fin de conversation. Le modèle se règle dans
+  `auxiliary.whoosh_memory_facts` de config.yaml. Les faits sont rangés dans
+  `$HERMES_HOME/whoosh-memory/facts.db` (SQLite).
+
+### Ce qui était vrai à une date
+
+`whoosh_facts(action="at", subject="user", date="2026-03-01")` donne, pour chaque attribut, la
+valeur vraie ce jour-là.
+
+- **Début** d'une valeur : sa date de validité, sinon sa date d'enregistrement.
+- **Fin** : quand elle a été remplacée.
+- **Raccourci** : `history` et `at` acceptent aussi l'`id` d'un fait à la place du sujet et de
+  l'attribut.
+
+### Consolidation des faits
+
+Au démarrage, au plus une fois par jour (`consolidation_interval_hours`), le plugin fait le ménage
+dans les faits. Il le fait aussi plus tôt, après une extraction, dès que
+`consolidation_min_new_facts` faits (30 par défaut) ont été ajoutés ou modifiés depuis le dernier
+passage, au plus une fois par heure. Rien n'est effacé : les faits remplacés restent dans l'historique.
+
+- **Toujours, sans modèle** : deux faits du même propriétaire et du même sujet dont les mots se
+  recouvrent presque entièrement sont fusionnés. Le plus récemment confirmé est gardé, avec les
+  sources des deux.
+- **Avec Consolidation des faits par le modèle** (`facts_consolidation`), le modèle auxiliaire
+  relit les faits de chaque sujet, 10 sujets au plus par passage :
+  - il fusionne les doublons formulés autrement ;
+  - il remplace une valeur périmée par la plus récente ;
+  - il signale les contradictions sans trancher : les faits sont marqués « à revoir », avec la
+    raison, visible par l'agent et dans le tableau de bord ;
+  - il écrit un **résumé** du sujet, indexé comme souvenir. Un fait retiré ou remplacé supprime les
+    résumés qui le citaient ; ils sont refaits au passage suivant.
+
+### Entités et relations
+
+Avec **Entités et relations** (`entities_extraction`, qui demande les faits), le même appel au
+modèle que les faits relève aussi les personnes, projets, organisations, lieux et outils nommés, et
+leurs liens (« Lina travaille sur whoosh-ng »). Cela ne coûte pas d'appel en plus.
+
+- **Provenance** : chaque entité et chaque relation garde ses tours sources et la visibilité de la
+  conversation. Une entité d'une conversation de groupe n'est jamais fusionnée avec celle d'une
+  autre conversation.
+- **Noms réutilisés** : les entités déjà connues sont données au modèle pour qu'il reprenne leur
+  nom ; un alias renvoie à la même entité.
+- **Recherche** : chaque entité est indexée comme souvenir, avec son nom, son type, ses alias et
+  ses relations. La recherche ordinaire la trouve.
+- **Outil `whoosh_entities`** :
+  - `list` : filtre par mots ou par type ;
+  - `show` : une entité, ses relations et les faits qui la concernent ;
+  - `path` : comment deux entités sont liées, en trois relations au plus ;
+  - `delete` : retire une entité erronée.
+- **Graphe** : les entités et leurs relations apparaissent dans le graphe de la mémoire du
+  tableau de bord (ci-dessous).
+
+### Vue par conversation
+
+La page d'état du tableau de bord liste les **conversations** retenues, avec leur date, leurs
+participants, le nombre d'échanges, d'échecs d'outils et de médias. On peut les filtrer par mots.
+
+Une conversation ouverte montre, dans l'ordre, ce que la mémoire a fait :
+- les échanges ;
+- les rappels automatiques et les outils de mémoire utilisés (journal des accès) ;
+- les notes envoyées pendant le travail, avec leur verdict ;
+- les actions et échecs d'outils ;
+- les médias reçus ;
+- en tête, les faits tirés de la conversation.
+
+Routes `GET /memory/sessions` et `GET /memory/session?id=`.
+
+### Graphe de la mémoire, façon Obsidian
+
+La page d'état du tableau de bord montre **tous les souvenirs et leurs liens de provenance**.
+
+- **Nœuds** : notes, faits, résumés, entités, médias reçus, délégations, échecs d'outils, entrées
+  de MEMORY.md, et une conversation par session (ses tours regroupés).
+- **Liens** :
+  - un fait est relié aux conversations dont il vient ;
+  - un résumé, aux faits qu'il résume ;
+  - une entité, à ses relations, aux faits de même sujet et aux souvenirs qui citent son nom ;
+  - une note, un média ou une délégation, à la conversation où il est né.
+- **Disposition et navigation** : la disposition se fait par forces. La molette zoome, le
+  glisser déplace, le survol éclaire les voisins. Un clic ouvre un panneau avec le texte, les
+  liens, et les boutons pour épingler ou oublier le souvenir.
+- **Filtres et vue locale** : filtres par type et mots mis en évidence. La **vue locale** montre
+  un souvenir et ses voisins, à 1, 2 ou 3 liens.
+- **Limites** : 300 nœuds par défaut, les plus liés d'abord. Tout est calculé à la demande
+  (`GET /memory/map`), sans modèle.
+- **Oubli** : oublier les tours retire les relations qui n'avaient qu'eux pour source, puis les
+  entités devenues orphelines. L'export JSONL inclut entités et relations.
+
+### Résumé court des documents des collections
+
+Réglage `collection_summaries`, désactivé par défaut. Chaque document d'une collection locale
+reçoit un résumé d'une phrase. Le rappel automatique montre ce résumé plutôt qu'un extrait, et
+`whoosh_collection_search` l'ajoute à chaque résultat (champ `summary`).
+
+- **Modèle** : le résumé est écrit par le modèle auxiliaire de Hermes, tâche
+  `whoosh_memory_summaries` (réglable dans `auxiliary:` de la config Hermes).
+- **Quand** : en arrière-plan, après chaque indexation et au démarrage, jamais pendant un tour.
+  `collection_summaries_per_run` (20) limite le nombre de documents résumés par passage.
+- **Changements** : un document modifié est résumé de nouveau, un document inchangé jamais.
+- **Contenu** : les secrets sont masqués avant l'envoi au modèle ; les collections de photos
+  gardent leur description.
+- **Stockage** : `collections/<nom>/summaries.json`.
+
+### Réécrire les messages longs pour le rappel
+
+Réglage `query_rewrite`, désactivé par défaut. Pour un message long (`query_rewrite_min_chars`,
+280 caractères), le rappel cherche une courte question de recherche plutôt que le message entier.
+C'est utile pour un log collé ou une consigne détaillée, où les mots utiles sont noyés.
+
+- **Modèle** : la question est écrite par le modèle auxiliaire de Hermes, avec le helper commun
+  aux fournisseurs de mémoire (`plugins.memory.query_rewrite`, tâche `memory_query_rewrite`).
+- **Coût** : un appel au modèle par message long. La réponse est gardée en cache pour le même
+  message.
+- **Repli** : en cas d'échec, le message est cherché tel quel.
+
+### Profil de l'utilisateur
+
+En conversation privée, le rappel commence par le **profil** de la personne qui écrit, réglage
+`user_profile`, actif dès que les faits le sont. Il ne demande aucun appel au modèle, ne paraît
+jamais dans un groupe et ne dépasse pas `user_profile_max_chars` (500 caractères).
+
+- **Avec les faits seuls** : ce que les faits disent d'elle (sujet `user`), contraintes et
+  préférences d'abord, faits déclarés avant faits supposés.
+- **Avec la consolidation par le modèle** : le résumé du sujet `user` qu'elle a écrit.
+
+Les faits déjà dans le profil ne sont pas répétés dans le rappel.
+
+### Synthèse : `whoosh_reflect`
+
+Avec **Outil de synthèse** (`reflect_tool`, désactivé par défaut), l'agent dispose de
+`whoosh_reflect`, qui répond à une question en combinant plusieurs souvenirs : ce qui a changé,
+ce qui a été décidé, une chronologie.
+
+- **Rappel** : c'est le rappel unifié habituel (visibilité, collections, sens), élargi à 12
+  souvenirs.
+- **Modèle** : le modèle auxiliaire de Hermes (tâche `whoosh_memory_reflect`, configurable sous
+  `auxiliary.whoosh_memory_reflect`) répond uniquement à partir de ces souvenirs.
+- **Réponse** : la réponse, une confiance (high, medium, low, none), les souvenirs utilisés (id et
+  extrait) et ce qui manque.
+- **Coût** : un appel au modèle par question, et rien n'est écrit en mémoire.
+
+### Reclassement par cross-encoder (optionnel)
+
+`rerank_model`, vide par défaut, désigne un cross-encoder local de libembedding-ng. Il relit les
+`rerank_candidates` premiers résultats (20) avec la question et les remet dans l'ordre.
+
+- **Où il s'applique** : à `whoosh_search` et à `whoosh_reflect`. Au rappel automatique,
+  seulement avec `rerank_in_recall`.
+- **Mesures** (`BENCHMARKS.md`) : sur CPU, les modèles disponibles n'améliorent pas le classement
+  hybride, ou sont trop lents. C'est pourquoi le réglage est désactivé par défaut.
+
+### Classement : récence, importance, et pourquoi ce souvenir
+
+Le score de recherche de chaque souvenir rappelé est multiplié par plusieurs facteurs :
+- archive de MEMORY.md (`memory_archive_weight`) ;
+- confiance apprise par les retours, ×1,5 si le souvenir est épinglé ;
+- **récence** : jusqu'à +20 % pour un souvenir tout récent, la moitié au bout de
+  `recency_half_life_days` jours (`recency_boost`, 0 pour désactiver) ;
+- **importance** : un fait confirmé dans plus de deux conversations gagne jusqu'à +20 %.
+
+La page « Tester le rappel » montre, pour chaque souvenir, **pourquoi** il est rappelé : part des
+mots trouvés, proximité de sens, épinglage, confiance, archive, récence, confirmations.
+
+### Notes qui expirent
+
+`whoosh_add(..., expires="2027-03-01")` crée une note qui n'est plus vraie après une date. On peut
+aussi donner une durée : `"30d"`, `"12h"`, `"2w"`. Exemples : un code provisoire, des travaux
+jusqu'à vendredi.
+
+- **Après la date** : la note n'est plus rappelée ni trouvée, puis elle est supprimée de l'index
+  au démarrage suivant.
+- **Registre** : `whoosh-memory/expiry.json`.
+
+### Mémoire visuelle : médias reçus
+
+Hermes efface de son cache, au bout de 24 h, les photos, GIF et vidéos qu'on envoie à l'agent.
+Avec **Mémoire visuelle** (`media_memory`, désactivée par défaut), le plugin les garde. Trois
+modes :
+
+- **`auto`** : chaque média reçu est gardé d'office ;
+- **`tool`** : l'agent décide avec `whoosh_media_keep`, en ajoutant éventuellement une note ;
+- **`off`** : rien n'est gardé.
+
+Pour chaque média gardé :
+
+- **Copie** : une copie durable dans `whoosh-memory/media/`, dédoublonnée.
+- **Description** : par le modèle de vision des réglages. Les vidéos et GIF passent par l'outil MCP
+  `media_video_tool` (ex. `analyze_animation_json`) ; si ce réglage est vide, ils sont gardés sans
+  description.
+- **Souvenir** : un souvenir de type `media` (qui l'a envoyé, où, description, chemin de la copie)
+  avec la visibilité de la conversation. Un média reçu dans un groupe ne ressort que dans ce
+  groupe.
+- **Oubli** : oublier le souvenir supprime la copie.
+
+### Mémoire des actions
+
+Réglage `index_actions`, actif par défaut. À chaque tour, les outils appelés par l'agent et leur
+résultat sont résumés en un souvenir : arguments principaux, réussite ou échec avec l'erreur.
+
+- **Ce qui compte comme échec** : code de sortie non nul, champ `error`, trace Python, « Permission
+  denied »…
+- **Outils ignorés** : ceux du plugin.
+- **Échec** : le souvenir s'intitule « Échec d'outil — … » et peut ressortir au rappel
+  automatique, pour que l'agent ne refasse pas une commande qui a déjà échoué de la même façon.
+- **Réussite** : le souvenir s'intitule « Actions — … » et se cherche à la demande (« quelle
+  commande pour la sauvegarde ? »).
+- **Faits** : l'extraction des faits voit aussi ces résumés et peut en tirer une leçon durable.
+
+### Compression, sous-agents, renommage
+
+- **Compression.** Quand Hermes compresse une longue conversation (`on_pre_compress`), le plugin
+  lui donne les souvenirs durables qui la concernent : faits, résumés, notes, entrées de
+  MEMORY.md. Le résumé les garde ainsi. Il n'y a pas d'appel au modèle, la visibilité de la
+  conversation est respectée, et l'extraction des faits de la session est lancée. Réglage
+  `pre_compress_hints`.
+- **Sous-agents.** Le travail d'un sous-agent (`on_delegation`) devient un souvenir de la
+  conversation, de type `delegation` : la tâche et son résultat. Réglage `index_delegations`.
+- **Renommage d'un agent.** Renommer un agent (`on_profile_renamed`) met à jour les partages
+  (`shares`) des autres agents.
+
+### Partage entre agents et journal des accès
+
+**Partage.** Chaque agent (profil Hermes) décide de ce qu'il partage, et avec qui, à un seul
+endroit : la grille « quoi × à qui » de son tableau de bord. Une ligne par contenu (chaque
+collection, les faits, les entités et relations), une colonne par autre agent ; une case cochée
+ouvre ce contenu à cet agent. Réglage `shares` :
+
+```json
+{"shares": {"default": ["coll:maison", "facts"], "bob": ["coll:recettes", "entities"]}}
+```
+
+**Collections.** L'agent voit les collections qu'on lui ouvre en lecture seule, sous le nom
+`agent/collection`, dans `whoosh_collections list` et `whoosh_collection_search`. Il ne peut ni y
+écrire ni les modifier, et le rappel automatique ne s'en sert pas. Une collection privée ne se
+partage jamais. Rien n'est copié : l'index du propriétaire est lu directement. Décocher une case
+coupe l'accès en moins de 30 secondes.
+
+**Faits et entités** (non cochés par défaut) :
+- ils apparaissent dans `whoosh_facts` et `whoosh_entities` de l'autre agent, avec un champ
+  `agent` et un id `agent/…` ; `retract` et `delete` les refusent ;
+- l'autre agent n'en voit que ce que **ses propres** règles de visibilité autorisent (dans un
+  groupe, ce qui a été dit dans ce groupe ; en privé, les échanges de l'utilisateur) ;
+- la base du propriétaire est ouverte en lecture seule (SQLite `mode=ro`), rien n'est copié ;
+- chaque lecture est écrite dans le journal du propriétaire ; le rappel automatique de l'autre
+  agent ne s'en sert pas.
+
+**Ancien format.** `share_with`, le drapeau `shared` des collections, `share_facts` et
+`share_entities` sont encore lus tant que `shares` n'existe pas (tout ce qui était coché était
+ouvert à tous les agents de `share_with`). Le premier enregistrement depuis la grille les remplace.
+
+**Journal des accès** (réglage `access_log`, actif par défaut). Une ligne par lecture de la
+mémoire : outils de recherche, rappel automatique (quand il injecte quelque chose) et outils de
+collections. Chaque ligne donne la date, l'agent, l'action, la cible, la requête (secrets masqués),
+le nombre de résultats, l'utilisateur et la conversation. Les accès d'un autre agent à une
+collection, à des faits ou à des entités partagés sont écrits dans le journal du propriétaire
+(↘ dans le tableau de bord). Le journal se consulte et se filtre dans le tableau de bord.
+Fichier `access.jsonl`, limité à 2 Mo, avec un ancien fichier gardé.
+
+## Recherche par le sens (embeddings, optionnel)
+
+Par défaut, la mémoire cherche par les mots (BM25, synonymes). Avec un modèle d'embeddings local,
+elle cherche aussi par le sens : une question formulée autrement retrouve le souvenir.
+
+1. Rien à installer : `libembedding-ng` (léger, CPU) vient de l'extra `libembedding` de
+   whoosh-ng, déclaré par le plugin et installé par Hermes avec lui sur Linux x86_64 et aarch64, Windows x64 et macOS 14+ (Apple
+   Silicon). Ailleurs (Raspberry Pi 32 bits, Mac Intel, Android), il n'a pas de roue compatible
+   avec tous les systèmes : la mémoire reste en BM25.
+2. Dans l'onglet Réglages, groupe Recherche : **Recherche par le sens** = `libembedding` et
+   **Modèle d'embeddings** = `multilingual-e5-small` (défaut, multilingue, 384 dimensions). Le
+   modèle est téléchargé au premier usage.
+3. Redémarrer Hermes.
+
+`fastembed`, `sentence-transformers` et `ollama` restent possibles s'ils sont déjà dans
+l'environnement de Hermes (le tableau de bord ne propose que ceux qui y sont), mais le plugin ne
+les déclare pas : ils sont lourds, et un paquet installé à la main avec `pip` est effacé à la
+prochaine mise à jour de Hermes.
+
+Fonctionnement :
+
+- Chaque souvenir reçoit un vecteur **en arrière-plan**, dans le thread d'écriture, jamais pendant
+  un tour. Les souvenirs existants sont rattrapés par lots de 32. L'écran État du tableau de bord
+  affiche l'avancement.
+- La recherche devient **hybride** (mots + sens, fusion RRF) une fois **tous** les souvenirs
+  vectorisés. Avant, elle reste par mots.
+- **Changer de modèle** relance le calcul de tous les vecteurs, sans jamais mélanger les vecteurs de
+  deux modèles. Le modèle de chaque vecteur est enregistré avec lui (`emb_model`).
+- **Visibilité** : les filtres (conversation, utilisateur, groupe) s'appliquent aussi aux résultats
+  vectoriels. Cela demande whoosh-ng 8 ou plus.
+- **Rappel automatique** : en plus du seuil par mots (`prefetch_min_coverage`), un souvenir proche
+  par le sens passe si sa similarité atteint `prefetch_min_similarity`. La valeur 0 prend le seuil
+  conseillé pour le modèle, à affiner avec `scripts/bench.py --embedding-provider …`.
+- Dimension : le modèle doit produire autant de valeurs que l'index (384 par défaut). Sinon,
+  l'écran État le signale et la recherche reste par mots.
+
+Le module d'images (`images.py`) n'est pas branché sur le fournisseur dans cette version.
 
 ## Développement
 

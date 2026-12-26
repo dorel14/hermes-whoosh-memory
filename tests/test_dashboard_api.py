@@ -186,7 +186,8 @@ def test_settings_tab(client, monkeypatch):
     api = "/api/plugins/whoosh-memory/settings"
     data = client.get(api).json()
     ids = [s["id"] for s in data["sections"]]
-    assert ids == ["vision", "collections"]
+    assert ids == ["vision", "collections", "chat"]
+    assert data["values"]["recall_indicator"] is False
     assert data["values"]["vision_backend"] == "none" and data["secrets"] == {"vision_token": False}
     assert "vision_token" not in data["values"]
     ok = client.put(api, json={"values": {"vision_backend": "openai", "photos_batch_size": "50",
@@ -195,7 +196,16 @@ def test_settings_tab(client, monkeypatch):
     stored = json.loads((client.home / "whoosh-memory" / "config.json").read_text())
     assert stored["vision_backend"] == "openai" and stored["photos_batch_size"] == 50
     assert stored["vision_openai_json_mode"] is False
-    assert client.put(api, json={"values": {"index_sessions": False}}).status_code == 400
+    assert client.put(api, json={"values": {"index_sessions": False}}).status_code == 200
+    stored = json.loads((client.home / "whoosh-memory" / "config.json").read_text())
+    assert stored["index_sessions"] is False  # tous les réglages s'enregistrent depuis la page
+    assert client.put(api, json={"values": {"inconnu": 1}}).status_code == 400
+    grouped = client.get(api, params={"view": "all"}).json()
+    areas = {s["id"]: s["area"] for s in grouped["sections"]}
+    assert areas["recall"] == "settings" and areas["vision-mcp"] == "vision"
+    recall = next(s for s in grouped["sections"] if s["id"] == "recall")
+    assert "recall_indicator" in [f["key"] for f in recall["fields"]]
+    assert grouped["values"]["index_sessions"] is False
     assert client.put(api, json={"values": {"vision_backend": "autre"}}).status_code == 400
     assert client.put(api, json={"values": {"photos_batch_size": 0}}).status_code == 400
     assert client.put(api, json={"values": {"vision_token": "x"}}).status_code == 400
@@ -457,6 +467,7 @@ def test_vision_mcp_tools_lists_server_tools(client, monkeypatch):
                                             "vision_backend": "openai"}}).json()
     assert [t["name"] for t in out["tools"]] == ["caption_image"]
     assert seen["vision_backend"] == "mcp" and seen["vision_mcp_server"] == "vision"
+    assert out["backend"] == "none"  # réglage enregistré, pas la valeur forcée
     down = client.post(api, json={"values": {"vision_mcp_server": "down"}}).json()
     assert down["tools"] == [] and "connexion refusée" in down["error"]
 
@@ -465,3 +476,48 @@ def test_status_shows_versions(client):
     versions = client.get("/api/plugins/whoosh-memory/status").json()["versions"]
     assert versions["plugin"] and versions["installed"] == versions["plugin"]
     assert versions["restart_needed"] is False and versions["whoosh_ng"]
+
+
+def test_memory_explorer_export_import_forget(client):
+    api = "/api/plugins/whoosh-memory"
+    client.module._engine()
+    tools = __import__("importlib").import_module(client.module._PKG + ".tools")
+    index = str(client.home / "whoosh-memory" / "index")
+    tools.whoosh_add(index, id="explicit:a", path="explicit:a", title="Note", type="explicit",
+                     content="Le NAS est un Synology.", meta={"created_at": 1700000000})
+    tools.whoosh_add(index, id="turn:s:1", path="session:s", title="cli", type="session_turn",
+                     content="On parle du NAS.", meta={"session_id": "s", "created_at": 1700000100})
+    page = client.get(f"{api}/memory/docs?q=nas").json()
+    assert page["total"] == 2 and page["docs"][0]["id"] == "turn:s:1"
+    assert client.post(f"{api}/memory/pin", json={"id": "explicit:a"}).json()["pinned"]
+    pinned = client.get(f"{api}/memory/docs?type=explicit").json()["docs"][0]
+    assert pinned["pinned"]
+    exported = client.get(f"{api}/memory/export").json()
+    assert exported["filename"].endswith(".jsonl") and exported["lines"] == 4
+    out = client.post(f"{api}/memory/forget", json={"id": "turn:s:1"}).json()
+    assert out["removed"] == 1
+    assert client.get(f"{api}/memory/docs").json()["total"] == 1
+    counts = client.post(f"{api}/memory/import", json={"content": exported["content"]}).json()
+    assert counts["docs"] == 2 and counts["feedback"] == 1
+    assert client.get(f"{api}/memory/docs").json()["total"] == 2
+    bad = client.post(f"{api}/memory/import", json={"content": '{"format": "x"}'})
+    assert bad.status_code == 400
+
+
+def test_entity_graph_route(client):
+    import importlib
+
+    api = "/api/plugins/whoosh-memory"
+    assert client.get(f"{api}/memory/graph").json()["enabled"] is False
+    data = client.home / "whoosh-memory"
+    data.mkdir(exist_ok=True)
+    (data / "config.json").write_text(json.dumps({"entities_extraction": True}))
+    ents = importlib.import_module(client.module._PKG + ".entities")
+    store = ents.EntityStore(data / "facts.db")
+    store.record([{"name": "Lina", "type": "person", "aliases": []},
+                  {"name": "whoosh-ng", "type": "project", "aliases": []}],
+                 [{"source": "Lina", "relation": "travaille sur", "target": "whoosh-ng"}],
+                 sources=["t1"], meta={"author_id": "1"})
+    got = client.get(f"{api}/memory/graph").json()
+    assert got["enabled"] and len(got["nodes"]) == 2 and got["edges"][0]["relation"] == \
+        "travaille sur"

@@ -12,6 +12,10 @@ provides_tools:
   - whoosh_search
   - whoosh_feedback
   - whoosh_recall
+  - whoosh_facts
+  - whoosh_entities
+  - whoosh_reflect
+  - whoosh_media_keep
   - whoosh_open
   - whoosh_add
   - whoosh_forget

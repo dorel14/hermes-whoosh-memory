@@ -140,3 +140,28 @@ def test_memory_entries_are_global(make):
     assert hit["platform"] == "cli"
     doc = _call(cli, "whoosh_open", id=hit["doc_id"])
     assert doc["meta"]["scope"] == "global"
+
+
+def test_author_by_hermes_hash_and_no_raw_id_shown(make, plugin):
+    import hashlib
+
+    def h(i):
+        return "user_" + hashlib.sha256(i.encode()).hexdigest()[:12]
+
+    david = make(session="d", **DM_DAVID)
+    david.sync_turn("le vélo électrique est au garage", "ok")
+    david.on_session_end([])
+    paul = make(session="p", **{k: v for k, v in DM_PAUL.items() if k != "user_name"})
+    paul.sync_turn("mon vélo de course est chez le réparateur", "ok")
+    paul.on_session_end([])
+    # Avec privacy.redact_pii, le modèle ne voit que user_<empreinte> : elle doit filtrer.
+    mine = _call(david, "whoosh_search", query="vélo", author=h("42"))["results"]
+    assert [r["author"] for r in mine] == ["David"]
+    # L'empreinte d'un autre utilisateur ne passe pas la règle de visibilité.
+    assert _call(david, "whoosh_search", query="vélo", author=h("77"))["results"] == []
+    assert _call(david, "whoosh_search", query="vélo", author="user_000000000000")["results"] == []
+    cli = make(session="c", platform="cli")  # admin local : voit tout
+    got = _call(cli, "whoosh_search", query="vélo", author=h("77"))["results"]
+    assert len(got) == 1
+    assert got[0]["author"] == h("77")  # sans nom : l'empreinte, jamais « 77 »
+    assert "77" not in json.dumps(got[0]["author"])

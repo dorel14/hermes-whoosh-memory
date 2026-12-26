@@ -7,7 +7,7 @@ Champs (tous ``stored``) :
 Le champ ``embedding`` utilise le VRAI champ vectoriel de whoosh-ng,
 ``whoosh_modern.fields.VECTOR`` (sous-classe de ``STORED`` dont le
 ``column_type`` est ``VectorColumn``). C'est lui qui rend l'index exploitable
-par ``VectorSearcher`` et ``HybridSearcher`` en mode colonne native.
+par ``VectorSearcher`` (colonne native) ; la fusion hybride est faite par le plugin.
 
 À noter : le ``whoosh.fields`` legacy (2.x) N'EXPORTE PAS ``VECTOR`` — le
 schéma 2.x classique ``VectorField(dimensions=...)`` de ``whoosh.vector``
@@ -71,7 +71,7 @@ def get_schema(dimension: int = DEFAULT_EMBEDDING_DIM) -> object | None:
             correspondre à celle du provider d'embeddings configuré).
 
     Le champ ``embedding`` est un ``VECTOR`` natif (recherche vectorielle
-    via ``VectorSearcher``/``HybridSearcher`` en mode colonne native) si
+    via ``VectorSearcher`` en mode colonne native, fusion faite par le plugin) si
     whoosh-ng moderne est installé, sinon un simple ``STORED`` (BM25 pur).
 
     Retourne None si whoosh n'est pas installé ; l'appelant doit gérer

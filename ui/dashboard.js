@@ -60,9 +60,7 @@
     pollActive: 1500,
     pollIdle: 10000,
     liveText: "Mise à jour toutes les 1,5 s pendant un travail.",
-    settingsWhere: "la section « Réglages » de cet onglet",
-    inlineSettings: true,
-    openSettings: null
+    settingsWhere: "l’onglet « Réglages » de la page Whoosh Memory"
   });
 
   window.__HERMES_PLUGINS__.register("whoosh-memory", ui.Page);

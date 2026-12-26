@@ -1,8 +1,12 @@
 """Vérification des dépendances du plugin dans l'environnement Python de Hermes.
 
-Hermes installe ``whoosh-ng`` (déclaré dans ``pyproject.toml``) dans son environnement partagé
-quand le plugin est **activé** (``plugins.enabled``) et que l'utilisateur accepte les
-dépendances. Si le plugin n'y figure pas, ou si l'installation a été refusée ou a échoué, le
+Hermes (PM) installe les dépendances déclarées dans ``pyproject.toml`` (whoosh-ng et ses
+extras vector et libembedding, Pillow) dans son environnement partagé quand le plugin est
+**activé** (``plugins.enabled``) et que l'utilisateur accepte les dépendances, puis les garde à
+chaque ``hermes update``. Rien ne doit être installé à la main avec pip : une mise à jour de
+Hermes reconstruit l'environnement sans ce qui n'est pas déclaré.
+
+Si le plugin n'y figure pas, ou si l'installation a été refusée ou a échoué, le
 module ``whoosh`` manque : la mémoire passe en BM25 simple (repli intégré) et l'index des skills,
 les collections et la veille ne fonctionnent pas. Ce module le détecte et dit quoi faire.
 """
@@ -15,7 +19,7 @@ from typing import Any, Optional
 __all__ = ["dependency_status", "missing_message", "is_missing_whoosh"]
 
 PLUGIN_ID = "whoosh-memory"
-REQUIREMENT = "whoosh-ng>=7.1.0,<8"
+REQUIREMENT = "whoosh-ng[vector]>=8.0.1,<9"
 
 
 def _version(dist: str) -> Optional[str]:
@@ -89,9 +93,12 @@ def missing_message(enabled: Optional[bool] = None, lang: str = "en") -> str:
                 "l'installation des dépendances, puis redémarrez Hermes."
             )
         return text + (
-            f"Réinstallez les dépendances du plugin ({REQUIREMENT}) : « hermes plugins disable "
-            f"{PLUGIN_ID} » puis « hermes plugins enable {PLUGIN_ID} », en acceptant les "
-            "dépendances, puis redémarrez Hermes."
+            f"Les dépendances du plugin ({REQUIREMENT}) n'ont pas été installées : « hermes pm "
+            "status » dit pourquoi (conflit avec une version figée de Hermes, refus). Lancez « "
+            f"hermes plugins disable {PLUGIN_ID} » puis « hermes plugins enable {PLUGIN_ID} » en "
+            "acceptant les dépendances, ou « hermes pm repair » si l'environnement est abîmé, "
+            "puis redémarrez Hermes. N'installez rien avec pip : une mise à jour de Hermes "
+            "l'effacerait."
         )
     text = (
         f"whoosh-ng is not installed in Hermes' Python environment ({py}). Memory runs as plain "
@@ -104,9 +111,11 @@ def missing_message(enabled: Optional[bool] = None, lang: str = "en") -> str:
             "the dependencies, then restart Hermes."
         )
     return text + (
-        f"Reinstall the plugin's dependencies ({REQUIREMENT}): \"hermes plugins disable "
-        f"{PLUGIN_ID}\" then \"hermes plugins enable {PLUGIN_ID}\", accepting the "
-        "dependencies, then restart Hermes."
+        f"The plugin's dependencies ({REQUIREMENT}) were not installed: \"hermes pm status\" "
+        "says why (a conflict with a version Hermes pins, a refusal). Run \"hermes plugins "
+        f"disable {PLUGIN_ID}\" then \"hermes plugins enable {PLUGIN_ID}\", accepting the "
+        "dependencies, or \"hermes pm repair\" if the environment is damaged, then restart "
+        "Hermes. Do not install anything with pip: a Hermes update would remove it."
     )
 
 

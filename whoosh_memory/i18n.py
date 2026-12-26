@@ -103,7 +103,237 @@ EN: dict[str, str] = {
     # -- réglages : sections ---------------------------------------------------------------
     "Modèle de vision (photos)": "Vision model (photos)",
     "Collections": "Collections",
-    # -- réglages de la mémoire (Configuration › Mémoire) --------------------------------------
+    "Indexer les conversations": "Index conversations",
+    "Synchroniser MEMORY.md et USER.md": "Sync MEMORY.md and USER.md",
+    "Archiver les entrées retirées": "Archive removed entries",
+    "Poids des archives au rappel": "Weight of archives in the recall",
+    "Souvenirs injectés au plus": "Memories injected, at most",
+    "Taille max du rappel (caractères)": "Recall size limit (characters)",
+    "Profil d'outils": "Tool profile",
+    "Outils de diagnostic": "Diagnostic tools",
+    "Intégration codemode": "Codemode integration",
+    "Indexer les skills": "Index skills",
+    "Taille max d'un fichier de skill (Ko)": "Skill file size limit (KB)",
+    "Portée du rappel": "Recall scope",
+    "Utilisateurs admin": "Admin users",
+    "Rappel automatique": "Automatic recall",
+    "Ce qui est injecté avant chaque tour.": "What is injected before each turn.",
+    "Recherche": "Search",
+    "Mots, sens, synonymes et classement.": "Words, meaning, synonyms and ranking.",
+    "Faits et entités": "Facts and entities",
+    "Extraction en fin de conversation par le modèle auxiliaire de Hermes.": "Extracted at the "
+    "end of a conversation by Hermes' auxiliary model.",
+    "Contenu indexé": "Indexed content",
+    "Ce qui entre dans la mémoire.": "What goes into memory.",
+    "Limites et options des collections.": "Collection limits and options.",
+    "Confidentialité et accès": "Privacy and access",
+    "Qui voit quoi.": "Who sees what.",
+    "Outils et intégrations": "Tools and integrations",
+    "Ce que l'agent reçoit.": "What the agent gets.",
+    "Fournisseur": "Provider",
+    "Photos et vidéos": "Photos and videos",
+    "Résumé court de chaque document des collections": "Short summary of each collection document",
+    "Le modèle auxiliaire de Hermes résume chaque document en une phrase (tâche "
+    "whoosh_memory_summaries), en arrière-plan après chaque indexation. Le rappel montre ce "
+    "résumé au lieu d'un extrait, et la recherche l'ajoute aux résultats. Un appel au modèle par "
+    "document nouveau ou modifié ; les photos sont ignorées.":
+        "Hermes' auxiliary model summarizes each document in one sentence (task "
+        "whoosh_memory_summaries), in the background after each indexing. The recall shows this "
+        "summary instead of an excerpt, and search adds it to the results. One model call per "
+        "new or changed document; photos are skipped.",
+    "Résumés par passage": "Summaries per run",
+    "Nombre maximal de documents résumés à chaque passage ; le reste suit aux passages suivants.":
+        "Maximum number of documents summarized per run; the rest follow in later runs.",
+    "Modèle de reclassement": "Reranking model",
+    "Vide : aucun. Sinon un cross-encoder local de libembedding-ng (conseillé : "
+    "onnx-community/gte-multilingual-reranker-base) relit les premiers résultats avec la "
+    "question et les remet dans l'ordre. Plus précis, mais plus lent sur CPU "
+    "(voir BENCHMARKS.md) : appliqué "
+    "aux outils de recherche et à la synthèse, au rappel automatique seulement si « Reclasser "
+    "aussi le rappel » est coché.":
+        "Empty: none. Otherwise a local libembedding-ng cross-encoder (recommended: "
+        "onnx-community/gte-multilingual-reranker-base) rereads the top results with the question "
+        "and reorders them. More precise but slower on CPU (see BENCHMARKS.md): applied to the "
+        "search tools and synthesis, to the automatic recall only if \"Rerank the automatic "
+        "recall too\" is checked.",
+    "Candidats à reclasser": "Candidates to rerank",
+    "Nombre de premiers résultats relus par le modèle de reclassement.":
+        "Number of top results reread by the reranking model.",
+    "Reclasser aussi le rappel automatique": "Rerank the automatic recall too",
+    "Applique le reclassement au rappel avant chaque message (ajoute sa latence à chaque tour).":
+        "Applies reranking to the recall before each message (adds its latency to every turn).",
+    "Réécrire les messages longs pour le rappel": "Rewrite long messages for the recall",
+    "Pour un message long (collage, consigne détaillée), le modèle auxiliaire de Hermes en tire "
+    "une courte question de recherche avant le rappel (tâche memory_query_rewrite, la même pour "
+    "tous les fournisseurs de mémoire). Un appel au modèle par message long ; en cas d'échec, le "
+    "message est cherché tel quel.":
+        "For a long message (a paste, detailed instructions), Hermes' auxiliary model turns it "
+        "into a short search question before the recall (task memory_query_rewrite, shared by "
+        "all memory providers). One model call per long message; on failure, the message is "
+        "searched as is.",
+    "Longueur à partir de laquelle réécrire (caractères)":
+        "Length from which to rewrite (characters)",
+    "Les messages plus courts sont cherchés tels quels.": "Shorter messages are searched as is.",
+    "Consolider dès N faits nouveaux": "Consolidate after N new facts",
+    "La consolidation des faits passe une fois par jour ; elle passe aussi plus tôt quand au "
+    "moins ce nombre de faits a été ajouté ou modifié depuis la dernière (au plus une fois par "
+    "heure). 0 = seulement une fois par jour.":
+        "Fact consolidation runs once a day; it also runs earlier when at least this many facts "
+        "were added or changed since the last run (at most once an hour). 0 = once a day only.",
+    "Mémoire visuelle (médias reçus)": "Visual memory (received media)",
+    "Photos, GIF et vidéos qu'un utilisateur envoie à l'agent. Hermes les efface de son cache au "
+    "bout de 24 h. auto : chaque média reçu est copié, décrit par le modèle de vision et gardé "
+    "comme souvenir de la conversation (visible seulement là où il a été reçu) ; tool : l'agent "
+    "décide avec whoosh_media_keep ; off : rien n'est gardé.":
+        "Photos, GIFs and videos a user sends the agent. Hermes deletes them from its cache "
+        "after 24 h. auto: each received media is copied, described by the vision model and kept "
+        "as a memory of the conversation (visible only where it was received); tool: the agent "
+        "decides with whoosh_media_keep; off: nothing is kept.",
+    "Outil MCP pour décrire les vidéos et GIF reçus":
+        "MCP tool to describe received videos and GIFs",
+    "Outil du serveur MCP de vision qui accepte une vidéo (ex. analyze_animation_json). Vide : les "
+    "vidéos reçues sont gardées sans description.":
+        "Tool of the MCP vision server that accepts a video (e.g. analyze_animation_json). Empty: "
+        "received videos are kept without a description.",
+    "Retenir les actions de l'agent": "Remember the agent's actions",
+    "À chaque tour, les outils appelés par l'agent (sauf ceux de la mémoire) et leur résultat, "
+    "réussite ou échec avec l'erreur, sont résumés en un souvenir. Un échec peut ressortir au "
+    "rappel automatique (« cette commande a déjà échoué ») ; le reste se cherche à la demande.":
+        "At each turn, the tools the agent called (except the memory ones) and their result, "
+        "success or failure with the error, are summarized as a memory. A failure can come up "
+        "in the automatic recall (\"this command already failed\"); the rest is searchable on "
+        "demand.",
+    "Profil de l'utilisateur dans le rappel": "User profile in the recall",
+    "En conversation privée, met en tête du rappel ce que les faits disent de la personne qui "
+    "écrit (contraintes, préférences, objectifs), ou le résumé « user » écrit par la "
+    "consolidation. Jamais dans un groupe. Demande les faits tirés des conversations ; sans appel "
+    "au modèle.":
+        "In private chats, puts at the top of the recall what the facts say about the person "
+        "writing (constraints, preferences, goals), or the \"user\" summary written by the "
+        "consolidation. Never in a group. Requires facts learned from conversations; no model "
+        "call.",
+    "Taille du profil (caractères)": "Profile size (characters)",
+    "Budget du profil de l'utilisateur dans le rappel.":
+        "Budget of the user profile in the recall.",
+    "Outil de synthèse (whoosh_reflect)": "Synthesis tool (whoosh_reflect)",
+    "Donne à l'agent un outil qui répond à une question en combinant plusieurs souvenirs (ce qui "
+    "a changé, ce qui a été décidé, une chronologie), avec les souvenirs utilisés et ce qui "
+    "manque. Chaque usage fait un appel au modèle auxiliaire de Hermes (tâche "
+    "whoosh_memory_reflect).":
+        "Gives the agent a tool that answers a question by combining several memories (what "
+        "changed, what was decided, a timeline), with the memories used and what is missing. "
+        "Each use makes one call to Hermes' auxiliary model (task whoosh_memory_reflect).",
+    "Bonus des souvenirs récents": "Bonus for recent memories",
+    "Un souvenir tout récent gagne jusqu'à ce pourcentage (0.2 = +20 %) ; le bonus diminue de "
+    "moitié tous les « Demi-vie » jours. 0 = aucun. Un fait confirmé dans plus de deux "
+    "conversations gagne aussi un peu (jusqu'à +20 %).":
+        "A brand-new memory gains up to this share (0.2 = +20%); the bonus halves every "
+        "\"half-life\" days. 0 = none. A fact confirmed in more than two conversations also "
+        "gains a little (up to +20%).",
+    "Demi-vie du bonus de récence (jours)": "Recency bonus half-life (days)",
+    "Au bout de ce nombre de jours, le bonus de récence est divisé par deux.":
+        "After this many days, the recency bonus is halved.",
+    "Retenir le travail des sous-agents": "Remember sub-agent work",
+    "Quand l'agent confie une tâche à un sous-agent, la tâche et le résultat deviennent un "
+    "souvenir de la conversation.":
+        "When the agent hands a task to a sub-agent, the task and its result become a memory of "
+        "the conversation.",
+    "Aider le résumé de compression": "Help the compression summary",
+    "Quand Hermes compresse une longue conversation, le plugin lui donne les faits et notes déjà "
+    "connus qui la concernent, pour que le résumé les garde. Sans appel au modèle.":
+        "When Hermes compresses a long conversation, the plugin gives it the facts and notes "
+        "already known about it, so the summary keeps them. No model call.",
+    "Journal des accès": "Access log",
+    "Note chaque lecture de la mémoire (outils de recherche, rappel automatique) et chaque accès "
+    "d'un autre agent à une collection partagée : date, agent, utilisateur, requête (secrets "
+    "masqués), nombre de résultats. Visible dans le tableau de bord ; fichier limité à 2 Mo.":
+        "Records every read of the memory (search tools, automatic recall) and every access by "
+        "another agent to a shared collection: date, agent, user, query (secrets masked), number "
+        "of results. Shown in the dashboard; file capped at 2 MB.",
+    "collection partagée par un autre agent : lecture seule":
+        "collection shared by another agent: read-only",
+    "Entités et relations": "Entities and relations",
+    "Avec les faits, le même appel au modèle relève les personnes, projets, lieux et outils "
+    "nommés et leurs liens (« Lina travaille sur whoosh-ng »), avec leurs tours sources. Chaque "
+    "entité devient un souvenir cherchable ; l'agent les consulte avec whoosh_entities. Demande "
+    "les faits tirés des conversations.":
+        "Along with facts, the same model call picks out the people, projects, places and tools "
+        "named and how they relate (\"Lina works on whoosh-ng\"), with their source turns. Each "
+        "entity becomes a searchable memory; the agent reads them with whoosh_entities. Requires "
+        "facts learned from conversations.",
+    "Consolidation des faits par le modèle": "Fact consolidation by the model",
+    "Une fois par jour au démarrage, le modèle auxiliaire relit les faits de chaque sujet : il "
+    "fusionne les doublons, remplace les valeurs périmées, signale les contradictions (« à "
+    "revoir », sans trancher) et écrit un résumé du sujet. Rien n'est effacé. Sans ce réglage, "
+    "seuls les doublons évidents sont fusionnés, sans modèle. Au plus 10 appels par passage.":
+        "Once a day at start, the auxiliary model rereads each subject's facts: it merges "
+        "duplicates, replaces outdated values, flags contradictions (\"to review\", without "
+        "deciding) and writes a summary of the subject. Nothing is erased. Without this "
+        "setting, only obvious duplicates are merged, without a model. At most 10 calls per run.",
+    "Durée de conservation des conversations (jours)": "Conversation retention (days)",
+    "Au démarrage, les tours de conversation plus anciens sont supprimés de la mémoire, sauf les "
+    "souvenirs épinglés. Les faits, notes et entrées de MEMORY.md restent. 0 : tout garder.":
+        "At start, older conversation turns are removed from memory, except pinned memories. "
+        "Facts, notes and MEMORY.md entries stay. 0: keep everything.",
+    "Faits tirés des conversations": "Facts from conversations",
+    "En fin de conversation, le modèle auxiliaire de Hermes (tâche whoosh_memory_facts) en "
+    "extrait les faits durables : préférences, décisions, engagements. Chacun garde ses sources "
+    "et ses dates ; une nouvelle valeur remplace l'ancienne sans l'effacer (historique avec "
+    "whoosh_facts). Un appel au modèle par conversation.": "At the end of a conversation, "
+    "Hermes' auxiliary model (task whoosh_memory_facts) extracts its durable facts: preferences, "
+    "decisions, commitments. Each keeps its sources and dates; a new value replaces the old one "
+    "without erasing it (history with whoosh_facts). One model call per conversation.",
+    "Formes anglaises des mots": "English word forms",
+    "auto : quand Hermes est en anglais, une recherche trouve aussi le pluriel et les "
+    "conjugaisons d'un mot (refund → refunds, refunded) ; on / off : toujours / jamais. Mesuré : "
+    "nettement mieux en anglais, un peu moins bien en français.": "auto: when Hermes is in "
+    "English, a search also finds a word's plural and conjugations (refund → refunds, "
+    "refunded); on / off: always / never. Measured: clearly better in English, slightly worse "
+    "in French.",
+    "whoosh-ng 8 ou plus est requis pour les vecteurs":
+        "whoosh-ng 8 or later is required for vectors",
+    "aucun fournisseur d'embeddings disponible (paquet manquant ou modèle introuvable)":
+        "no embedding provider available (missing package or model not found)",
+    "le modèle n'a renvoyé aucun vecteur": "the model returned no vector",
+    "index sans champ vectoriel (whoosh_modern absent)":
+        "index without a vector field (whoosh_modern missing)",
+    "Recherche par le sens (embeddings)": "Search by meaning (embeddings)",
+    "none : recherche par mots seulement. Sinon, chaque souvenir reçoit un vecteur calculé en "
+    "arrière-plan par un modèle local, et la recherche combine mots et sens (hybride) une fois "
+    "tous les souvenirs vectorisés. libembedding : léger, conseillé sur ARM et petites machines ; "
+    "fastembed : ONNX ; sentence-transformers : PyTorch ; ollama : serveur Ollama. Le paquet du "
+    "fournisseur doit être installé dans l'environnement de Hermes ; le modèle est téléchargé au "
+    "premier usage.": "none: search by words only. Otherwise each memory gets a vector computed "
+    "in the background by a local model, and search combines words and meaning (hybrid) once "
+    "every memory has its vector. libembedding: light, recommended on ARM and small machines; "
+    "fastembed: ONNX; sentence-transformers: PyTorch; ollama: Ollama server. The provider's "
+    "package must be installed in Hermes' environment; the model is downloaded on first use.",
+    "Modèle d'embeddings": "Embedding model",
+    "Nom du modèle chez le fournisseur. Défaut multilingue (multilingual-e5-small, 384 "
+    "dimensions). Changer de modèle relance le calcul de tous les vecteurs ; la recherche reste "
+    "par mots pendant ce temps.": "Model name at the provider. Multilingual default "
+    "(multilingual-e5-small, 384 dimensions). Changing the model recomputes every vector; search "
+    "stays word-based meanwhile.",
+    "Seuil de similarité du rappel automatique": "Automatic recall similarity threshold",
+    "En recherche hybride, un souvenir sans assez de mots en commun avec la question est quand "
+    "même injecté si la similarité de son vecteur atteint ce seuil (0 à 1). 0 : valeur conseillée "
+    "pour le modèle (E5 : 0,84 ; BGE : 0,62).": "In hybrid search, a memory without enough words "
+    "in common with the question is still injected when its vector similarity reaches this "
+    "threshold (0 to 1). 0: recommended value for the model (E5: 0.84; BGE: 0.62).",
+    "Seuil de pertinence du rappel automatique": "Automatic recall relevance threshold",
+    "Part (0 à 1) des mots de la question, pondérés par leur rareté, qu'un souvenir doit "
+    "contenir pour être injecté avant le tour. Évite d'injecter des souvenirs sans rapport pour "
+    "un seul mot commun. 0 : aucun seuil. Les outils de recherche de l'agent ne sont pas "
+    "filtrés.": "Share (0 to 1) of the question's words, weighted by rarity, that a memory "
+    "must contain to be injected before the turn. Avoids injecting unrelated memories over a "
+    "single shared word. 0: no threshold. The agent's search tools are not filtered.",
+    "Affichage dans le chat": "Chat display",
+    "Indicateur de rappel": "Recall indicator",
+    "Taille max d'une vidéo (Mo)": "Max video size (MB)",
+    "Collections de vidéos : fichier envoyé tel quel au serveur MCP ; au-delà, la vidéo est "
+    "écartée (le serveur a sa propre limite).": "Video collections: the file is sent as is to "
+    "the MCP server; larger videos are skipped (the server has its own limit).",
+    # -- réglages de la mémoire (onglet Réglages de la page) ------------------------------------
     "Indexer chaque tour de conversation.": "Index every conversation turn.",
     "Au démarrage, indexer les entrées de MEMORY.md et USER.md absentes de l'index (écrites avant "
     "le plugin ou à la main).": "At startup, index the MEMORY.md and USER.md entries missing from "
@@ -150,8 +380,10 @@ EN: dict[str, str] = {
     "les agents délégués le puissent aussi.": "Agent contexts that manage collections (except "
     "deletion). Add subagent so delegated agents can too.",
     "Dossiers indexables (en plus de HERMES_HOME)": "Indexable folders (besides HERMES_HOME)",
-    "Dossiers indexables en plus de HERMES_HOME, séparés par , ": "Indexable folders besides "
-    "HERMES_HOME, separated by , ",
+    "Dossiers indexables en plus de HERMES_HOME. Choisis-les avec « Parcourir… ».": "Indexable "
+    "folders besides HERMES_HOME. Pick them with “Browse…”.",
+    "Modèles listés par le serveur (GET /models).": "Models listed by the server (GET /models).",
+    "Plateformes admin": "Admin platforms",
     "Nombre maximal de fichiers par collection": "Maximum number of files per collection",
     "Taille maximale d'un fichier (Mo)": "Maximum file size (MB)",
     "Images décrites au plus par passage": "Images described per run, at most",
@@ -159,10 +391,9 @@ EN: dict[str, str] = {
     "described per run, at most.",
     "Langue des descriptions": "Description language",
     "Langue dans laquelle le modèle de vision remplit les champs des photos. auto : celle de "
-    "Hermes (français ou anglais) ; sinon un nom de langue, ex. German. Ne change pas les "
-    "descriptions déjà en cache.": "Language in which the vision model fills the photo fields. "
-    "auto: Hermes' language (French or English); otherwise a language name, e.g. German. "
-    "Descriptions already cached are not changed.",
+    "Hermes (français ou anglais) ; sinon une langue. Ne change pas les descriptions déjà en "
+    "cache.": "Language in which the vision model fills the photo fields. auto: Hermes' language "
+    "(French or English); otherwise a language. Descriptions already cached are not changed.",
     # -- réglages du modèle de vision ---------------------------------------------------------
     "Modèle de vision": "Vision model",
     "Modèle qui décrit les photos des collections. Hermes : le modèle vision configuré dans "
@@ -375,8 +606,7 @@ EN: dict[str, str] = {
     "redémarrer Hermes": "restart Hermes",
     "values et secrets sont des objets, clear_secrets une liste": "values and secrets are "
     "objects, clear_secrets is a list",
-    "réglage(s) inconnu(s) ou hors de l'onglet : {0}": "unknown setting(s) or not on this page: "
-    "{0}",
+    "réglage(s) inconnu(s) : {0}": "unknown setting(s): {0}",
     "{0} est un secret : le passer dans secrets": "{0} is a secret: pass it in secrets",
     "{0} n'est pas un secret": "{0} is not a secret",
     "{0} : hors des bornes [{1}, {2}]": "{0}: out of bounds [{1}, {2}]",

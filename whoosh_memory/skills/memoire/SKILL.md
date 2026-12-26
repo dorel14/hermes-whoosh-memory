@@ -7,7 +7,7 @@ license: MIT
 metadata:
   hermes:
     tags: [Memory, Search, Recall]
-    related_skills: [whoosh-memory:collections, whoosh-memory:veille, whoosh-memory:diagnostic]
+    related_skills: [whoosh-memory:faits, whoosh-memory:collections, whoosh-memory:veille, whoosh-memory:diagnostic]
 ---
 
 # Local memory (whoosh-memory)
@@ -38,7 +38,8 @@ Do not search for a general question that does not depend on the history.
 1. **Search**: `whoosh_search(query="precise words of the topic", limit=5)`.
    - Use words that would appear in the original text (proper nouns, technical terms), not a whole
      question. Search in the language the conversation was held in.
-   - Filters: `platform="telegram"`, `author="david"` (ID or name), `since="2026-11-01"`,
+   - Filters: `platform="telegram"`, `author="david"` (name, ID, or the `user_<hash>` form
+     Hermes shows you when IDs are hidden), `since="2026-11-01"`,
      `until="2026-11-30"`, `this_chat=true` (this conversation only).
    - Synonyms are searched for you (dictionaries of the plugin, the profile and the collection):
      `expanded_terms` lists the words added. Do not rephrase with synonyms yourself, unless
@@ -50,11 +51,36 @@ Do not search for a general question that does not depend on the history.
 3. **Answer** citing what you found (date, conversation); keep what comes from memory apart from what
    you infer.
 
+## User profile
+
+In a private chat, the recalled block can start with "User profile (from earlier conversations…)":
+what the facts say about the person writing (constraints, preferences, goals). Use it to adapt your
+answer silently; do not recite it. It can be outdated: what the user says now wins, and a fact that
+changed is updated at the end of the conversation. It never appears in a group.
+
+## Facts, entities, synthesis
+
+The recalled block may contain facts ("Fait · …"), summaries ("Résumé · …") and entities
+("Entité · …") extracted from earlier conversations. To see the current value of something and its
+history, who or what is related, or to answer from several memories at once (`whoosh_reflect`),
+follow the skill `whoosh-memory:faits`.
+
+## Ranking and trust
+
+- Recent memories, facts confirmed in several conversations and pinned memories rank a little
+  higher.
+- `whoosh_feedback(id="...", verdict="helpful" | "unhelpful" | "outdated")` after using a memory:
+  the ranking learns from it. Use `outdated` for a memory that is no longer true.
+- `verdict="pin"` keeps a memory the user calls important at the top; `unpin` undoes it.
+
 ## Remember
 
 - `whoosh_add(title="Photo server decision", content="...")` for durable information the user asks
   you to keep or that will be useful later (decision, setting, approved procedure).
 - Write a self-contained note: who, what, when, why, understandable without the conversation.
+- Information that stops being true at a known time (a temporary code, roadworks until Friday, a
+  trip next week): add `expires="2027-03-01"` or a duration (`"30d"`, `"12h"`, `"2w"`). After that
+  date the note is no longer recalled, then deleted.
 - Stable preferences and personal facts rather belong in `MEMORY.md` / `USER.md` (Hermes' memory
   tool): they are indexed automatically.
 - For a body of content (documents, summaries on a topic), use a collection
@@ -64,7 +90,20 @@ Do not search for a general question that does not depend on the history.
 
 `whoosh_forget(id="...")` deletes a document; `whoosh_forget(path="...")` all documents of a path.
 Do it when the user asks you to forget something, after finding the id with `whoosh_search`, and
-confirm what was deleted.
+confirm what was deleted. Facts, entities and relations that came only from the forgotten turns are
+removed with them.
+
+## What the plugin does on its own
+
+- When Hermes compresses a long conversation, the plugin hands the summary the durable memories
+  that concern it.
+- The task and result of a sub-agent you delegated to become a memory (title "Sous-agent — …"):
+  search it rather than redoing the work.
+- The tools you call and their outcome are summarized at each turn ("Actions — …", or "Échec
+  d'outil — …" when a call failed). A past failure can come up in the recalled block: do not
+  repeat a command that already failed the same way; try what worked, or explain the problem.
+  To find what was done before ("which command did we use for the backup?"), search for it with
+  `whoosh_search`.
 
 ## Privacy (enforced by the plugin)
 

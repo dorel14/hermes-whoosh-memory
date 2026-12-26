@@ -105,8 +105,11 @@ def test_turn_is_indexed_then_recalled(provider):
     later = {"session_id": "s2"}  # une conversation suivante
     context = provider.prefetch("comment s'appelle mon serveur Proxmox ?", **later)
     assert "optiplex" in context
+    # Ligne d'indicateur masquée par défaut, rappel inchangé ; affichée sur demande.
+    assert provider.recall_status() is None
+    provider._config["recall_indicator"] = True
+    provider.prefetch("comment s'appelle mon serveur Proxmox ?", **later)
     assert provider.recall_status().count >= 1
-    # Ligne d'indicateur masquée sur demande, rappel inchangé.
     provider._config["recall_indicator"] = False
     assert "optiplex" in provider.prefetch("comment s'appelle mon serveur Proxmox ?", **later)
     assert provider.recall_status() is None
@@ -229,17 +232,35 @@ def test_builtin_memory_unreadable_file_archives_nothing(plugin, tmp_path):
     p.shutdown()
 
 
-def test_archives_weigh_less_in_recall(plugin):
+def test_archives_weigh_less_in_recall(provider):
     from types import SimpleNamespace
 
-    provider_mod = __import__(type(plugin.WhooshMemoryProvider()).__module__, fromlist=["_"])
     hits = [
-        SimpleNamespace(path="memory-archive:memory", score=1.0),
-        SimpleNamespace(path="memory:memory", score=0.8),
+        SimpleNamespace(doc_id="a", path="memory-archive:memory", score=1.0, meta={}),
+        SimpleNamespace(doc_id="b", path="memory:memory", score=0.8, meta={}),
     ]
-    ranked = provider_mod._weigh_archives(hits, 0.5)
+    ranked = provider._adjust(hits, 0.5)
     assert [h.path for h in ranked] == ["memory:memory", "memory-archive:memory"]
-    assert [h.path for h in provider_mod._weigh_archives(hits, 1.0)] == [h.path for h in hits]
+    assert provider._last_why["a"]["archive"] == 0.5
+    assert [h.path for h in provider._adjust(hits, 1.0)] == [h.path for h in hits]
+
+
+def test_recent_memories_get_a_small_bonus_and_a_reason(provider):
+    import time
+    from types import SimpleNamespace
+
+    now = time.time()
+    hits = [
+        SimpleNamespace(doc_id="old", path="x", score=1.0, meta={"created_at": now - 400 * 86400},
+                        coverage=1.0, vector_score=None, source="bm25"),
+        SimpleNamespace(doc_id="new", path="y", score=0.9, meta={"created_at": now - 3600},
+                        coverage=0.5, vector_score=0.86, source="hybrid"),
+    ]
+    assert [h.doc_id for h in provider._adjust(hits, 1.0)] == ["new", "old"]
+    why = provider._last_why["new"]
+    assert why["recency"] > 1.19 and why["coverage"] == 0.5 and why["similarity"] == 0.86
+    provider._config["recency_boost"] = 0
+    assert [h.doc_id for h in provider._adjust(hits, 1.0)] == ["old", "new"]
 
 
 def test_tools_round_trip(provider):
@@ -365,15 +386,14 @@ def test_register_survives_hermes_without_aux_tasks(plugin):
     assert len(ctx.providers) == 1
 
 
-def test_vision_and_collection_settings_live_in_the_dashboard_tab(provider):
-    memory_keys = {f["key"] for f in provider.get_config_schema()}
+def test_settings_live_only_in_the_dashboard_tab(provider):
+    # Un seul endroit : rien dans Configuration › Mémoire ni dans hermes memory setup.
+    assert provider.get_config_schema() == []
     tab = {s["id"]: {f["key"] for f in s["fields"]} for s in provider.tab_settings_schema()}
     assert {"vision_backend", "vision_token", "vision_mcp_url", "vision_openai_model",
             "photos_batch_size"} <= tab["vision"]
-    assert "collections_allowed_roots" in tab["collections"]
-    assert not any(k.startswith(("vision_", "photos_", "collections_", "veille_"))
-                   for k in memory_keys)
-    assert {"index_sessions", "prefetch_top_k", "tools_profile"} <= memory_keys
+    grouped = {f["key"] for g in provider.grouped_settings_schema() for f in g["fields"]}
+    assert {"index_sessions", "prefetch_top_k", "tools_profile", "recall_indicator"} <= grouped
 
 
 def test_secret_never_written_to_config_json(provider, tmp_path):
@@ -489,7 +509,7 @@ def test_veille_prefetch_is_opt_in(plugin, tmp_path):
     _call(p, "whoosh_collections", action="update", name="veille", settings={"prefetch": True})
     context = p.prefetch("quoi de neuf pour proxmox ?")
     assert "Recent research" in context and "Proxmox 9" in context
-    assert p.recall_status().count == 1
+    assert p._last_recall_count == 1
     p.shutdown()
 
 
@@ -613,8 +633,8 @@ def test_register_ships_the_bundled_skills(plugin, monkeypatch):
     module = sys.modules[plugin.WhooshMemoryProvider.__module__]
     monkeypatch.setattr(module.code_tools, "codemode_status", lambda *a, **k: {"enabled": True})
     plugin.register(Ctx())
-    assert set(seen) == {"memoire", "collections", "photos", "veille", "recherche-skills",
-                         "diagnostic", "code-mode"}
+    assert set(seen) == {"memoire", "faits", "recap", "collections", "photos", "veille",
+                         "recherche-skills", "diagnostic", "code-mode"}
     for name, (path, description) in seen.items():
         assert re.fullmatch(r"[a-zA-Z0-9_-]+", name) and description
         text = path.read_text(encoding="utf-8")
@@ -654,3 +674,32 @@ def test_other_agents_messages_are_not_recalled_as_the_users(provider):
     provider._config["prefetch_bot_turns"] = True
     recalled = provider.prefetch("skill de traduction japonaise", session_id="s9")
     assert "another agent (Kenji), not the user, said" in recalled
+
+
+def test_prefetch_skips_memories_sharing_a_single_common_word(provider):
+    """Seuil de pertinence : une question sans rapport qui partage un seul mot courant avec des
+    souvenirs (« sud ») n'injecte rien ; une question qui reprend le souvenir l'injecte."""
+    for i in range(30):
+        _call(provider, "whoosh_add", content=f"Le module {i} archive les fiches de la cour sud.")
+    _call(provider, "whoosh_add", content="La base de préproduction est réinitialisée le dimanche.")
+    later = {"session_id": "autre"}
+    off_topic = "quelle est la capitale d'un pays de l'hémisphère sud ?"
+    assert provider.prefetch(off_topic, **later) == ""
+    assert "préproduction" in provider.prefetch("réinitialisation de la base de préproduction",
+                                                **later)
+    # L'outil de recherche de l'agent n'est pas filtré.
+    assert _call(provider, "whoosh_search", query=off_topic)["results"]
+    provider._config["prefetch_min_coverage"] = 0
+    assert provider.prefetch(off_topic, **later)
+
+
+def test_every_setting_is_in_exactly_one_group(plugin):
+    p = plugin.WhooshMemoryProvider()
+    groups = p.grouped_settings_schema("fr")
+    keys = [f["key"] for g in groups for f in g["fields"]]
+    assert sorted(keys) == sorted(f["key"] for f in p._all_settings())
+    assert len(keys) == len(set(keys))
+    by_area = {g["area"] for g in groups}
+    assert by_area == {"settings", "vision"}
+    vision = [f["key"] for g in groups if g["area"] == "vision" for f in g["fields"]]
+    assert all(k.startswith(("vision_", "photos_")) for k in vision)

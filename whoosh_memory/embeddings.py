@@ -171,8 +171,9 @@ class FastEmbedProvider:
             from fastembed import TextEmbedding
         except ImportError as exc:
             raise ImportError(
-                "fastembed est requis pour le provider 'fastembed'. "
-                "Installez-le : pip install fastembed"
+                "fastembed n'est pas installé dans l'environnement de Hermes, qui n'installe "
+                "que les dépendances déclarées par le plugin : choisissez le fournisseur "
+                "« libembedding » (déclaré, installé avec le plugin)"
             ) from exc
         resolved = _resolve_model(model)
         kwargs: dict[str, Any] = {}
@@ -222,9 +223,9 @@ class SentenceTransformersProvider:
             import sentence_transformers  # noqa: F401  (presence check)
         except ImportError as exc:
             raise ImportError(
-                "sentence-transformers est requis pour le provider "
-                "'sentence-transformers'. Installez-le : "
-                "pip install sentence-transformers"
+                "sentence-transformers n'est pas installé dans l'environnement de Hermes, qui "
+                "n'installe que les dépendances déclarées par le plugin : choisissez le "
+                "fournisseur « libembedding » (déclaré, installé avec le plugin)"
             ) from exc
         from sentence_transformers import SentenceTransformer
 
@@ -311,6 +312,43 @@ class OllamaProvider:
 # --------------------------------------------------------------------------- #
 # Point d'entree : encodage + cache + degradé BM25 pur
 # --------------------------------------------------------------------------- #
+
+class LibEmbeddingAdapter:
+    """Provider libembedding-ng (CPU, ONNX, recommandé sur ARM), via
+    ``whoosh_modern.embeddings.LibEmbeddingProvider``."""
+
+    def __init__(self, model: str, dim: int | None = None, cache_dir: Path | None = None) -> None:
+        try:
+            from whoosh_modern.embeddings.libembedding_provider import LibEmbeddingProvider
+        except ImportError as exc:
+            raise ImportError(
+                "libembedding-ng manque : il s'installe avec le plugin là où il publie une roue "
+                "(Linux x86_64 / aarch64, Windows x64, macOS 14+ Apple Silicon). Sur ces "
+                "systèmes, réinstallez les dépendances du plugin : « hermes pm repair », puis "
+                "redémarrez Hermes"
+            ) from exc
+        kwargs: dict[str, Any] = {}
+        if cache_dir is not None:
+            kwargs["cache_dir"] = str(Path(cache_dir) / "models")
+        self._model = LibEmbeddingProvider(model_name=_resolve_model(model), **kwargs)
+        self._native_dim = int(getattr(self._model, "dimension", 0) or 0) or len(
+            self._model.embed("__whoosh_dim_probe__"))
+        self._dim = dim or self._native_dim
+
+    @property
+    def dimension(self) -> int:
+        return self._dim
+
+    @property
+    def native_dimension(self) -> int | None:
+        return self._native_dim
+
+    def embed(self, text: str) -> list[float]:
+        return [float(x) for x in self._model.embed(text)]
+
+    def embed_batch(self, texts: Sequence[str]) -> list[list[float]]:
+        return [[float(x) for x in v] for v in self._model.embed_batch(list(texts))]
+
 
 class Embeddings:
     """Encodage de textes avec cache disque et degradation gracieuse.
@@ -402,6 +440,8 @@ class Embeddings:
             candidates = [("sentence-transformers", self._make_sentence_transformers)]
         elif name == "ollama":
             candidates = [("ollama", self._make_ollama)]
+        elif name in ("libembedding", "libembedding-ng"):
+            candidates = [("libembedding", self._make_libembedding)]
         else:
             raise ValueError(
                 f"Provider d'embeddings inconnu: {self.config.provider!r}"
@@ -436,6 +476,11 @@ class Embeddings:
             self.config.model, dim=self.config.dim, normalize=self.config.normalize
         )
 
+    def _make_libembedding(self) -> "LibEmbeddingAdapter":
+        # Les modèles vont dans le cache de libembedding (partagé entre profils), pas dans le
+        # cache de vecteurs du plugin.
+        return LibEmbeddingAdapter(self.config.model, dim=self.config.dim)
+
     def _make_ollama(self) -> OllamaProvider:
         return OllamaProvider(
             self.config.model,
@@ -457,6 +502,54 @@ class Embeddings:
     @property
     def dim(self) -> int:
         return self.config.dim
+
+    @property
+    def native_dim(self) -> int | None:
+        """Dimension produite par le modèle (``None`` sans provider)."""
+        if self._provider is None:
+            return None
+        return getattr(self._provider, "native_dimension", None) or self._provider.dimension
+
+    @property
+    def key(self) -> str:
+        """Identité des vecteurs : ``provider:modèle:dimension``. Deux clés différentes ne
+        donnent jamais des vecteurs comparables."""
+        return f"{self._provider_name or 'none'}:{self.config.model}:{self.config.dim}"
+
+    def _prefix(self, kind: str) -> str:
+        # Les modèles E5 attendent « query: » / « passage: » devant le texte.
+        return f"{kind}: " if "e5" in self.config.model.lower() else ""
+
+    def embed_query(self, text: str) -> list[float] | None:
+        """Vecteur d'une requête (jamais mis en cache : une par tour)."""
+        if not text or not self.available:
+            return None
+        assert self._provider is not None
+        try:
+            vec = self._provider.embed(self._prefix("query") + text)
+        except Exception as exc:
+            logger.warning("Echec d'encodage de la requête : %s", exc)
+            return None
+        vec = to_dim(vec, self.config.dim)
+        return l2_normalize(vec) if self.config.normalize else list(vec)
+
+    def embed_passages(self, texts: Sequence[str]) -> list[list[float] | None]:
+        """Vecteurs de documents. Sans le cache JSON : le vecteur est rangé dans l'index, et
+        réécrire tout le cache à chaque lot coûterait de plus en plus cher."""
+        if not self.available:
+            return [None] * len(texts)
+        assert self._provider is not None
+        prefix = self._prefix("passage")
+        try:
+            raw = self._provider.embed_batch([prefix + t if t else prefix for t in texts])
+        except Exception as exc:
+            logger.warning("Echec d'encodage par lot: %s", exc)
+            return [None] * len(texts)
+        out: list[list[float] | None] = []
+        for vec in raw:
+            vec = to_dim(vec, self.config.dim)
+            out.append(l2_normalize(vec) if self.config.normalize else list(vec))
+        return out
 
     def embed(self, text: str) -> list[float] | None:
         """Encode ``text`` en vecteur de ``config.dim`` floats.

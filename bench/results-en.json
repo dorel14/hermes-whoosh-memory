@@ -1,0 +1,133 @@
+{
+  "corpus": "en",
+  "distractors": 300,
+  "documents": 330,
+  "embeddings": null,
+  "queries": 50,
+  "limit": 5,
+  "retrieval": [
+    {
+      "mode": "off",
+      "label": "BM25 seul",
+      "recall@1": 0.56,
+      "recall@5": 0.64,
+      "mrr": 0.6,
+      "by_kind": {
+        "lexicale": {
+          "recall@1": 0.9,
+          "recall@5": 1.0,
+          "mrr": 0.95
+        },
+        "paraphrase": {
+          "recall@1": 0.0,
+          "recall@5": 0.1,
+          "mrr": 0.05
+        },
+        "identifiant": {
+          "recall@1": 1.0,
+          "recall@5": 1.0,
+          "mrr": 1.0
+        }
+      },
+      "latency_ms": {
+        "p50": 10.66,
+        "p95": 22.11
+      }
+    },
+    {
+      "mode": "synonyms",
+      "label": "BM25 + synonymes (défaut)",
+      "recall@1": 0.6,
+      "recall@5": 0.66,
+      "mrr": 0.63,
+      "by_kind": {
+        "lexicale": {
+          "recall@1": 0.9,
+          "recall@5": 1.0,
+          "mrr": 0.95
+        },
+        "paraphrase": {
+          "recall@1": 0.1,
+          "recall@5": 0.15,
+          "mrr": 0.125
+        },
+        "identifiant": {
+          "recall@1": 1.0,
+          "recall@5": 1.0,
+          "mrr": 1.0
+        }
+      },
+      "latency_ms": {
+        "p50": 8.27,
+        "p95": 19.39
+      }
+    },
+    {
+      "mode": "synonyms+prf",
+      "label": "BM25 + synonymes + PRF",
+      "recall@1": 0.6,
+      "recall@5": 0.66,
+      "mrr": 0.63,
+      "by_kind": {
+        "lexicale": {
+          "recall@1": 0.9,
+          "recall@5": 1.0,
+          "mrr": 0.95
+        },
+        "paraphrase": {
+          "recall@1": 0.1,
+          "recall@5": 0.15,
+          "mrr": 0.125
+        },
+        "identifiant": {
+          "recall@1": 1.0,
+          "recall@5": 1.0,
+          "mrr": 1.0
+        }
+      },
+      "latency_ms": {
+        "p50": 12.44,
+        "p95": 21.91
+      }
+    },
+    {
+      "mode": "recency",
+      "label": "Référence : 5 derniers ajouts",
+      "recall@1": 0.02,
+      "recall@5": 0.1,
+      "mrr": 0.046
+    }
+  ],
+  "prefetch": {
+    "paraphrase": {
+      "questions": 20,
+      "with_block": 8,
+      "with_right_fact": 2
+    },
+    "lexicale": {
+      "questions": 20,
+      "with_block": 19,
+      "with_right_fact": 19
+    },
+    "hors_sujet": {
+      "questions": 20,
+      "with_block": 2
+    },
+    "block_chars_median": 349,
+    "block_tokens_estimate_median": 87
+  },
+  "cost": {
+    "documents": 330,
+    "index_seconds": 2.29,
+    "index_ms_per_doc": 6.93,
+    "index_bytes": 264897,
+    "vectorize_seconds": null
+  },
+  "env": {
+    "plugin": "0.22.0",
+    "whoosh_ng": "8.0.0",
+    "python": "3.13.18",
+    "machine": "x86_64",
+    "cpu_count": 2
+  }
+}

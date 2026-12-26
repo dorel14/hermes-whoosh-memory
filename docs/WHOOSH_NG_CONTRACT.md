@@ -107,3 +107,37 @@ rappel unifié (piste 2 de la spec, section 3.3) :
   départagées par nom de source puis rang. La fusion ne voit que des résultats déjà filtrés.
 - L'explication (`explain`) est celle de la fusion (source, rang dans la source, poids, score
   fusionné, score dans la source), pas le détail BM25 de `Searcher.explain`.
+
+## Recherche par le sens (SPEC v0.17, phase D) — whoosh-ng 8.0
+
+Dépendance relevée à **`whoosh-ng>=8.0.1,<9`** (8.0.1 corrige whoosh-ng #657 et #658) ; la recherche par le sens n'est activée qu'à
+partir de la 8 (`whoosh_ng_supports_hybrid()`), version avec laquelle elle est testée. Le plugin n'utilise aucune API retirée en 8.0
+(alias `whoosh.utils`, `CacheMiddleware` et `SynonymMiddleware` du cœur, groupes de plugins
+`whoosh.*`). Un index créé en 7.2 se rouvre, se lit et s'écrit en 8.0 : vérifié, migration vers
+les vecteurs comprise.
+
+| Besoin | API (source 8.0.1) |
+|---|---|
+| Hybride | **`HybridSearcher` n'est pas utilisé.** En 8.0.0, il relisait les champs stockés de tous les documents à chaque recherche (environ 250 ms à 10 000 souvenirs) ; 8.0.1 a corrigé ce point (#658, environ 4 ms mesurés à 10 000). Le plugin garde sa fusion (`search._fuse`) pour deux raisons : il calcule la part couverte de la question sur les mêmes candidats, et il élargit la recherche vectorielle quand un filtre de visibilité s'applique (`max(5 × candidats, 100)` voisins, puis filtrage par docnums de `docs_for_query(filtre)`), alors que `HybridSearcher` filtre après coup ses `vector_k` voisins et peut en rendre moins. Mêmes candidats (`top_k` par les mots, `max(3 × top_k, 20)` par les vecteurs), même formule RRF, même min-max en mode pondéré. |
+| Vecteurs | `VectorSearcher(reader, "embedding").search(vector, k)` : produit matriciel NumPy, similarité brute (cosinus, vecteurs normalisés), base de `prefetch_min_similarity`. Il recopie tous les vecteurs à sa création (environ 40 ms à 10 000 documents) : le plugin le garde tant que la génération de l'index ne change pas (`_vector_searcher`). Les vecteurs nuls (`raw == default`) sont ignorés. |
+| Fournisseur libembedding | `whoosh_modern.embeddings.libembedding_provider.LibEmbeddingProvider(model_name, cache_dir=…)` : `embed`, `embed_batch`, `dimension`. |
+| Formes anglaises | `whoosh.query.Variations` comme `termclass` de `QueryParser`, et `whoosh.lang.morph_en.variations` pour la part couverte. |
+
+### Documents avec et sans vecteur (corrigé en whoosh-ng 8.0.1)
+
+whoosh-ng 7.2 et 8.0.0 ne savaient pas fusionner des segments où certains documents vivants avaient
+une valeur `VECTOR` et d'autres non (`ValueError: Packed vector size 0 does not match expected <n>`).
+Le plugin donnait alors un vecteur nul à chaque document (repère `VECTORS_ON`). Depuis 8.0.1
+(whoosh-ng #657), la colonne donne elle-même un vecteur nul aux documents sans vecteur : le
+contournement est retiré. Les index qui portent encore le repère gardent leurs vecteurs nuls, sans
+effet (les vecteurs nuls sont ignorés par la recherche). `tests/test_vector_merge.py` vérifie
+qu'un index qui alterne les deux sortes de documents se fusionne.
+
+### Classement BM25 : correctif de 7.3
+
+whoosh-ng 7.3 corrige `CoordMatcher` (`OrGroup.factory`) : un document qui ne contient qu'un mot
+de la requête avait un score nul quand ce mot était le seul présent dans l'index. Le classement
+change. Sur le corpus anglais des mesures, il fait perdre trois requêtes lexicales, toutes dues au
+pluriel ou à la conjugaison (`invoice` / `invoices issued`). Le réglage `query_variations`
+(formes anglaises, actif quand Hermes est en anglais) les rattrape : Recall@1 0,60 et MRR 0,63,
+contre 0,60 et 0,61 en 7.2.
