@@ -53,7 +53,7 @@ installer ses dépendances Python, déclarées dans `pyproject.toml`. En mode no
 
 | Dépendance | Pour quoi | Installée |
 |---|---|---|
-| `whoosh-ng[vector]>=8.0.0,<9` | moteur de recherche ; numpy (extra `vector`) pour la recherche par le sens | partout |
+| `whoosh-ng[vector]>=8.0.1,<9` | moteur de recherche ; numpy (extra `vector`) pour la recherche par le sens | partout |
 | `whoosh-ng[vector,libembedding]` | libembedding-ng (extra `libembedding`) : embeddings locaux | Linux x86_64 / aarch64, Windows x64, macOS 14+ Apple Silicon |
 | `Pillow>=10,<14` | vignettes et réduction des images (besoin propre au plugin) | partout (déjà figé par Hermes) |
 

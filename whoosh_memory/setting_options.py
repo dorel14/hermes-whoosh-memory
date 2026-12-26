@@ -10,8 +10,8 @@ Chaque liste renvoie ``{"options": [{"value", "label", "installed"}], "source", 
 Une liste qui ne peut pas être lue renvoie ``options`` vide et ``error`` ; la valeur enregistrée
 reste affichée par l'interface (« introuvable »), jamais effacée.
 
-Les modèles à licence non compatible MIT que libembedding-ng refuse de télécharger (sauf
-``LIBEMBEDDING_ALLOW_RESTRICTED_LICENSES=1``) ne sont pas proposés.
+Les modèles à licence non compatible MIT ne sont pas proposés : depuis libembedding-ng 2.2, ses
+listes les laissent de côté (sauf ``LIBEMBEDDING_ALLOW_RESTRICTED_LICENSES=1``).
 """
 
 from __future__ import annotations
@@ -35,10 +35,6 @@ AGENT_CONTEXTS = ("primary", "subagent", "cron", "flush")
 PHOTO_LANGUAGES = ("auto", "French", "English", "German", "Spanish", "Italian", "Portuguese",
                    "Dutch", "Polish", "Japanese", "Chinese")
 
-#: Dépôts refusés par libembedding-ng pour leur licence (download_manager.hpp).
-RESTRICTED_CODES = frozenset({"jinaai/jina-reranker-v2-base-multilingual",
-                              "onnx-community/embeddinggemma-300m-ONNX"})
-
 #: Dossiers jamais proposés par le navigateur : identifiants et données de Hermes.
 HIDDEN_DIRS = frozenset({".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".hermes",
                          ".password-store", ".config", ".local"})
@@ -54,10 +50,6 @@ def platforms() -> list[str]:
     except Exception:
         names = list(_FALLBACK_PLATFORMS)
     return list(LOCAL_PLATFORMS) + [n for n in names if n not in LOCAL_PLATFORMS]
-
-
-def _restricted_allowed() -> bool:
-    return os.environ.get("LIBEMBEDDING_ALLOW_RESTRICTED_LICENSES", "").strip() == "1"
 
 
 def _libembedding_cached(code: str, cache_dirs: list[Path]) -> bool:
@@ -82,8 +74,6 @@ def _libembedding_list(kind: str, cache_dir: Optional[Path]) -> dict[str, Any]:
     dirs = _libembedding_cache_dirs(cache_dir)
     seen: dict[str, dict[str, Any]] = {}
     for info in listing:
-        if info.model_code in RESTRICTED_CODES and not _restricted_allowed():
-            continue
         name = info.model_name
         installed = _libembedding_cached(info.model_code, dirs)
         size = int(getattr(info, "download_size_mb", -1) or -1)
@@ -232,5 +222,5 @@ def list_dirs(path: str = "") -> dict[str, Any]:
 
 
 __all__ = ["AGENT_CONTEXTS", "HIDDEN_DIRS", "LOCAL_PLATFORMS", "PHOTO_LANGUAGES",
-           "RESTRICTED_CODES", "embedding_models", "list_dirs", "openai_models", "platforms",
+           "embedding_models", "list_dirs", "openai_models", "platforms",
            "rerank_models"]

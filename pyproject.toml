@@ -28,9 +28,9 @@ requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "David Orel (dorel14)" }]
 dependencies = [
-    "whoosh-ng[vector]>=8.0.0,<9",
+    "whoosh-ng[vector]>=8.0.1,<9",
     "Pillow>=10,<14",
-    "whoosh-ng[vector,libembedding]>=8.0.0,<9; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'x86_64')) or (sys_platform == 'darwin' and platform_machine == 'arm64' and platform_release >= '23')",
+    "whoosh-ng[vector,libembedding]>=8.0.1,<9; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'x86_64')) or (sys_platform == 'darwin' and platform_machine == 'arm64' and platform_release >= '23')",
 ]
 
 [project.urls]

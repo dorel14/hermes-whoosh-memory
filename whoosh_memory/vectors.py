@@ -111,8 +111,6 @@ def vectorize_batch(index: Any, embeddings: Any, state: VectorState) -> bool:
             f"dimension : le modèle produit {native or embeddings.dim} valeurs, l'index en "
             f"attend {dim}. Régler embedding_dim ou choisir un modèle de {dim} dimensions."))
         return False
-    if not index.vectors_enabled():
-        index.enable_vectors()  # une fois : vecteur nul pour chaque document existant
     docs = index.missing_vectors(key, BATCH)
     if docs:
         vectors = embeddings.embed_passages([d["text"][:MAX_CHARS] for d in docs])

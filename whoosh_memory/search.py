@@ -389,9 +389,6 @@ class _Index:
                 fields["embedding"] = l2_normalize(embedding)
                 if emb_model and "emb_model" in names:
                     fields["emb_model"] = emb_model
-            elif "embedding" in names and self.vectors_enabled():
-                # Vecteur nul en attendant le vrai (voir enable_vectors).
-                fields["embedding"] = [0.0] * (self.vector_dimension() or self.dimension)
             writer = self._whoosh.writer(timeout=10.0, delay=0.1)
             writer.update_document(**fields)
             writer.commit()
@@ -400,45 +397,10 @@ class _Index:
 
     # -- Vecteurs (phase D) : calculés à part, document par document ----------
     #
-    # whoosh-ng (7.2 et 8.0) ne sait pas fusionner des segments où certains documents ont un
-    # vecteur et d'autres non (« Packed vector size 0 does not match expected … »). Avant le
-    # premier vecteur, chaque document reçoit donc un vecteur nul (``enable_vectors``) ; ensuite
-    # tout nouveau document en reçoit un, réel ou nul (repère ``VECTORS_ON`` dans l'index).
-
-    _VECTORS_MARK = "VECTORS_ON"
-
-    def vectors_enabled(self) -> bool:
-        return (self.index_dir / self._VECTORS_MARK).exists()
-
-    def enable_vectors(self) -> int:
-        """Donne un vecteur nul à chaque document, en une seule écriture (puis optimisation),
-        et pose le repère. Renvoie le nombre de documents réécrits."""
-        if self._whoosh is None or "embedding" not in self._whoosh.schema.names():
-            return 0
-        if self.vectors_enabled():
-            return 0
-        dim = self.vector_dimension() or self.dimension
-        names = set(self._whoosh.schema.names())
-        zero = [0.0] * dim
-        count = 0
-        writer = self._whoosh.writer(timeout=30.0, delay=0.1)
-        try:
-            with self._whoosh.searcher() as searcher:
-                for stored in searcher.all_stored_fields():
-                    if not stored.get("doc_id"):
-                        continue
-                    fields = {k: v for k, v in stored.items() if k in names}
-                    fields["embedding"] = zero
-                    fields["emb_model"] = ""
-                    writer.update_document(**fields)
-                    count += 1
-        except Exception:
-            writer.cancel()
-            raise
-        writer.commit(optimize=True)
-        (self.index_dir / self._VECTORS_MARK).write_text("1", encoding="utf-8")
-        self._whoosh = open_dir(str(self.index_dir))
-        return count
+    # Un document peut rester sans vecteur (pas encore calculé, embeddings désactivés) : depuis
+    # whoosh-ng 8.0.1 (#657), la fusion de segments mêlant les deux sortes de documents lui
+    # donne un vecteur nul. L'ancien contournement (vecteur nul écrit par le plugin, repère
+    # ``VECTORS_ON``) n'est plus nécessaire ; les index qui l'ont gardent leurs vecteurs nuls.
 
     def vector_dimension(self) -> Optional[int]:
         """Dimension du champ ``embedding`` de l'index, ``None`` s'il n'y en a pas."""

@@ -154,10 +154,12 @@ mécanisme : ATLAS propose une seule pensée, le plugin injecte un bloc de 3 sou
     30 ms à 10 000 ;
   - environ 55 ms par document à l'indexation, en arrière-plan ;
   - environ 1,5 Ko par document sur le disque.
-- **Deux défauts de whoosh-ng 8.0 contournés** (détails dans `docs/WHOOSH_NG_CONTRACT.md`) :
-  - `HybridSearcher` relit tous les documents à chaque recherche : 258 ms au p50 à 10 000
-    souvenirs, contre 42 ms avec la fusion faite par le plugin ;
-  - des documents avec et sans vecteur ne peuvent pas être fusionnés dans un même segment.
+- **Deux défauts de whoosh-ng 8.0.0, corrigés en 8.0.1** (détails dans `docs/WHOOSH_NG_CONTRACT.md`) :
+  - `HybridSearcher` relisait tous les documents à chaque recherche (258 ms au p50 à 10 000
+    souvenirs) ; environ 4 ms en 8.0.1. Le plugin garde sa propre fusion (42 ms au total, vecteur
+    de la question compris) pour la part couverte et le filtre de visibilité ;
+  - des documents avec et sans vecteur ne pouvaient pas être fusionnés dans un même segment ; le
+    contournement du plugin est retiré.
 - **Formes anglaises des mots** (`query_variations`, actif quand Hermes est en anglais) : elles
   rattrapent les requêtes lexicales qui butaient sur un pluriel ou une conjugaison (« invoice
   issue date » ne trouvait pas « Invoices are issued »). Lexicale R@1 passe de 0,70 à 0,90 en
