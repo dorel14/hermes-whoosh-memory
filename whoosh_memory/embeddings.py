@@ -171,8 +171,9 @@ class FastEmbedProvider:
             from fastembed import TextEmbedding
         except ImportError as exc:
             raise ImportError(
-                "fastembed est requis pour le provider 'fastembed'. "
-                "Installez-le : pip install fastembed"
+                "fastembed n'est pas installé dans l'environnement de Hermes, qui n'installe "
+                "que les dépendances déclarées par le plugin : choisissez le fournisseur "
+                "« libembedding » (déclaré, installé avec le plugin)"
             ) from exc
         resolved = _resolve_model(model)
         kwargs: dict[str, Any] = {}
@@ -222,9 +223,9 @@ class SentenceTransformersProvider:
             import sentence_transformers  # noqa: F401  (presence check)
         except ImportError as exc:
             raise ImportError(
-                "sentence-transformers est requis pour le provider "
-                "'sentence-transformers'. Installez-le : "
-                "pip install sentence-transformers"
+                "sentence-transformers n'est pas installé dans l'environnement de Hermes, qui "
+                "n'installe que les dépendances déclarées par le plugin : choisissez le "
+                "fournisseur « libembedding » (déclaré, installé avec le plugin)"
             ) from exc
         from sentence_transformers import SentenceTransformer
 
@@ -320,7 +321,12 @@ class LibEmbeddingAdapter:
         try:
             from whoosh_modern.embeddings.libembedding_provider import LibEmbeddingProvider
         except ImportError as exc:
-            raise ImportError("libembedding-ng est requis : pip install libembedding-ng") from exc
+            raise ImportError(
+                "libembedding-ng manque : il s'installe avec le plugin là où il publie une roue "
+                "(Linux x86_64 / aarch64, Windows x64, macOS 14+ Apple Silicon). Sur ces "
+                "systèmes, réinstallez les dépendances du plugin : « hermes pm repair », puis "
+                "redémarrez Hermes"
+            ) from exc
         kwargs: dict[str, Any] = {}
         if cache_dir is not None:
             kwargs["cache_dir"] = str(Path(cache_dir) / "models")

@@ -48,8 +48,29 @@ hermes plugins install dorel14/hermes-whoosh-memory --enable
 ```
 
 Hermes installe le plugin dans `$HERMES_HOME/plugins/whoosh-memory/`, puis demande l'accord pour
-installer sa dépendance Python (`whoosh-ng>=8.0.0,<9`, déclarée dans `pyproject.toml`). En mode non
-interactif, ajoute `--yes-deps`.
+installer ses dépendances Python, déclarées dans `pyproject.toml`. En mode non interactif, ajoute
+`--yes-deps`.
+
+| Dépendance | Pour quoi | Installée |
+|---|---|---|
+| `whoosh-ng[vector]>=8.0.0,<9` | moteur de recherche ; numpy pour la recherche par le sens | partout |
+| `Pillow>=10,<14` | vignettes et réduction des images | partout (déjà figé par Hermes) |
+| `libembedding-ng>=2.1,<3` | embeddings locaux (recherche par le sens, images) | Linux x86_64 / aarch64, Windows x64, macOS 14+ Apple Silicon |
+
+**Ne rien installer avec `pip`.** Hermes (son gestionnaire de paquets, PM) installe ces
+dépendances dans son propre environnement, sous ses versions figées, et les réinstalle à chaque
+`hermes update`. Ce qui est ajouté à la main avec `pip` disparaît à la mise à jour suivante. Si
+une dépendance manque :
+
+- `hermes pm status` dit pourquoi (conflit avec une version figée de Hermes, accord refusé) ;
+- `hermes plugins disable whoosh-memory` puis `hermes plugins enable whoosh-memory`, en
+  acceptant les dépendances, relance l'installation ;
+- `hermes pm repair` reconstruit un environnement abîmé ;
+- puis redémarrer Hermes.
+
+Chaque version du plugin est vérifiée en CI contre le `uv.lock` de Hermes
+(`scripts/check_hermes_pins.py`) : bornes hautes partout, et aucune contrainte qui exclut une
+version figée par Hermes.
 
 Active-le ensuite comme fournisseur de mémoire (un seul fournisseur externe peut être actif à la fois) :
 
@@ -1011,13 +1032,19 @@ Fichier `access.jsonl`, limité à 2 Mo, avec un ancien fichier gardé.
 Par défaut, la mémoire cherche par les mots (BM25, synonymes). Avec un modèle d'embeddings local,
 elle cherche aussi par le sens : une question formulée autrement retrouve le souvenir.
 
-1. Installer le fournisseur dans l'environnement Python de Hermes, par exemple
-   `pip install libembedding-ng` (léger, CPU, conseillé sur ARM). `fastembed`,
-   `sentence-transformers` et un serveur `ollama` conviennent aussi.
-2. Dans l'onglet Réglages, groupe Recherche : **Recherche par le sens** = `libembedding` (ou le fournisseur
-   installé) et **Modèle d'embeddings** = `multilingual-e5-small` (défaut, multilingue, 384
-   dimensions). Le modèle est téléchargé au premier usage.
+1. Rien à installer : `libembedding-ng` (léger, CPU) est une dépendance déclarée du plugin,
+   installée par Hermes avec lui sur Linux x86_64 et aarch64, Windows x64 et macOS 14+ (Apple
+   Silicon). Ailleurs (Raspberry Pi 32 bits, Mac Intel, Android), il n'a pas de roue compatible
+   avec tous les systèmes : la mémoire reste en BM25.
+2. Dans l'onglet Réglages, groupe Recherche : **Recherche par le sens** = `libembedding` et
+   **Modèle d'embeddings** = `multilingual-e5-small` (défaut, multilingue, 384 dimensions). Le
+   modèle est téléchargé au premier usage.
 3. Redémarrer Hermes.
+
+`fastembed`, `sentence-transformers` et `ollama` restent possibles s'ils sont déjà dans
+l'environnement de Hermes (le tableau de bord ne propose que ceux qui y sont), mais le plugin ne
+les déclare pas : ils sont lourds, et un paquet installé à la main avec `pip` est effacé à la
+prochaine mise à jour de Hermes.
 
 Fonctionnement :
 
