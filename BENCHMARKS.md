@@ -157,7 +157,7 @@ mécanisme : ATLAS propose une seule pensée, le plugin injecte un bloc de 3 sou
 - **Deux défauts de whoosh-ng 8.0.0, corrigés en 8.0.1** (détails dans `docs/WHOOSH_NG_CONTRACT.md`) :
   - `HybridSearcher` relisait tous les documents à chaque recherche (258 ms au p50 à 10 000
     souvenirs) ; environ 4 ms en 8.0.1. Le plugin garde sa propre fusion (42 ms au total, vecteur
-    de la question compris) pour la part couverte et le filtre de visibilité ;
+    de la question compris) pour réutiliser la matrice des vecteurs d'une recherche à l'autre ;
   - des documents avec et sans vecteur ne pouvaient pas être fusionnés dans un même segment ; le
     contournement du plugin est retiré.
 - **Formes anglaises des mots** (`query_variations`, actif quand Hermes est en anglais) : elles
@@ -245,15 +245,15 @@ chaque paire question/passage, et l'ordre suit cette note.
 |---|---|---|---|---|---|---|
 | sans reclassement (rappel) | EN | 0.76 | 0.84 | 0.789 | 0.45 | 20 ms |
 | `jinaai/jina-reranker-v1-turbo-en-quantized` (38 Mo) | EN | 0.72 | 0.80 | 0.750 | 0.35 | 133 ms |
-| `onnx-community/gte-multilingual-reranker-base` (340 Mo, int8) | EN | **0.82** | **0.88** | **0.844** | **0.55** | 358 ms |
-| `Horizon-Labs/multilingual-reranker-small` (290 Mo, int8) | EN | **0.82** | 0.84 | 0.827 | **0.55** | 401 ms |
+| `onnx-community/gte-multilingual-reranker-base` (340 Mo, int8) | EN | **0.82** | **0.88** | **0.844** | **0.55** | 294 ms |
+| `Horizon-Labs/multilingual-reranker-small` (290 Mo, int8) | EN | **0.82** | 0.84 | 0.827 | **0.55** | 329 ms |
 | sans reclassement (rappel) | FR | 0.76 | 0.86 | 0.80 | 0.40 | 20 ms |
 | `jinaai/jina-reranker-v1-turbo-en-quantized` | FR | 0.64 | 0.74 | 0.671 | 0.15 | 160 ms |
-| `onnx-community/gte-multilingual-reranker-base` | FR | 0.76 | **0.88** | 0.801 | **0.45** | 382 ms |
-| `Horizon-Labs/multilingual-reranker-small` | FR | 0.72 | **0.88** | 0.776 | 0.35 | 386 ms |
+| `onnx-community/gte-multilingual-reranker-base` | FR | 0.76 | **0.88** | 0.801 | **0.45** | 319 ms |
+| `Horizon-Labs/multilingual-reranker-small` | FR | 0.72 | **0.88** | 0.776 | 0.35 | 397 ms |
 
-Les deux rerankers multilingues (licence Apache-2.0) sont mesurés avec whoosh-ng 8.0.1 et
-libembedding-ng 2.3.0 (`threads=0` : cœurs physiques), Python 3.12, même machine. Résultats bruts :
+Les deux rerankers multilingues (licence Apache-2.0) sont mesurés avec whoosh-ng 8.0.4 et
+libembedding-ng 2.3.1 (`threads=0` : cœurs physiques), Python 3.12, même machine. Résultats bruts :
 `bench/results-{en,fr}-e5-rerank-{jina-turbo,gte-multilingual,horizon-small}.json`.
 
 Les autres modèles du registre ne sont pas utilisables ici :
@@ -273,8 +273,10 @@ tendance, pas un classement. La mesure de libembedding-ng sur BEIR SciFact (angl
 reranker, 0,738 avec gte-multilingual, 0,737 avec Horizon small, 0,732 avec jina turbo. Elle ne
 couvre pas le français.
 
-**Coût :** 0,6 s pour 20 passages courts mesurés à part sur 2 vCPU (libembedding-ng annonce 0,8 s
-sur 2 cœurs), et environ 0,4 à 0,5 s de plus par recherche dans ce banc.
+**Coût, remesuré avec whoosh-ng 8.0.4 et libembedding-ng 2.3.1** (2 vCPU à 2,1 GHz) : environ
+0,3 s de plus par recherche dans ce banc (0,4 à 0,5 s à la mesure précédente, sur une machine
+différente), mêmes scores. Sur une même machine, 20 passages courts avec gte passent de 0,36 s
+(2.3.0) à 0,32 s (2.3.1) ; Horizon small ne change pas de façon visible (0,35 et 0,37 s).
 
 **Conclusion :** gte-multilingual est le modèle conseillé (tendance favorable ici, gain mesuré sur
 SciFact, pas de perte en français). Le réglage reste désactivé par défaut à cause de la latence. Il
