@@ -723,20 +723,15 @@ class _Index:
         if fq is False:
             return []
         with self._whoosh.searcher() as searcher:
-            allowed = None
-            if fq is not None:
-                allowed = {hit.docnum for hit in searcher.search(fq, limit=None, scored=False)}
+            # ``allowed`` s'applique avant le choix des voisins : un filtre très sélectif
+            # (conversation privée) rend quand même ``top_k`` souvenirs autorisés.
+            allowed = None if fq is None else set(searcher.docs_for_query(fq))
             vs = _vector_searcher(self.index_dir, searcher)
-            k = top_k if allowed is None else max(top_k * 10, 50)
-            hits = vs.search(l2_normalize(query_vector), k=k)  # [(docnum, score)]
+            hits = vs.search(l2_normalize(query_vector), k=top_k, allowed=allowed)
             out: list[dict] = []
             for docnum, score in hits:
-                if allowed is not None and docnum not in allowed:
-                    continue
                 stored = searcher.stored_fields(docnum) or {}
                 out.append(self._row(stored, float(score), vector=float(score)))
-                if len(out) >= top_k:
-                    break
             return out
 
     # -- Hybride (BM25 + vecteur) ---------------------------------------------
@@ -777,26 +772,20 @@ class _Index:
             n_docs = searcher.doc_count() or 1
             idf = {t: math.log(1 + n_docs / (1 + searcher.doc_frequency("content", t)))
                    for t in informative}
-            # Fusion faite ici plutôt que par ``HybridSearcher`` : en whoosh-ng 8.0, celui-ci relit
-            # les champs stockés de tous les documents à chaque recherche (``_build_id_mapping``),
-            # soit environ 250 ms à 10 000 souvenirs. Les deux listes partagent les docnums du
-            # même lecteur : pas besoin d'identifiants.
-            # Même nombre de candidats que HybridSearcher : top_k par les mots, 20 au moins par
-            # les vecteurs.
+            # Fusion faite ici plutôt que par ``HybridSearcher`` : celui-ci n'accepte qu'un
+            # ``VectorSearcher`` construit sur le lecteur de sa recherche, ce qui obligerait à
+            # recopier tous les vecteurs à chaque question (voir ``_vector_searcher``).
+            # Mêmes candidats : top_k par les mots, 20 au moins par les vecteurs, les deux sous
+            # le même filtre.
             cand = max(top_k * 3, 20)
             lexical = searcher.search(parsed, limit=top_k, filter=fq)
             bm25 = {hit.docnum: float(hit.score) for hit in lexical}
-            allowed = None
-            if fq is not None:
-                allowed = set(searcher.docs_for_query(fq))
-            vk = cand if allowed is None else max(cand * 5, 100)
-            vector: dict[int, float] = {}
-            for docnum, score in _vector_searcher(self.index_dir, searcher).search(
-                    l2_normalize(query_vector), k=vk):
-                if allowed is None or docnum in allowed:
-                    vector[docnum] = float(score)
-                if len(vector) >= cand:
-                    break
+            allowed = None if fq is None else set(searcher.docs_for_query(fq))
+            vector = {
+                docnum: float(score)
+                for docnum, score in _vector_searcher(self.index_dir, searcher).search(
+                    l2_normalize(query_vector), k=cand, allowed=allowed)
+            }
             fused = _fuse(bm25, vector, method=method, alpha=alpha, rrf_k=rrf_k)
             class _R:  # même forme que HybridResult pour la suite
                 __slots__ = ("docnum", "score", "bm25_score", "vector_score")
