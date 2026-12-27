@@ -157,7 +157,8 @@ mécanisme : ATLAS propose une seule pensée, le plugin injecte un bloc de 3 sou
 - **Deux défauts de whoosh-ng 8.0.0, corrigés en 8.0.1** (détails dans `docs/WHOOSH_NG_CONTRACT.md`) :
   - `HybridSearcher` relisait tous les documents à chaque recherche (258 ms au p50 à 10 000
     souvenirs) ; environ 4 ms en 8.0.1. Le plugin garde sa propre fusion (42 ms au total, vecteur
-    de la question compris) pour réutiliser la matrice des vecteurs d'une recherche à l'autre ;
+    de la question compris) : en 8.1.0, le mode pondéré de `HybridSearcher` donne un score
+    négatif à un document absent d'une des deux listes (whoosh-ng #680) ;
   - des documents avec et sans vecteur ne pouvaient pas être fusionnés dans un même segment ; le
     contournement du plugin est retiré.
 - **Formes anglaises des mots** (`query_variations`, actif quand Hermes est en anglais) : elles
