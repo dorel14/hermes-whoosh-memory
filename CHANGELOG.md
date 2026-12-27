@@ -5,6 +5,14 @@ messages de commit. Les versions antérieures à 0.11.0 sont décrites dans les 
 
 <!-- version list -->
 
+## v0.23.1 (2026-12-27)
+
+### Bug Fixes
+
+- **search**: La recherche par le sens filtrée rend bien les souvenirs autorisés
+  ([`e652821`](https://github.com/dorel14/hermes-whoosh-memory/commit/e6528217298422e096b3f40e0995cacbe5ee0e37))
+
+
 ## v0.23.0 (2026-12-26)
 
 ### Bug Fixes
