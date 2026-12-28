@@ -122,8 +122,8 @@ def test_config_schema_lists_declared_servers_without_secrets(tmp_path):
     assert field["choices"] == ["manuel", "moondream"]
     server = field["servers"][0]
     assert server["name"] == "moondream" and server["usable"]
-    assert server["headers"] == ["Authorization"]
-    assert "secret-token" not in repr(field)
+    assert "headers" not in server and "url" not in server
+    assert "secret-token" not in repr(field) and "192.168.1.20" not in repr(field)
 
 
 def test_path_mapping():
@@ -420,7 +420,13 @@ def test_hermes_servers_inventory_and_env_interpolation(tmp_path, monkeypatch):
     assert servers["cloud"]["usable"] and servers["cloud"]["oauth"]
     assert "désactivé" in servers["inactive"]["reason"]
     assert servers["fs"]["usable"] and servers["fs"]["transport"] == "stdio"
-    assert servers["fs"]["command"] == "npx" and not servers["fs"]["live"]
+    assert not servers["fs"]["live"]
+    # aucun détail de connexion : ni URL, ni commande, ni en-tête (ni leur valeur résolue)
+    dumped = json.dumps(servers)
+    for secret in ("http://h:8000", "npx", "Authorization", "Bearer", "http://y", "http://z"):
+        assert secret not in dumped, secret
+    hidden = {"url", "command", "headers", "args", "env"}
+    assert all(not (hidden & set(s)) for s in servers.values())
     conn = hermes_mcp.connection("moondream", tmp_path)
     assert conn == {
         "hermes_server": "moondream",

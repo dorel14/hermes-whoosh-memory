@@ -655,7 +655,7 @@ autorisées. Les indexations lancées depuis la page tournent en arrière-plan p
 Le modèle qui décrit les photos se choisit avec `vision_backend`, dans l'onglet **Vision** de la
 page Whoosh Memory.
 Seuls les champs utiles au choix en cours s'affichent : avec un serveur MCP déclaré dans Hermes, la
-page indique l'URL, le transport et les en-têtes repris et ne demande aucune authentification ; les
+page indique le transport et ne demande aucune authentification (l'URL, la commande et les en-têtes ne sont affichés nulle part) ; les
 champs d'authentification n'apparaissent qu'en saisie manuelle ou pour une API OpenAI, et seulement
 ceux du mode choisi.
 
@@ -671,7 +671,7 @@ plugin réutilise d'abord la connexion que Hermes a déjà ouverte pour ce serve
 transport, OAuth compris) ; sinon il s'y connecte lui-même : en HTTP avec l'URL et les en-têtes
 déclarés, ou en stdio en lançant la commande déclarée (`command`, `args`, `env`, `cwd`). Un serveur
 OAuth n'est utilisable que par la connexion de Hermes. L'outil `whoosh_vision_mcp_list` liste les
-serveurs (transport, connexion de Hermes active ou non), puis les outils d'un serveur et leurs
+serveurs (nom, transport, connexion de Hermes active ou non ; jamais l'URL, la commande ni les en-têtes), puis les outils d'un serveur et leurs
 paramètres. Les serveurs proposés sont ceux du profil affiché en haut de la page de réglages. En mode `manuel` et pour `openai`, l'authentification se règle avec `vision_auth` (`none`, `bearer`,
 `header` avec `vision_auth_header`, ou `basic` avec `vision_auth_username`). Le secret est un champ
 masqué que Hermes range dans le `.env` du profil (`WHOOSH_MEMORY_VISION_TOKEN`) : il n'est jamais

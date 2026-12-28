@@ -41,3 +41,7 @@ hooks:
   - on_session_switch
   - on_turn_start
   - system_prompt_block
+# Hooks enregistrés par register(ctx) avec ctx.register_hook (diffère de « hooks » ci-dessus,
+# qui liste les méthodes du fournisseur de mémoire).
+provides_hooks:
+  - transform_tool_result
