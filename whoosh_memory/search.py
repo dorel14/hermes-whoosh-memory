@@ -775,7 +775,8 @@ class _Index:
             idf = {t: math.log(1 + n_docs / (1 + searcher.doc_frequency("content", t)))
                    for t in informative}
             # Fusion faite ici plutôt que par ``HybridSearcher`` : en mode pondéré, celui-ci
-            # (8.1.0) donne un score négatif à un document absent d'une des deux listes.
+            # (8.1.0) donnait un score négatif à un document absent d'une des deux listes
+            # (corrigé en 8.1.1) ; la fusion ci-dessous est testée et mesurée.
             # Mêmes candidats : top_k par les mots, 20 au moins par les vecteurs, les deux sous
             # le même filtre.
             cand = max(top_k * 3, 20)

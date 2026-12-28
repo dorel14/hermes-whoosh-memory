@@ -118,7 +118,7 @@ les vecteurs comprise.
 
 | Besoin | API (source 8.1.0) |
 |---|---|
-| Hybride | **`HybridSearcher` n'est pas utilisé.** En 8.1.0, son mode pondéré applique le min-max au score 0 d'un document absent d'une liste, qui devient négatif : un document trouvé par les mots peut passer derrière un document qui n'en contient aucun. Le plugin garde sa fusion (`search._fuse`, absent = 0). Mêmes candidats (`top_k` par les mots, `max(3 × top_k, 20)` par les vecteurs). |
+| Hybride | **`HybridSearcher` n'est pas utilisé.** Son mode pondéré 8.1.0 donnait un score négatif à un document absent d'une liste (whoosh-ng #680, corrigé en 8.1.1). Le plugin garde sa fusion (`search._fuse`, absent = 0) : le défaut n'est plus la raison, mais la fusion est testée et les scores du banc sont les mêmes avec 8.1.1. Mêmes candidats (`top_k` par les mots, `max(3 × top_k, 20)` par les vecteurs). |
 | Vecteurs | `VectorSearcher(reader, "embedding", cache=VectorCache()).search(vector, k, allowed=docnums)` (`allowed` depuis 8.0.2 : le filtre de visibilité s'applique avant le choix des voisins) : produit matriciel NumPy, similarité brute (cosinus, vecteurs normalisés), base de `prefetch_min_similarity`. Il recopie tous les vecteurs à sa création (environ 40 ms à 10 000 documents) : le plugin le garde tant que la génération de l'index ne change pas (`_vector_searcher`). Les vecteurs nuls (`raw == default`) sont ignorés. |
 | Fournisseur libembedding | `whoosh_modern.embeddings.libembedding_provider.LibEmbeddingProvider(model_name, cache_dir=…)` : `embed`, `embed_batch`, `dimension`. |
 | Formes anglaises | `whoosh.query.Variations` comme `termclass` de `QueryParser`, et `whoosh.lang.morph_en.variations` pour la part couverte. |
