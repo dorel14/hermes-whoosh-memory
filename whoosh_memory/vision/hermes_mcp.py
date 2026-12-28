@@ -105,8 +105,10 @@ def usable_servers(hermes_home: Optional[Path] = None) -> dict[str, dict[str, An
 
 
 def describe_servers(hermes_home: Optional[Path] = None) -> list[dict[str, Any]]:
-    """Inventaire lisible (sans secrets) de tous les serveurs déclarés : transport, connexion
-    de Hermes active ou non, et la raison pour laquelle un serveur n'est pas utilisable."""
+    """Inventaire des serveurs déclarés, **sans détail de connexion** : jamais l'URL, la commande,
+    les arguments ni les en-têtes (``${VAR}`` résolues, ils peuvent porter un secret). Seulement le
+    nom, le transport, OAuth, la connexion de Hermes active ou non, et la raison pour laquelle un
+    serveur n'est pas utilisable. Sert au modèle (outil) comme à la page de réglages."""
     items = []
     for name, cfg in sorted(load_servers(hermes_home).items()):
         stdio = not cfg.get("url")
@@ -119,11 +121,8 @@ def describe_servers(hermes_home: Optional[Path] = None) -> list[dict[str, Any]]
         items.append(
             {
                 "name": name,
-                "url": str(cfg.get("url") or ""),
-                "command": str(cfg.get("command") or "") if stdio else "",
                 "transport": "stdio" if stdio else (
                     "sse" if cfg.get("transport") == "sse" else "streamable-http"),
-                "headers": sorted((cfg.get("headers") or {}).keys()),
                 "oauth": _is_oauth(cfg),
                 "live": live,
                 "usable": not reason,

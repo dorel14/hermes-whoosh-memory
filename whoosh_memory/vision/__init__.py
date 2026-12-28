@@ -402,7 +402,7 @@ def config_schema(hermes_home: Optional[Path] = None) -> list[dict[str, Any]]:
 
 
 def describe_servers_safe(hermes_home: Optional[Path] = None) -> list[dict[str, Any]]:
-    """Serveurs MCP déclarés dans Hermes, sans secret (noms d'en-têtes seulement)."""
+    """Serveurs MCP déclarés dans Hermes, sans détail de connexion (voir ``describe_servers``)."""
     try:
         return hermes_mcp.describe_servers(hermes_home)
     except Exception:  # configuration illisible : le formulaire reste utilisable

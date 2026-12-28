@@ -1545,9 +1545,7 @@ function createWhooshMemoryUI(env) {
     var servers = f.servers || [];
     var chosen = servers.filter(function (x) { return x.name === value; })[0];
     if (chosen) {
-      var where = chosen.transport === "stdio" ? T("commande {0} (stdio)", chosen.command)
-        : chosen.url + " (" + chosen.transport + ")" +
-          (chosen.headers && chosen.headers.length ? T(", en-têtes {0}", chosen.headers.join(", ")) : "");
+      var where = T("transport {0}", chosen.transport);
       return T("Repris de Hermes : {0}. Rien à ressaisir ici.", where) + " " +
         (chosen.live ? T("Connexion de Hermes active : elle est réutilisée.")
           : chosen.oauth ? T("OAuth : utilisable quand Hermes a connecté ce serveur (après une conversation).")
