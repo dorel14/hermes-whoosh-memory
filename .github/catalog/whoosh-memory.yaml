@@ -39,6 +39,7 @@ capabilities:
   - wm_collection_search
   - wm_veille_search
   - wm_veille_add
-  provides_hooks: []
+  provides_hooks:
+  - transform_tool_result
   provides_middleware: []
   requires_env: []

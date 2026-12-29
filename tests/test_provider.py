@@ -90,10 +90,10 @@ def test_overrides_keep_the_base_signatures(plugin):
 
 
 def test_hooks_in_manifest_are_implemented(plugin):
-    import re
+    import yaml
 
-    text = (ROOT / "plugin.yaml").read_text(encoding="utf-8")
-    hooks = re.findall(r"^\s+-\s+(\w+)\s*$", text.split("hooks:", 1)[1], re.M)
+    manifest = yaml.safe_load((ROOT / "plugin.yaml").read_text(encoding="utf-8"))
+    hooks = manifest["hooks"]
     assert hooks
     for hook in hooks:
         assert hook in vars(plugin.WhooshMemoryProvider), hook
@@ -464,14 +464,30 @@ def test_vision_mcp_list_reads_hermes_config(provider, tmp_path):
         encoding="utf-8",
     )
     servers = {s["name"]: s for s in _call(provider, "whoosh_vision_mcp_list")["servers"]}
-    assert servers["moondream"]["usable"] and servers["moondream"]["headers"] == ["Authorization"]
+    assert servers["moondream"]["usable"] and "headers" not in servers["moondream"]
     assert servers["local-fs"]["usable"] and servers["local-fs"]["transport"] == "stdio"
-    assert "Bearer" not in json.dumps(servers)  # aucun secret exposé
+    dumped = json.dumps(servers)  # ce que le modèle reçoit : aucun détail de connexion
+    for hidden in ("Bearer", "127.0.0.1", "npx", "Authorization", "url", "command"):
+        assert hidden not in dumped, hidden
     fields = {f["key"]: f for s in provider.tab_settings_schema() for f in s["fields"]}
     choices = fields["vision_mcp_server"]["choices"]
     assert choices == ["manuel", "local-fs", "moondream"]
     err = _call(provider, "whoosh_vision_mcp_list", server="moondream")
     assert "error" in err and "servers" in err  # serveur injoignable : erreur propre
+
+
+def test_vision_mcp_list_error_hides_urls(provider, tmp_path, monkeypatch):
+    vision_mod = sys.modules[type(provider).__module__].vision
+    (tmp_path / "config.yaml").write_text(
+        "mcp_servers:\n  moondream:\n    url: http://127.0.0.1:9/sse?token=abc\n", encoding="utf-8")
+
+    def boom(*_a, **_k):
+        raise vision_mod.VisionError("401 pour http://127.0.0.1:9/sse?token=abc (jeton refusé)")
+
+    monkeypatch.setattr(vision_mod, "build_backend", boom)
+    out = _call(provider, "whoosh_vision_mcp_list", server="moondream")
+    assert "abc" not in json.dumps(out) and "127.0.0.1" not in json.dumps(out)
+    assert "<adresse>" in out["error"]
 
 
 def test_veille_written_from_cron_and_read_in_primary(plugin, tmp_path):

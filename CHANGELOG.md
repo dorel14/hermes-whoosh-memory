@@ -5,6 +5,14 @@ messages de commit. Les versions antérieures à 0.11.0 sont décrites dans les 
 
 <!-- version list -->
 
+## v0.23.2 (2026-12-28)
+
+### Bug Fixes
+
+- **catalog**: Hook déclaré, serveurs MCP sans détail de connexion pour le modèle
+  ([`6c006bf`](https://github.com/dorel14/hermes-whoosh-memory/commit/6c006bfb80d8aea84a2069b4f5ba4c05ba16e77a))
+
+
 ## v0.23.1 (2026-12-27)
 
 ### Bug Fixes

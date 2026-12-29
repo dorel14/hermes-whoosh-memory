@@ -41,6 +41,9 @@ def check() -> list[str]:
     declared = sorted(manifest.get("provides_tools") or [])
     if sorted(entry["capabilities"]["provides_tools"]) != declared:
         problems.append("capabilities.provides_tools diffère de provides_tools de plugin.yaml")
+    if sorted(entry["capabilities"].get("provides_hooks") or []) != sorted(
+            manifest.get("provides_hooks") or []):
+        problems.append("capabilities.provides_hooks diffère de provides_hooks de plugin.yaml")
     if entry.get("requires_hermes") != manifest.get("requires_hermes"):
         problems.append("requires_hermes diffère de plugin.yaml")
     if entry.get("name") != manifest.get("name"):

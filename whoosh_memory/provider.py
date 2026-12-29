@@ -3388,7 +3388,8 @@ class WhooshMemoryProvider(MemoryProvider):
             backend = vision.build_backend(config, self._hermes_home)
             out["tools"] = backend.list_tools()
         except vision.VisionError as exc:
-            out["error"] = str(exc)
+            # Un message d'erreur de connexion peut citer l'URL (jeton compris) : jamais au modèle.
+            out["error"] = re.sub(r"[A-Za-z][A-Za-z0-9+.-]*://\S+", "<adresse>", str(exc))
         return out
 
     # -- configuration -------------------------------------------------------------

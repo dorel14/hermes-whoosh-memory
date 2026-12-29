@@ -208,7 +208,6 @@
     "{0} Ko": "{0} KB",
     "{0} Mo": "{0} MB",
     "{0} Go": "{0} GB",
-    ", en-têtes {0}": ", headers {0}",
     "Abandonner les modifications.": "Discard the changes.",
     "activé": "on",
     "Afficher quelques images du dossier pour vérifier que c'est le bon.": "Show a few images from the folder to check it is the right one.",
@@ -249,7 +248,7 @@
     "Collection mise à jour.": "Collection updated.",
     "Collection supprimée.": "Collection deleted.",
     "Collection {0}": "Collection {0}",
-    "commande {0} (stdio)": "command {0} (stdio)",
+    "transport {0}": "transport {0}",
     "Connexion de Hermes active : elle est réutilisée.": "Hermes' connection is open: it is reused.",
     "Consigne pour le modèle de vision (facultatif)": "Instructions for the vision model (optional)",
     "Contenu": "Content",
@@ -2132,9 +2131,7 @@
       var servers = f.servers || [];
       var chosen = servers.filter(function (x) { return x.name === value; })[0];
       if (chosen) {
-        var where = chosen.transport === "stdio" ? T("commande {0} (stdio)", chosen.command)
-          : chosen.url + " (" + chosen.transport + ")" +
-            (chosen.headers && chosen.headers.length ? T(", en-têtes {0}", chosen.headers.join(", ")) : "");
+        var where = T("transport {0}", chosen.transport);
         return T("Repris de Hermes : {0}. Rien à ressaisir ici.", where) + " " +
           (chosen.live ? T("Connexion de Hermes active : elle est réutilisée.")
             : chosen.oauth ? T("OAuth : utilisable quand Hermes a connecté ce serveur (après une conversation).")
