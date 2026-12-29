@@ -125,11 +125,13 @@ except Exception:  # ImportError / ModuleNotFoundError
 try:
     from whoosh_modern.fields import VECTOR
     from whoosh_modern.searching import VectorSearcher
+    from whoosh_modern.searching.vector_searcher import VectorCache
 
     _VECTOR_AVAILABLE = True
 except Exception:  # ImportError / ModuleNotFoundError / numpy absent
     VECTOR = None
     VectorSearcher = None
+    VectorCache = None
     _VECTOR_AVAILABLE = False
 
 
@@ -772,9 +774,9 @@ class _Index:
             n_docs = searcher.doc_count() or 1
             idf = {t: math.log(1 + n_docs / (1 + searcher.doc_frequency("content", t)))
                    for t in informative}
-            # Fusion faite ici plutôt que par ``HybridSearcher`` : celui-ci n'accepte qu'un
-            # ``VectorSearcher`` construit sur le lecteur de sa recherche, ce qui obligerait à
-            # recopier tous les vecteurs à chaque question (voir ``_vector_searcher``).
+            # Fusion faite ici plutôt que par ``HybridSearcher`` : en mode pondéré, celui-ci
+            # (8.1.0) donnait un score négatif à un document absent d'une des deux listes
+            # (corrigé en 8.1.1) ; la fusion ci-dessous est testée et mesurée.
             # Mêmes candidats : top_k par les mots, 20 au moins par les vecteurs, les deux sous
             # le même filtre.
             cand = max(top_k * 3, 20)
@@ -833,27 +835,17 @@ def _variant_origins(informative: list[str]) -> dict[str, str]:
     return out
 
 
-_VECTOR_CACHE: dict[str, tuple[int, Any]] = {}
-_VECTOR_CACHE_LOCK = threading.Lock()
+# Un cache par dossier d'index : whoosh-ng y garde les vecteurs de chaque segment (immuable),
+# et ne lit que les segments ajoutés depuis la recherche précédente.
+_VECTOR_CACHES: dict[str, Any] = {}
+_VECTOR_CACHES_LOCK = threading.Lock()
 
 
 def _vector_searcher(index_dir: Path, searcher: Any) -> Any:
-    """``VectorSearcher`` gardé tant que l'index ne change pas : il recopie tous les vecteurs
-    dans une matrice à sa création (environ 40 ms à 10 000 souvenirs). La matrice ne dépend que
-    de la génération de l'index, qui fixe les docnums."""
-    reader = searcher.reader()
-    generation = reader.generation() if hasattr(reader, "generation") else None
-    key = str(index_dir)
-    if generation is not None and generation >= 0:
-        with _VECTOR_CACHE_LOCK:
-            cached = _VECTOR_CACHE.get(key)
-            if cached is not None and cached[0] == generation:
-                return cached[1]
-    vs = VectorSearcher(reader, "embedding")
-    if generation is not None and generation >= 0:
-        with _VECTOR_CACHE_LOCK:
-            _VECTOR_CACHE[key] = (generation, vs)
-    return vs
+    """``VectorSearcher`` du lecteur de ``searcher``, bâti sur les vecteurs déjà en cache."""
+    with _VECTOR_CACHES_LOCK:
+        cache = _VECTOR_CACHES.setdefault(str(index_dir), VectorCache())
+    return VectorSearcher(searcher.reader(), "embedding", cache=cache)
 
 
 def _fuse(bm25: dict[int, float], vector: dict[int, float], *, method: str, alpha: float,
