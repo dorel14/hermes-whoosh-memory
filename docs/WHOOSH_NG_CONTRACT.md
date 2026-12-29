@@ -110,7 +110,7 @@ rappel unifié (piste 2 de la spec, section 3.3) :
 
 ## Recherche par le sens (SPEC v0.17, phase D) — whoosh-ng 8.0
 
-Dépendance relevée à **`whoosh-ng>=8.1.0,<9`** (8.0.1 corrige whoosh-ng #657 et #658 ; 8.0.2 #665, préfiltre de la recherche vectorielle ; 8.0.3 et 8.0.4 le traitement des filtres vides ou mal formés ; 8.1.0 ajoute `VectorCache`) ; la recherche par le sens n'est activée qu'à
+Dépendance relevée à **`whoosh-ng>=8.2.0,<9`** (8.0.1 corrige whoosh-ng #657 et #658 ; 8.0.2 #665, préfiltre de la recherche vectorielle ; 8.0.3 et 8.0.4 le traitement des filtres vides ou mal formés ; 8.1.0 ajoute `VectorCache` ; 8.2.0 exige libembedding-ng 2.6, dont les wheels déclarent `py3-none` dans leur métadonnée : avant, `uv pip check` refusait le paquet sur le Python 3.14 de Hermes et `hermes plugins update` échouait, libembedding-ng #226) ; la recherche par le sens n'est activée qu'à
 partir de la 8 (`whoosh_ng_supports_hybrid()`), version avec laquelle elle est testée. Le plugin n'utilise aucune API retirée en 8.0
 (alias `whoosh.utils`, `CacheMiddleware` et `SynonymMiddleware` du cœur, groupes de plugins
 `whoosh.*`). Un index créé en 7.2 se rouvre, se lit et s'écrit en 8.0 : vérifié, migration vers

@@ -19,7 +19,7 @@ from typing import Any, Optional
 __all__ = ["dependency_status", "missing_message", "is_missing_whoosh"]
 
 PLUGIN_ID = "whoosh-memory"
-REQUIREMENT = "whoosh-ng[vector]>=8.1.0,<9"
+REQUIREMENT = "whoosh-ng[vector]>=8.2.0,<9"
 
 
 def _version(dist: str) -> Optional[str]:
