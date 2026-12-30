@@ -58,6 +58,7 @@ from . import (
 from .collections import CollectionError, Collections
 from .config import load_config
 from .feedback import PIN_BOOST, FeedbackStore
+from .instructions import REFUSAL, looks_like_order
 from .photo_jobs import make_describer
 from .progress import Progress
 from .search import _Index, _meta_matches, whoosh_search
@@ -2268,6 +2269,12 @@ class WhooshMemoryProvider(MemoryProvider):
                     "properties": {
                         "id": {"type": "string"},
                         "path": {"type": "string"},
+                        "expect": {"type": "string",
+                                   "description": "Optional, with id: the beginning of the "
+                                                  "text you saw (at least 12 characters). The "
+                                                  "memory is deleted only if it still starts "
+                                                  "that way, so a memory replaced since you "
+                                                  "read it is not lost."},
                     },
                     "additionalProperties": False,
                 },
@@ -2757,6 +2764,8 @@ class WhooshMemoryProvider(MemoryProvider):
             content = str(args.get("content") or "").strip()
             if not content:
                 return {"error": "content est obligatoire"}
+            if looks_like_order(content):
+                return {"error": REFUSAL}
             until = expiry.parse(args.get("expires")) if args.get("expires") else None
             if args.get("expires") and until is None:
                 return {"error": "expires : date future AAAA-MM-JJ ou durée (30d, 12h, 2w)"}
@@ -2792,6 +2801,11 @@ class WhooshMemoryProvider(MemoryProvider):
                     doc = whoosh_open(index_dir, id=args.get("id"), max_chars=1)
                     if doc is None or not self._visible(doc.get("meta") or {}):
                         return {"error": "document introuvable"}
+                    if args.get("expect") and not _starts_like(
+                            whoosh_open(index_dir, id=args.get("id"), max_chars=2000),
+                            str(args["expect"])):
+                        return {"error": "le souvenir a changé depuis que tu l'as lu : relis-le "
+                                         "(whoosh_open) avant de l'oublier", "changed": True}
                     turn_ids = [str(args["id"])]
                 elif self._facts is not None:
                     index = _Index(self._index_dir)
@@ -4089,6 +4103,15 @@ class WhooshMemoryProvider(MemoryProvider):
         tmp.replace(path)
         if self._hermes_home is not None and Path(hermes_home) == self._hermes_home:
             self._config.update(values or {})
+
+
+def _starts_like(doc: Optional[dict[str, Any]], expect: str) -> bool:
+    """Le texte du souvenir commence toujours comme ``expect`` (espaces et casse ignorés)."""
+    def flat(text: str) -> str:
+        return " ".join(str(text or "").split()).casefold()
+
+    want = flat(expect)
+    return bool(doc) and len(want) >= 12 and flat(doc.get("content", "")).startswith(want[:200])
 
 
 # Souvenirs durables (pas des tours bruts), par préfixe d'identifiant.
