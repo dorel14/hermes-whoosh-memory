@@ -71,6 +71,7 @@ from .skills_index import (
     search_with_project,
 )
 from .tools import whoosh_add, whoosh_forget, whoosh_open, whoosh_stats
+from .usage import ELIGIBLE_PREFIXES, UsageStore, decay_factor, idle_days, overview
 from .vectors import (
     VectorState,
     default_similarity,
@@ -189,7 +190,8 @@ SETTING_GROUPS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     ("content", "Contenu indexé", "Ce qui entre dans la mémoire.", (
         "index_sessions", "builtin_memory_sync", "memory_archive", "index_actions",
         "index_delegations", "work_notes", "work_notes_per_turn", "media_memory",
-        "media_video_tool", "memory_retention_days", "skills_index", "skills_max_file_kb",
+        "media_video_tool", "memory_retention_days", "usage_decay", "usage_decay_days",
+        "usage_archive_days", "usage_archive_mode", "skills_index", "skills_max_file_kb",
         "skills_project_dirs")),
     ("collections", "Collections", "Limites et options des collections.", (
         "collection_summaries", "collection_summaries_per_run", "collections_allowed_roots",
@@ -291,6 +293,7 @@ class WhooshMemoryProvider(MemoryProvider):
         self._last_recall_count: Optional[int] = None
         self._last_memory_expansion: list[dict[str, Any]] = []
         self._feedback = FeedbackStore(Path("/nonexistent/feedback.json"))  # avant initialize
+        self._usage = UsageStore(Path("/nonexistent/usage.json"))  # avant initialize
         self._notes: Optional[notes.WorkNotes] = None
         # Un seul verrou pour toutes les opérations d'index (lecture et écriture) :
         # whoosh n'autorise qu'un writer à la fois.
@@ -354,6 +357,7 @@ class WhooshMemoryProvider(MemoryProvider):
         self._hermes_home = Path(hermes_home)
         self._data_dir = self._hermes_home / PROVIDER_NAME
         self._feedback = FeedbackStore(self._data_dir / "feedback.json")
+        self._usage = UsageStore(self._data_dir / "usage.json")
         self._index_dir = self._data_dir / "index"
         self._index_dir.mkdir(parents=True, exist_ok=True)
         self._config = load_config(self._data_dir / "config.json")
@@ -383,6 +387,7 @@ class WhooshMemoryProvider(MemoryProvider):
                 # Chargement du modèle (parfois long) puis rattrapage, hors du tour.
                 self._submit(self._load_embeddings, lock=None)
             self._submit(self._purge_expired)
+            self._submit(self.apply_forgetting)
             days = int(self._config.get("memory_retention_days", 0) or 0)
             if days > 0:
                 from .governance import purge_older_turns
@@ -1244,6 +1249,7 @@ class WhooshMemoryProvider(MemoryProvider):
             if not lines and not card["text"]:
                 return ""
             self._last_recall_count = len(lines) + (1 if card["text"] else 0)
+            self._usage.note_recalled(c["id"] for c in lines)
             block = recalled["block"]
             if len(lines) != len(recalled["lines"]):
                 block = "\n".join([RECALL_HEADER_UNIFIED, *[c["text"] for c in lines]]) \
@@ -1253,6 +1259,7 @@ class WhooshMemoryProvider(MemoryProvider):
         max_chars = int(self._config.get("prefetch_max_chars", 3000))
         blocks: list[str] = []
         count = 0
+        recalled_ids: list[str] = []
         hits = self._memory_hits(query, session_id, top_k * 3)
         lines = [RECALL_HEADER]
         used = len(lines[0])
@@ -1269,6 +1276,7 @@ class WhooshMemoryProvider(MemoryProvider):
             lines.append(line)
             used += len(line)
             count += 1
+            recalled_ids.append(hit.doc_id)
         if len(lines) > 1:
             blocks.append("\n".join(lines))
         veille_block, veille_count = self._prefetch_veille(query)
@@ -1284,17 +1292,63 @@ class WhooshMemoryProvider(MemoryProvider):
             count += 1
         if not count:
             return ""
+        self._usage.note_recalled(recalled_ids)
         self._last_recall_count = count
         return "\n\n".join(blocks)
 
     # -- notes en cours de travail (façon Hindsight Thoughts) ----------------------
+
+    # -- oubli par non-usage (option usage_decay) ---------------------------------------
+
+    def _note_verdict(self, doc_id: str, verdict: str) -> None:
+        """Verdict d'une note de travail : poids de confiance, et usage si le souvenir a servi."""
+        self._feedback.record(doc_id, verdict, "note")
+        if verdict in ("used", "helpful"):
+            self._usage.note_used(doc_id)
+
+    def _hidden_ids(self) -> set[str]:
+        """Souvenirs hors recherche : notes expirées et souvenirs archivés."""
+        gone = self._expiry.expired() if getattr(self, "_expiry", None) is not None else set()
+        return gone | self._usage.archived()
+
+    def _usage_factor(self, hit: Any, now: float) -> Optional[float]:
+        """Facteur de non-usage d'un souvenir (``None`` : option éteinte ou souvenir protégé)."""
+        if not self._config.get("usage_decay", False):
+            return None
+        if hit.doc_id.split(":", 1)[0] not in ELIGIBLE_PREFIXES:
+            return None
+        if self._feedback.weight_of(hit.doc_id)[1]:  # épinglé
+            return None
+        idle = idle_days(hit.doc_id, (hit.meta or {}).get("created_at"), self._usage, now)
+        if idle is None:
+            return None
+        decay = float(self._config.get("usage_decay_days", 90) or 90)
+        archive = float(self._config.get("usage_archive_days", 180) or 180)
+        factor = decay_factor(idle, decay, max(archive, decay + 1))
+        return factor if factor < 1.0 else None
+
+    def forgetting_candidates(self) -> dict[str, Any]:
+        """Souvenirs proposés à l'archivage et souvenirs déjà archivés (page Mémoire)."""
+        return overview(
+            self._data_dir, self._usage,
+            archive_days=float(self._config.get("usage_archive_days", 180) or 180),
+            enabled=bool(self._config.get("usage_decay", False)),
+            protected=self._feedback.pinned())
+
+    def apply_forgetting(self) -> int:
+        """Mode ``auto`` : archive les candidats (appelé au démarrage, hors du tour)."""
+        if not (self._config.get("usage_decay", False)
+                and self._config.get("usage_archive_mode", "propose") == "auto"):
+            return 0
+        ids = [c["id"] for c in self.forgetting_candidates()["candidates"]]
+        return self._usage.archive(ids) if ids else 0
 
     def _start_notes(self) -> None:
         sid = self._session_id or "default"
         self._notes = notes.WorkNotes(
             session_id=sid,
             search=self._notes_search,
-            feedback=lambda doc_id, verdict: self._feedback.record(doc_id, verdict, "note"),
+            feedback=self._note_verdict,
             log_path=self._data_dir / "notes.jsonl",
             max_per_turn=int(self._config.get("work_notes_per_turn", 2)),
         )
@@ -1401,7 +1455,7 @@ class WhooshMemoryProvider(MemoryProvider):
         now = time.time()
         why: dict[str, dict[str, Any]] = {}
         scored = []
-        gone = self._expiry.expired() if getattr(self, "_expiry", None) is not None else set()
+        gone = self._hidden_ids()
         for hit in hits:
             if hit.doc_id in gone:
                 continue  # note expirée : supprimée au prochain démarrage
@@ -1421,6 +1475,10 @@ class WhooshMemoryProvider(MemoryProvider):
             factor *= trust * (PIN_BOOST if pinned else 1.0)
             if pinned:
                 reason["pinned"] = True
+            idle_factor = self._usage_factor(hit, now)
+            if idle_factor is not None:
+                factor *= idle_factor
+                reason["unused"] = round(idle_factor, 2)
             created = (hit.meta or {}).get("created_at")
             if boost and created:
                 try:
@@ -1837,6 +1895,7 @@ class WhooshMemoryProvider(MemoryProvider):
         for doc_id in gone:
             whoosh_forget(str(self._index_dir), id=doc_id)
             self._feedback.forget(doc_id)
+            self._usage.forget(doc_id)
         self._expiry.forget(gone)
         return len(gone)
 
@@ -2669,7 +2728,7 @@ class WhooshMemoryProvider(MemoryProvider):
                     hits = whoosh_search(index_dir, query, top_k=limit, filters=filters,
                                          expansion=exp, **extra)
             hits = self._feedback.apply(hits)
-            gone = self._expiry.expired()
+            gone = self._hidden_ids()
             hits = [h for h in hits if h.doc_id not in gone]
             hits, notes = self._rerank(query, hits)
             out: dict[str, Any] = {"results": [_hit_dict(h) for h in hits[:wanted]]}
@@ -2695,6 +2754,8 @@ class WhooshMemoryProvider(MemoryProvider):
                 entry = self._feedback.record(doc_id, verdict, str(args.get("note") or ""))
             except ValueError as exc:
                 return {"error": str(exc)}
+            if verdict in ("used", "helpful"):
+                self._usage.note_used(doc_id)
             return {"ok": True, "id": doc_id, "weight": entry["weight"]}
 
         if tool_name == "whoosh_facts":
@@ -2751,6 +2812,8 @@ class WhooshMemoryProvider(MemoryProvider):
                 )
             if doc is None or not self._visible(doc.get("meta") or {}):
                 return {"error": "document introuvable"}
+            if doc.get("doc_id") or args.get("id"):
+                self._usage.note_used(str(doc.get("doc_id") or args.get("id")))
             return doc
 
         if tool_name == "whoosh_add":
@@ -2805,6 +2868,7 @@ class WhooshMemoryProvider(MemoryProvider):
                     retracted = self._forget_facts_of(turn_ids)
             for doc_id in [*turn_ids, *retracted]:
                 self._feedback.forget(doc_id)
+                self._usage.forget(doc_id)
                 media.remove_copy(doc_id, self._data_dir)
             self._expiry.forget([*turn_ids, *retracted])
             out: dict[str, Any] = {"removed": removed}
@@ -3615,6 +3679,45 @@ class WhooshMemoryProvider(MemoryProvider):
                 "default": 0,
                 "minimum": 0,
                 "maximum": 36500,
+            },
+            {
+                "key": "usage_decay",
+                "label": "Oublier ce qui ne sert plus",
+                "description": "Un tour de conversation ou une action jamais rappelé ni utilisé "
+                "depuis longtemps pèse moins dans le rappel, puis est proposé à l'archivage. "
+                "Archiver ne supprime rien : le souvenir sort de la recherche et se restaure "
+                "dans l'onglet Mémoire. Les souvenirs épinglés, les faits, le profil, les "
+                "notes explicites, les médias et les collections ne sont jamais concernés.",
+                "type": "boolean",
+                "default": False,
+            },
+            {
+                "key": "usage_decay_days",
+                "label": "Jours sans usage avant que le poids baisse",
+                "description": "Au-delà, le poids du souvenir descend progressivement.",
+                "type": "integer",
+                "default": 90,
+                "minimum": 7,
+                "maximum": 3650,
+            },
+            {
+                "key": "usage_archive_days",
+                "label": "Jours sans usage avant l'archivage",
+                "description": "Au-delà, le souvenir est proposé à l'archivage (ou archivé, "
+                "selon le mode).",
+                "type": "integer",
+                "default": 180,
+                "minimum": 14,
+                "maximum": 3650,
+            },
+            {
+                "key": "usage_archive_mode",
+                "label": "Archivage des souvenirs inutilisés",
+                "description": "propose : la liste est dans l'onglet Mémoire, vous confirmez ; "
+                "auto : archivés au démarrage, restaurables.",
+                "type": "string",
+                "choices": ["propose", "auto"],
+                "default": "propose",
             },
             {
                 "key": "facts_extraction",

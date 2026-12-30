@@ -15,6 +15,14 @@
   // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
   // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
   var WM_EN = {
+    "Souvenirs inutilisés": "Unused memories",
+    "Tout archiver ({0})": "Archive all ({0})",
+    "Sans usage depuis plus de {0} jours. Archiver ne supprime rien.": "Unused for more than {0} days. Archiving deletes nothing.",
+    "Aucun souvenir inutilisé depuis plus de {0} jours.": "No memory unused for more than {0} days.",
+    "{0} jours sans usage · rappelé {1} fois": "{0} idle days · recalled {1} times",
+    "Archiver": "Archive",
+    "Archivés ({0})": "Archived ({0})",
+    "Restaurer": "Restore",
     "Recherche par le sens : enregistrée, active quand whoosh-ng la proposera.": "Search by meaning: saved, active once whoosh-ng provides it.",
     "{0} remplacés · {1} à revoir": "{0} replaced · {1} to review",
     "{0} relation(s)": "{0} relation(s)",
@@ -1508,6 +1516,7 @@
             })) : h("div", { className: "text-sm" }, T("Chargement…")),
           data && data.memory ? h(MemoryDetail, { detail: data.memory, onChange: load }) : null,
           data ? h(RecallTest, null) : null,
+          data ? h(ForgettingPanel, null) : null,
           data ? h(MemoryExplorer, null) : null,
           data ? h(MemoryGraph, null) : null,
           data ? h(SessionsPanel, null) : null,
@@ -1873,6 +1882,46 @@
           h(Btn, { disabled: offset <= 0, onClick: function () { load(Math.max(0, offset - PAGE)); } }, "‹"),
           h("span", null, T("{0}–{1} sur {2}", offset + 1, Math.min(offset + PAGE, data.total), data.total)),
           h(Btn, { disabled: offset + PAGE >= data.total, onClick: function () { load(offset + PAGE); } }, "›")) : null);
+    }
+
+    // Oubli par non-usage : souvenirs jamais rappelés ni utilisés, à archiver ou à garder.
+    function ForgettingPanel() {
+      var _d = useState(null), data = _d[0], setData = _d[1];
+      var _m = useState(""), msg = _m[0], setMsg = _m[1];
+      function load() { api("/memory/forgetting").then(setData).catch(function (e) { setMsg(errText(e)); }); }
+      useEffect(function () { load(); }, []);
+      function archive(ids, archived) {
+        api("/memory/archive", "POST", { ids: ids, archived: archived }).then(function () { load(); })
+          .catch(function (e) { setMsg(errText(e)); });
+      }
+      if (!data || (!data.enabled && !(data.archived || []).length)) return null;
+      var cands = data.candidates || [];
+      var kept = data.archived || [];
+      return h("div", { className: "flex flex-col gap-2 rounded-md border border-border p-3" },
+        h("div", { className: "flex flex-wrap items-center justify-between gap-2" },
+          h("div", { className: "text-sm font-medium" }, T("Souvenirs inutilisés")),
+          cands.length ? h(Btn, { onClick: function () { archive(cands.map(function (c) { return c.id; }), true); } },
+            T("Tout archiver ({0})", data.total_candidates)) : null),
+        msg ? h("div", { className: "text-xs text-muted-foreground" }, msg) : null,
+        data.enabled ? h("div", { className: "text-xs text-muted-foreground" },
+          cands.length ? T("Sans usage depuis plus de {0} jours. Archiver ne supprime rien.", data.days)
+            : T("Aucun souvenir inutilisé depuis plus de {0} jours.", data.days)) : null,
+        cands.map(function (c) {
+          return h("div", { key: c.id, className: "rounded border border-border p-2 text-xs" },
+            h("div", { className: "flex flex-wrap items-center justify-between gap-2" },
+              h("span", { className: "font-medium" }, T("{0} jours sans usage · rappelé {1} fois", c.idle_days, c.recalled)),
+              h(Btn, { onClick: function () { archive([c.id], true); } }, T("Archiver"))),
+            h("div", { style: { whiteSpace: "pre-wrap" } }, c.text),
+            h("div", { className: "font-mono text-muted-foreground" }, c.id));
+        }),
+        kept.length ? h("div", { className: "text-xs font-medium" }, T("Archivés ({0})", kept.length)) : null,
+        kept.map(function (c) {
+          return h("div", { key: c.id, className: "rounded border border-border p-2 text-xs" },
+            h("div", { className: "flex items-center justify-between gap-2" },
+              h("span", { className: "font-mono text-muted-foreground" }, c.id),
+              h(Btn, { onClick: function () { archive([c.id], false); } }, T("Restaurer"))),
+            h("div", { style: { whiteSpace: "pre-wrap" } }, c.text));
+        }));
     }
 
     // Explorateur de la mémoire (étape 3) : parcourir, épingler, oublier, exporter, importer.
@@ -3094,7 +3143,7 @@
       var body = pane === "graph" ? h(MemoryGraph, null) : pane === "sessions" ? h(SessionsPanel, null)
         : pane === "recall" ? h(RecallTest, null) : pane === "notes" ? h(WorkNotesPanel, null)
         : pane === "hermes" ? (st && st.memory ? h(MemoryDetail, { detail: st.memory, onChange: props.status.load }) : T("Chargement…"))
-        : h(MemoryExplorer, null);
+        : h("div", { className: "flex flex-col gap-3" }, h(ForgettingPanel, null), h(MemoryExplorer, null));
       return h("div", { className: "flex flex-col gap-3" },
         h("div", { className: "flex flex-wrap gap-2" }, panes.map(function (x) {
           return h(Btn, { key: x[0], active: pane === x[0], onClick: function () { setPane(x[0]); } }, x[1]);

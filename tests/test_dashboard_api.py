@@ -521,3 +521,24 @@ def test_entity_graph_route(client):
     got = client.get(f"{api}/memory/graph").json()
     assert got["enabled"] and len(got["nodes"]) == 2 and got["edges"][0]["relation"] == \
         "travaille sur"
+
+
+def test_forgetting_proposals_archive_and_restore(client):
+    api = "/api/plugins/whoosh-memory"
+    client.module._engine()
+    tools = __import__("importlib").import_module(client.module._PKG + ".tools")
+    index = str(client.home / "whoosh-memory" / "index")
+    tools.whoosh_add(index, id="turn:s:old", path="session:s", title="cli", type="session_turn",
+                     content="Vieille discussion",
+                     meta={"session_id": "s", "created_at": 1600000000})
+    tools.whoosh_add(index, id="explicit:n", path="explicit:n", title="Note", type="explicit",
+                     content="Note ancienne", meta={"created_at": 1600000000})
+    page = client.get(f"{api}/memory/forgetting").json()
+    assert [c["id"] for c in page["candidates"]] == ["turn:s:old"]  # la note n'est pas éligible
+    assert client.post(f"{api}/memory/archive", json={"ids": ["turn:s:old"]}).json()["changed"] == 1
+    page = client.get(f"{api}/memory/forgetting").json()
+    assert page["candidates"] == [] and [a["id"] for a in page["archived"]] == ["turn:s:old"]
+    assert client.post(f"{api}/memory/archive", json={"ids": ["turn:s:old"], "archived": False}
+                       ).json()["changed"] == 1
+    assert client.get(f"{api}/memory/forgetting").json()["archived"] == []
+    assert client.post(f"{api}/memory/archive", json={"ids": []}).status_code == 400
