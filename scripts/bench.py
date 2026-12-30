@@ -187,7 +187,8 @@ def main() -> int:
     rows = []
     runs = [(mode, mode, LABELS[mode], "false") for mode in MODES]
     if use_vectors:
-        runs += [("hybrid-rrf", "synonyms", "Hybride RRF + synonymes (défaut)", "auto"),
+        runs += [("hybrid-rrf-off", "off", "Hybride RRF sans synonymes", "auto"),
+                 ("hybrid-rrf", "synonyms", "Hybride RRF + synonymes (défaut)", "auto"),
                  ("hybrid-weighted", "synonyms", "Hybride pondéré (α 0,65) + synonymes",
                   "weighted")]
     for mode, expansion, label, hybrid in runs:

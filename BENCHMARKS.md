@@ -67,6 +67,7 @@ Résultats bruts : `bench/results-*.json` (`*-e5.json` : avec embeddings). Versi
 | BM25 seul | 0,580 | 0,640 | 0,610 | 0,90 | 0,05 | 1,00 | 12 / 22 ms |
 | BM25 + synonymes | 0,600 | 0,660 | 0,630 | 0,90 | 0,10 | 1,00 | 14 / 22 ms |
 | BM25 + synonymes + PRF | 0,600 | 0,660 | 0,630 | 0,90 | 0,10 | 1,00 | 22 / 28 ms |
+| hybride RRF, e5-small, sans synonymes | 0,760 | 0,840 | 0,789 | 0,95 | 0,45 | 1,00 | 16 / 19 ms |
 | **hybride RRF, e5-small (défaut avec embeddings)** | **0,760** | **0,840** | **0,789** | 0,95 | 0,45 | 1,00 | 20 / 24 ms |
 | hybride pondéré (α 0,65), e5-small | 0,700 | 0,840 | 0,758 | 0,90 | 0,35 | 1,00 | 20 / 28 ms |
 | référence : 5 derniers ajouts | 0,020 | 0,100 | 0,046 | — | — | — | — |
@@ -87,6 +88,7 @@ servir aussi le français.
 | BM25 seul | 0,640 | 0,700 | 0,661 | 1,00 | 0,10 | 1,00 | 6 / 11 ms |
 | BM25 + synonymes (défaut sans embeddings) | 0,700 | 0,740 | 0,714 | 1,00 | 0,25 | 1,00 | 7 / 9 ms |
 | BM25 + synonymes + PRF | 0,700 | 0,740 | 0,708 | 1,00 | 0,25 | 1,00 | 16 / 30 ms |
+| hybride RRF, e5-small, sans synonymes | 0,720 | 0,840 | 0,767 | 1,00 | 0,30 | 1,00 | 15 / 20 ms |
 | **hybride RRF, e5-small (défaut avec embeddings)** | **0,760** | **0,860** | **0,800** | 1,00 | 0,40 | 1,00 | 23 / 31 ms |
 | hybride pondéré (α 0,65), e5-small | 0,720 | 0,820 | 0,767 | 1,00 | 0,30 | 1,00 | 22 / 31 ms |
 | référence : 5 derniers ajouts | 0,020 | 0,100 | 0,046 | — | — | — | — |
@@ -103,6 +105,17 @@ servir aussi le français.
 plus abondant, gêne davantage les vecteurs que les mots : premier rang 0,72 contre 0,76 à 330
 documents. La latence reste sous 100 ms au p95. L'indexation inclut le calcul de chaque vecteur
 (environ 55 ms par document sur 2 vCPU), fait en arrière-plan.
+
+### Ce que les synonymes apportent (mesuré le 2026-12-30)
+
+- **Par les mots seuls (BM25)** : +0,02 à +0,06 de Recall@1 (EN 0,580 → 0,600 ; FR 0,640 → 0,700),
+  surtout sur les paraphrases (FR 0,10 → 0,25), pour environ +1 ms.
+- **Avec les embeddings (hybride RRF)** : FR +0,04 de Recall@1 et +0,033 de MRR
+  (0,767 → 0,800, paraphrases 0,30 → 0,40) ; **EN aucun effet** (0,789 des deux côtés). Le
+  sens est déjà couvert par les vecteurs, les synonymes ne servent qu'au français.
+- Le retour d'information (PRF) n'apporte rien sur ce corpus et coûte 6 à 12 ms de plus.
+- 50 questions par langue : un écart de 0,02 est une question. Ce sont des tendances, pas une
+  preuve ; le corpus français a été traduit sans voir le dictionnaire (voir Méthode).
 
 ## Rappel automatique avant chaque tour (`prefetch`)
 
