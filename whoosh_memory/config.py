@@ -43,6 +43,10 @@ DEFAULTS: Dict[str, Any] = {
     "photos_sensitive_display": "blur",  # blur | hide | show (dashboard)
     "photos_sensitive_rule": "niveau: nsfw",
     "memory_retention_days": 0,  # 0 : tout garder
+    "usage_decay": False,  # oubli par non-usage : poids en baisse puis candidat à l'archivage
+    "usage_decay_days": 90,  # jours sans usage avant que le poids baisse
+    "usage_archive_days": 180,  # jours sans usage avant d'être candidat à l'archivage
+    "usage_archive_mode": "propose",  # propose | auto
     "facts_extraction": False,  # faits extraits en fin de conversation (modèle auxiliaire)
     "facts_min_turns": 2,
     "facts_consolidation": False,

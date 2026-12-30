@@ -988,9 +988,39 @@ def memory_forget(body: dict = Body(...)) -> dict[str, Any]:
             for fact_id in retracted:
                 tools.whoosh_forget(index_dir, id=fact_id)
     feedback = _feedback_store()
+    usage = _usage_store()
     for item in (doc_id, *retracted):
         feedback.forget(item)
+        usage.forget(item)
     return {"removed": removed, "facts_retracted": retracted}
+
+
+def _usage_store():
+    _engine()
+    return importlib.import_module(f"{_PKG}.usage").UsageStore(_data_dir() / "usage.json")
+
+
+@router.get("/memory/forgetting")
+def memory_forgetting() -> dict[str, Any]:
+    """Souvenirs inutilisés proposés à l'archivage, et souvenirs déjà archivés."""
+    cfg = _config()
+    return importlib.import_module(f"{_PKG}.usage").overview(
+        _data_dir(), _usage_store(),
+        archive_days=float(cfg.get("usage_archive_days", 180) or 180),
+        enabled=bool(cfg.get("usage_decay", False)),
+        protected=_feedback_store().pinned())
+
+
+@router.post("/memory/archive")
+def memory_archive_docs(body: dict = Body(...)) -> dict[str, Any]:
+    """Archive (``archived`` vrai) ou restaure des souvenirs : rien n'est supprimé."""
+    ids = [str(i) for i in (body.get("ids") or []) if i]
+    if not ids:
+        raise _http(400, "ids est obligatoire")
+    store = _usage_store()
+    if body.get("archived", True):
+        return {"changed": store.archive(ids)}
+    return {"changed": store.restore(ids)}
 
 
 @router.get("/memory/export")

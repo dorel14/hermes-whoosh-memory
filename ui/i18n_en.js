@@ -2,6 +2,14 @@
 // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
 // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
 var WM_EN = {
+  "Souvenirs inutilisés": "Unused memories",
+  "Tout archiver ({0})": "Archive all ({0})",
+  "Sans usage depuis plus de {0} jours. Archiver ne supprime rien.": "Unused for more than {0} days. Archiving deletes nothing.",
+  "Aucun souvenir inutilisé depuis plus de {0} jours.": "No memory unused for more than {0} days.",
+  "{0} jours sans usage · rappelé {1} fois": "{0} idle days · recalled {1} times",
+  "Archiver": "Archive",
+  "Archivés ({0})": "Archived ({0})",
+  "Restaurer": "Restore",
   "Recherche par le sens : enregistrée, active quand whoosh-ng la proposera.": "Search by meaning: saved, active once whoosh-ng provides it.",
   "{0} remplacés · {1} à revoir": "{0} replaced · {1} to review",
   "{0} relation(s)": "{0} relation(s)",

@@ -749,6 +749,13 @@ L'écran État du tableau de bord a un panneau **Explorer la mémoire** :
 - **Durée de conservation** (`memory_retention_days`, onglet Réglages) : au démarrage, les
   tours de conversation plus anciens sont supprimés, sauf les épinglés. Les faits, notes et
   entrées de MEMORY.md restent. Avec 0 (défaut), tout est gardé.
+- **Oubli par non-usage** (`usage_decay`, onglet Réglages, éteint par défaut) : le plugin note
+  quand un souvenir est rappelé ou utilisé (`usage.json`). Un tour de conversation ou une action
+  sans usage depuis `usage_decay_days` (90) pèse de moins en moins dans le rappel, puis, après
+  `usage_archive_days` (180), est proposé à l'archivage dans l'onglet Mémoire (ou archivé au
+  démarrage avec `usage_archive_mode: auto`). **Archiver ne supprime rien** : le souvenir sort
+  de la recherche et se restaure d'un clic. Épinglés, faits, profil, notes, médias et collections
+  ne sont jamais concernés.
 
 ## Faits tirés des conversations (optionnel)
 

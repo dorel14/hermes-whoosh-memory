@@ -275,6 +275,26 @@ EN: dict[str, str] = {
     "souvenirs épinglés. Les faits, notes et entrées de MEMORY.md restent. 0 : tout garder.":
         "At start, older conversation turns are removed from memory, except pinned memories. "
         "Facts, notes and MEMORY.md entries stay. 0: keep everything.",
+    "Oublier ce qui ne sert plus": "Forget what is no longer used",
+    "Un tour de conversation ou une action jamais rappelé ni utilisé depuis longtemps pèse moins "
+    "dans le rappel, puis est proposé à l'archivage. Archiver ne supprime rien : le souvenir sort "
+    "de la recherche et se restaure dans l'onglet Mémoire. Les souvenirs épinglés, les faits, le "
+    "profil, les notes explicites, les médias et les collections ne sont jamais concernés.":
+        "A conversation turn or action that has not been recalled or used for a long time weighs "
+        "less in recall, then is offered for archiving. Archiving deletes nothing: the memory "
+        "leaves search and can be restored in the Memory tab. Pinned memories, facts, the profile, "
+        "explicit notes, media and collections are never affected.",
+    "Jours sans usage avant que le poids baisse": "Idle days before the weight drops",
+    "Au-delà, le poids du souvenir descend progressivement.":
+        "Beyond this, the memory's weight decreases gradually.",
+    "Jours sans usage avant l'archivage": "Idle days before archiving",
+    "Au-delà, le souvenir est proposé à l'archivage (ou archivé, selon le mode).":
+        "Beyond this, the memory is offered for archiving (or archived, depending on the mode).",
+    "Archivage des souvenirs inutilisés": "Archiving of unused memories",
+    "propose : la liste est dans l'onglet Mémoire, vous confirmez ; auto : archivés au "
+    "démarrage, restaurables.":
+        "propose: the list is in the Memory tab and you confirm; auto: archived at start, "
+        "restorable.",
     "Faits tirés des conversations": "Facts from conversations",
     "En fin de conversation, le modèle auxiliaire de Hermes (tâche whoosh_memory_facts) en "
     "extrait les faits durables : préférences, décisions, engagements. Chacun garde ses sources "
