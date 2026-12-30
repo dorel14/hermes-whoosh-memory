@@ -31,6 +31,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
+from .instructions import looks_like_order
+
 logger = logging.getLogger(__name__)
 
 AUX_TASK_KEY = "whoosh_memory_facts"
@@ -512,6 +514,8 @@ def _valid(fact: Any) -> Optional[dict[str, Any]]:
         return None
     if re.search(r"(?i)\b(password|mot de passe|api[_ -]?key|token|secret)\b\s*[:=]", text):
         return None  # jamais de secret, même si le modèle en renvoie un
+    if looks_like_order(text):
+        return None  # une règle pour l'agent va dans la mémoire intégrée de Hermes
     kind = str(fact.get("kind") or "fact")
     return {"text": text, "kind": kind if kind in KINDS else "fact", "subject": subject,
             "attribute": attribute,

@@ -92,8 +92,8 @@ puis `hermes memory setup` pour activer le plugin. Les options se règlent dans 
 |-------|------|
 | `whoosh_search(query, limit=5, platform?, author?, since?, until?, this_chat?)` | Recherche plein texte (BM25) dans les souvenirs, filtrable par plateforme, auteur, date et conversation |
 | `whoosh_open(id \| path, offset, max_chars)` | Lit un document, page par page |
-| `whoosh_add(content, title?)` | Enregistre une note (l'id est généré) |
-| `whoosh_forget(id \| path)` | Supprime un document |
+| `whoosh_add(content, title?)` | Enregistre une note (l'id est généré). Un ordre pour l'agent (« réponds toujours en russe ») est refusé : sa place est la mémoire intégrée de Hermes (`MEMORY.md`, `USER.md`), dans le prompt à chaque tour ; l'extraction de faits les écarte aussi |
+| `whoosh_forget(id \| path, expect?)` | Supprime un document. Avec `expect` (début du texte lu, 12 caractères au moins), le souvenir n'est supprimé que s'il commence toujours ainsi : un souvenir remplacé depuis la lecture n'est pas perdu |
 | `whoosh_skill_search(query, limit=5, category?)` | Trouve le skill **et la section** pertinents (procédures, commandes, fichiers annexes) |
 | `whoosh_reindex(target="skills", full=false)` | Réindexe les skills à la demande |
 | `whoosh_collections(action=list\|create\|update\|index\|drop, …)` | Gère les collections (index dédiés créés à la demande) |
