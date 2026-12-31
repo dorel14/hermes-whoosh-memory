@@ -73,6 +73,12 @@ class VectorState:
         with self._lock:
             return bool(key) and self.data.get("key") == key and bool(self.data.get("ready"))
 
+    def sparse_ready_for(self, sparse_key: str) -> bool:
+        """Tous les documents ont aussi leur vecteur creux ``sparse_key`` (troisième liste)."""
+        with self._lock:
+            return (bool(sparse_key) and self.data.get("sparse_key") == sparse_key
+                    and bool(self.data.get("sparse_ready")) and bool(self.data.get("ready")))
+
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
             return dict(self.data)
@@ -92,10 +98,16 @@ class VectorState:
             logger.debug("whoosh-memory: état des vecteurs non enregistré : %s", exc)
 
 
-def vectorize_batch(index: Any, embeddings: Any, state: VectorState) -> bool:
+def vectorize_batch(index: Any, embeddings: Any, state: VectorState,
+                    sparse: Optional[Any] = None) -> bool:
     """Calcule un lot de vecteurs manquants. ``True`` s'il en reste à calculer.
 
     ``index`` : ``search._Index`` ouvert ; ``embeddings`` : ``embeddings.Embeddings`` disponible.
+    ``sparse`` : :class:`whoosh_memory.sparse.SparseModel` (réglage ``sparse_model``) : les
+    vecteurs creux se calculent avec les denses, dans la même mise à jour du document (les
+    termes creux ne sont pas stockés : écrire les denses seuls les perdrait). ``state`` suit
+    alors les deux : prêt quand tous les documents ont les deux. Une erreur du modèle creux est
+    notée dans ``state`` ; les vecteurs denses suivent leur cours.
     """
     key = embeddings.key
     if not whoosh_ng_supports_hybrid():
@@ -111,20 +123,42 @@ def vectorize_batch(index: Any, embeddings: Any, state: VectorState) -> bool:
             f"dimension : le modèle produit {native or embeddings.dim} valeurs, l'index en "
             f"attend {dim}. Régler embedding_dim ou choisir un modèle de {dim} dimensions."))
         return False
-    docs = index.missing_vectors(key, BATCH)
+    sparse_key = sparse.key if sparse is not None else ""
+    sparse_error = ""
+    docs = index.missing_vectors(key, BATCH, sparse_key)
     if docs:
         vectors = embeddings.embed_passages([d["text"][:MAX_CHARS] for d in docs])
         got = {d["doc_id"]: v for d, v in zip(docs, vectors) if v is not None and d["doc_id"]}
         if not got:
             state.update(key=key, error="le modèle n'a renvoyé aucun vecteur")
             return False
-        index.set_vectors(got, key)
-    done, total = index.vector_progress(key)
+        creux: dict[str, dict[str, float]] = {}
+        if sparse is not None:
+            try:
+                ids = list(got)
+                texts = {d["doc_id"]: d["text"] for d in docs}
+                for doc_id, vector in zip(ids, sparse.encode_passages([texts[i] for i in ids])):
+                    if vector:
+                        creux[doc_id] = vector
+            except Exception as exc:  # téléchargement, mémoire… : les denses passent quand même
+                sparse_error = f"modèle creux : {exc}"
+                logger.warning("whoosh-memory: %s", sparse_error)
+        index.set_vectors(got, key, creux, "" if sparse_error else sparse_key)
+        if sparse_error:
+            # Denses écrits, creux non : ces documents restent « manquants » et la recherche reste
+            # à deux listes ; une nouvelle écriture retentera. Pas de reprise en boucle.
+            state.update(key=key, error=sparse_error)
+            return False
+    done, total = index.vector_progress(key, sparse_key)
     remaining = total - done
     # Une fois prêt pour ce modèle, le reste : un nouveau souvenir sans vecteur est encore
     # trouvé par les mots, et le lot suivant le rattrape.
+    sparse_ready = bool(sparse_key) and (
+        remaining <= 0 or (state.snapshot().get("sparse_key") == sparse_key
+                           and bool(state.snapshot().get("sparse_ready"))))
     state.update(key=key, done=done, total=total,
-                 ready=remaining <= 0 or state.ready_for(key), error="")
+                 ready=remaining <= 0 or state.ready_for(key), error=sparse_error,
+                 sparse_key=sparse_key, sparse_ready=sparse_ready)
     return remaining > 0
 
 

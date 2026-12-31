@@ -70,7 +70,12 @@ def _libembedding_list(kind: str, cache_dir: Optional[Path]) -> dict[str, Any]:
     except Exception as exc:
         return {"options": [], "source": "libembedding-ng",
                 "error": f"libembedding-ng absent : {exc}"}
-    listing = models.list_reranker_models() if kind == "reranker" else models.list_text_models()
+    if kind == "reranker":
+        listing = models.list_reranker_models()
+    elif kind == "sparse":
+        listing = models.list_sparse_models()
+    else:
+        listing = models.list_text_models()
     dirs = _libembedding_cache_dirs(cache_dir)
     seen: dict[str, dict[str, Any]] = {}
     for info in listing:
@@ -173,6 +178,13 @@ def embedding_models(provider: str, *, cache_dir: Optional[Path] = None,
     return {"options": [], "source": "", "error": "aucun fournisseur d'embeddings choisi"}
 
 
+def sparse_models(*, cache_dir: Optional[Path] = None) -> dict[str, Any]:
+    """Modèles creux de libembedding-ng (réglage ``sparse_model``)."""
+    listing = _libembedding_list("sparse", cache_dir)
+    listing["options"].insert(0, {"value": "", "label": "aucun", "installed": True})
+    return listing
+
+
 def rerank_models(*, cache_dir: Optional[Path] = None) -> dict[str, Any]:
     listing = _libembedding_list("reranker", cache_dir)
     listing["options"].insert(0, {"value": "", "label": "aucun", "installed": True})
@@ -223,4 +235,4 @@ def list_dirs(path: str = "") -> dict[str, Any]:
 
 __all__ = ["AGENT_CONTEXTS", "HIDDEN_DIRS", "LOCAL_PLATFORMS", "PHOTO_LANGUAGES",
            "embedding_models", "list_dirs", "openai_models", "platforms",
-           "rerank_models"]
+           "rerank_models", "sparse_models"]

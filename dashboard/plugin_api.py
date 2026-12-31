@@ -339,6 +339,11 @@ def _vectors_status() -> dict[str, Any]:
         "ready": bool(state.get("ready")) and current,
         "error": _t(str(state.get("error", ""))) if state.get("error") else "",
     })
+    sparse = str(config.get("sparse_model") or "")
+    if sparse:
+        out["sparse_model"] = sparse
+        out["sparse_ready"] = (bool(state.get("sparse_ready")) and current
+                               and state.get("sparse_key") == f"sparse:{sparse}")
     return out
 
 
@@ -1250,6 +1255,8 @@ def settings_options(body: dict = Body(default={})) -> dict[str, Any]:
             ollama_host=str(config.get("ollama_host") or "http://localhost:11434"))
     if key == "rerank_model":
         return options.rerank_models(cache_dir=cache_dir)
+    if key == "sparse_model":
+        return options.sparse_models(cache_dir=cache_dir)
     if key == "vision_openai_model":
         vision = importlib.import_module(f"{_PKG}.vision")
         headers = vision.auth_headers(

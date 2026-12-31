@@ -82,6 +82,7 @@ DEFAULTS: Dict[str, Any] = {
     "hybrid_weight_bm25": 0.65,
     "hybrid_weight_vector": 0.35,
     # --- Embeddings (local, optional) ---
+    "sparse_model": "",  # vecteurs creux libembedding-ng (vide : aucun) : 3e liste de la fusion RRF
     "embedding_provider": "none",  # opt-in : libembedding | fastembed | sentence-transformers | ollama
     "embedding_model": "multilingual-e5-small",  # multilingue, 384 dimensions
     "query_variations": "auto",  # formes anglaises des mots : auto (Hermes en anglais) | on | off

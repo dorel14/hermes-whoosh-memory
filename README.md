@@ -915,6 +915,12 @@ ce qui a été décidé, une chronologie.
 
 ### Reclassement par cross-encoder (optionnel)
 
+`sparse_model`, vide par défaut, ajoute une troisième liste à la fusion RRF : des vecteurs creux
+(SPLADE ou équivalent) calculés par libembedding-ng. Il faut le vecteur dense et whoosh-ng ≥ 8.2.
+Les vecteurs se calculent en arrière-plan ; la liste n'est utilisée qu'une fois tous les souvenirs
+équipés. Mesuré : +0,015 à +0,032 de MRR pour ~4 ms (voir `BENCHMARKS.md`). Modèle multilingue de
+503 Mo : à activer en connaissance de cause.
+
 `rerank_model`, vide par défaut, désigne un cross-encoder local de libembedding-ng. Il relit les
 `rerank_candidates` premiers résultats (20) avec la question et les remet dans l'ordre.
 

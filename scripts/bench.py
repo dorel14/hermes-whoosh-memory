@@ -101,6 +101,9 @@ def main() -> int:
     ap.add_argument("--embedding-dim", type=int, default=384)
     ap.add_argument("--rerank-model", default="",
                     help="cross-encoder libembedding-ng (ex. BAAI/bge-reranker-v2-m3)")
+    ap.add_argument("--sparse-model", default="",
+                    help="modèle creux libembedding-ng (ex. dorel14/opensearch-neural-sparse-"
+                         "encoding-multilingual-v1-int8) : ajoute la 3e liste de la fusion RRF")
     args = ap.parse_args()
 
     c = _corpus(args.corpus)
@@ -115,6 +118,8 @@ def main() -> int:
                         embedding_model=args.embedding_model, embedding_dim=args.embedding_dim)
     if args.rerank_model:
         settings["rerank_model"] = args.rerank_model
+    if args.sparse_model and use_vectors:
+        settings["sparse_model"] = args.sparse_model
     if settings:
         (home / "whoosh-memory").mkdir(parents=True, exist_ok=True)
         (home / "whoosh-memory" / "config.json").write_text(json.dumps(settings),
@@ -147,7 +152,9 @@ def main() -> int:
         while time.perf_counter() - start < 3600:
             p._flush()
             status = p.vectors_status()
-            if status.get("error") or (status.get("active") and status.get("done") == n_docs):
+            sparse_ok = not args.sparse_model or status.get("sparse_active")
+            if status.get("error") or (status.get("active") and sparse_ok
+                                       and status.get("done") == n_docs):
                 break
             time.sleep(0.2)
         vectors_s = round(time.perf_counter() - start, 2)
@@ -190,7 +197,12 @@ def main() -> int:
         runs += [("hybrid-rrf", "synonyms", "Hybride RRF + synonymes (défaut)", "auto"),
                  ("hybrid-weighted", "synonyms", "Hybride pondéré (α 0,65) + synonymes",
                   "weighted")]
+    if args.sparse_model and use_vectors:  # même index, avec puis sans la troisième liste
+        runs += [("hybrid-rrf-sparse", "synonyms", "Hybride RRF + synonymes + creux", "auto"),
+                 ("hybrid-rrf-sparse-off", "off", "Hybride RRF + creux, sans synonymes", "auto")]
     for mode, expansion, label, hybrid in runs:
+        if args.sparse_model and use_vectors:
+            p._config["sparse_model"] = args.sparse_model if "sparse" in mode else ""
         p._config["query_expansion"] = expansion
         p._config["hybrid_enabled"] = "false" if hybrid == "false" else "auto"
         p._config["hybrid_method"] = "weighted" if hybrid == "weighted" else "rrf"

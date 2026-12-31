@@ -15,6 +15,8 @@
   // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
   // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
   var WM_EN = {
+    "Vecteurs creux actifs ({0})": "Sparse vectors active ({0})",
+    "Vecteurs creux : calcul en cours ({0}) ; recherche à deux listes en attendant": "Sparse vectors: computing ({0}); two-list search meanwhile",
     "Recherche par le sens : enregistrée, active quand whoosh-ng la proposera.": "Search by meaning: saved, active once whoosh-ng provides it.",
     "{0} remplacés · {1} à revoir": "{0} replaced · {1} to review",
     "{0} relation(s)": "{0} relation(s)",
@@ -1487,6 +1489,9 @@
             data.vectors.error ? T("Recherche par le sens indisponible : {0}", data.vectors.error)
               : data.vectors.ready ? T("Recherche par le sens active ({0}, {1} souvenirs)", data.vectors.model, count(data.vectors.done))
                 : T("Recherche par le sens : calcul des vecteurs {0} / {1} ; recherche par mots en attendant", count(data.vectors.done), count(data.vectors.total))) : null,
+          data && data.vectors && data.vectors.enabled && data.vectors.sparse_model ? h("div", { className: "text-xs text-muted-foreground" },
+            data.vectors.sparse_ready ? T("Vecteurs creux actifs ({0})", data.vectors.sparse_model)
+              : T("Vecteurs creux : calcul en cours ({0}) ; recherche à deux listes en attendant", data.vectors.sparse_model)) : null,
           data && data.facts && data.facts.enabled ? h("div", { className: "text-xs text-muted-foreground", title: HELP.facts },
             T("Faits tirés des conversations : {0} actuels, {1} remplacés, {2} retirés ({3} conversations lues)",
               count(data.facts.active || 0), count(data.facts.superseded || 0), count(data.facts.retracted || 0), count(data.facts.sessions || 0)) +

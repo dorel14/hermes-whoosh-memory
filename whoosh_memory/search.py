@@ -17,6 +17,7 @@ que la colonne vectorielle existe, sinon BM25 seul.
 
 from __future__ import annotations
 
+import logging
 import math
 import threading
 import os
@@ -25,6 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Optional, Sequence
 
+logger = logging.getLogger(__name__)
 
 _QMARK_RE = re.compile(r"[?¿]")
 
@@ -132,6 +134,16 @@ except Exception:  # ImportError / ModuleNotFoundError / numpy absent
     VectorSearcher = None
     _VECTOR_AVAILABLE = False
 
+# Champ de vecteurs creux (whoosh-ng ≥ 8.1) : troisième liste de la recherche hybride.
+try:
+    from whoosh_modern.sparse import SPARSE, SparseQuery
+
+    _SPARSE_AVAILABLE = True
+except Exception:  # ImportError / numpy absent
+    SPARSE = None
+    SparseQuery = None
+    _SPARSE_AVAILABLE = False
+
 
 #: Métadonnées d'un souvenir (v0.9) : d'où il vient et qui l'a écrit.
 #: ``scope`` identifie la conversation (clé de session du gateway, sinon plateforme + chat).
@@ -151,8 +163,12 @@ def _meta_field_types() -> dict:
 
 
 def _extra_field_types() -> dict:
-    """Champs techniques : ``emb_model`` = modèle qui a calculé le vecteur du document."""
-    return {"emb_model": ID(stored=True)}
+    """Champs techniques : ``emb_model`` / ``sparse_model`` = modèles qui ont calculé le vecteur
+    dense et le vecteur creux du document ; ``sparse`` = les termes pondérés (non stockés)."""
+    types = {"emb_model": ID(stored=True), "sparse_model": ID(stored=True)}
+    if _SPARSE_AVAILABLE:
+        types["sparse"] = SPARSE(stored=False)
+    return types
 
 
 def _make_schema(dimension: int) -> Schema:
@@ -408,30 +424,58 @@ class _Index:
             return None
         return int(getattr(self._whoosh.schema["embedding"], "dimension", 0) or 0) or None
 
-    def vector_progress(self, key: str) -> tuple[int, int]:
-        """``(documents vectorisés par le modèle key, documents)``."""
+    def _has_sparse_field(self) -> bool:
+        return bool(self._whoosh is not None and _SPARSE_AVAILABLE
+                    and "sparse" in self._whoosh.schema.names())
+
+    def _done_query(self, key: str, sparse_key: str = "") -> Any:
+        """Documents qui ont le vecteur dense ``key`` (et le vecteur creux ``sparse_key``)."""
+        from whoosh.query import And, Term
+
+        terms = [Term("emb_model", key)]
+        if sparse_key:
+            terms.append(Term("sparse_model", sparse_key))
+        return And(terms) if len(terms) > 1 else terms[0]
+
+    def vector_progress(self, key: str, sparse_key: str = "") -> tuple[int, int]:
+        """``(documents vectorisés par le modèle key, documents)`` ; avec ``sparse_key``, seuls
+        comptent ceux qui ont aussi le vecteur creux."""
         if self._whoosh is None:
             return 0, 0
         with self._whoosh.searcher() as searcher:
             total = searcher.doc_count()
-            done = searcher.doc_frequency("emb_model", key) if key else 0
+            if not key:
+                done = 0
+            elif sparse_key and self._has_sparse_field():
+                done = len(searcher.search(self._done_query(key, sparse_key), limit=None,
+                                           scored=False))
+            else:
+                done = searcher.doc_frequency("emb_model", key)
         return min(done, total), total
 
-    def missing_vectors(self, key: str, limit: int) -> list[dict]:
-        """Jusqu'à ``limit`` documents sans vecteur du modèle ``key`` : ``{doc_id, text}``."""
+    def missing_vectors(self, key: str, limit: int, sparse_key: str = "") -> list[dict]:
+        """Jusqu'à ``limit`` documents sans vecteur du modèle ``key`` (ou sans vecteur creux
+        ``sparse_key``) : ``{doc_id, text}``."""
         if self._whoosh is None:
             return []
-        from whoosh.query import Every, Term
+        from whoosh.query import Every
 
+        mask = self._done_query(key, sparse_key if self._has_sparse_field() else "")
         with self._whoosh.searcher() as searcher:
-            results = searcher.search(Every(), mask=Term("emb_model", key), limit=limit,
-                                      scored=False)
+            results = searcher.search(Every(), mask=mask, limit=limit, scored=False)
             return [{"doc_id": h.get("doc_id", ""),
                      "text": f"{h.get('title', '')}\n{h.get('content', '')}".strip()}
                     for h in results]
 
-    def set_vectors(self, vectors: dict[str, Sequence[float]], key: str) -> int:
-        """Range les vecteurs (``doc_id`` → vecteur) sans toucher au reste du document."""
+    def set_vectors(self, vectors: dict[str, Sequence[float]], key: str,
+                    sparse: Optional[dict[str, dict[str, float]]] = None,
+                    sparse_key: str = "") -> int:
+        """Range les vecteurs (``doc_id`` → vecteur) sans toucher au reste du document.
+
+        ``sparse`` (``doc_id`` → termes pondérés) et ``sparse_key`` : vecteurs creux, écrits dans
+        la même mise à jour. Les termes creux ne sont pas stockés : réécrire un document sans
+        eux les perd, donc le repère ``sparse_model`` est alors retiré et le document revient
+        dans les manquants."""
         if self._whoosh is None or not vectors or "embedding" not in self._whoosh.schema.names():
             return 0
         names = set(self._whoosh.schema.names())
@@ -446,6 +490,13 @@ class _Index:
                     fields = {k: v for k, v in stored.items() if k in names}
                     fields["embedding"] = l2_normalize(vector)
                     fields["emb_model"] = key
+                    fields.pop("sparse_model", None)
+                    if sparse_key and "sparse" in names:
+                        # Un texte sans terme creux est marqué quand même : sans cela il
+                        # reviendrait dans les manquants à chaque lot.
+                        fields["sparse_model"] = sparse_key
+                        if sparse and doc_id in sparse:
+                            fields["sparse"] = sparse[doc_id]
                     writer.update_document(**fields)
                     written += 1
         except Exception:
@@ -748,9 +799,11 @@ class _Index:
         filters: Optional[dict] = None,
         coverage: bool = False,
         variations: bool = False,
+        sparse_vector: Optional[dict[str, float]] = None,
     ) -> list[dict]:
         """Fusion BM25 + vecteur (colonne native ``embedding``). ``filters`` s'applique aux
-        deux listes ; ``coverage`` : part de la requête présente dans chaque résultat."""
+        listes ; ``coverage`` : part de la requête présente dans chaque résultat.
+        ``sparse_vector`` : vecteur creux de la question, troisième liste (fusion RRF)."""
         if self._whoosh is None or not _VECTOR_AVAILABLE or VectorSearcher is None:
             return []
         fq = _whoosh_filter(filters, self._whoosh.schema.names())
@@ -786,7 +839,15 @@ class _Index:
                 for docnum, score in _vector_searcher(self.index_dir, searcher).search(
                     l2_normalize(query_vector), k=cand, allowed=allowed)
             }
-            fused = _fuse(bm25, vector, method=method, alpha=alpha, rrf_k=rrf_k)
+            sparse: dict[int, float] = {}
+            if sparse_vector and _SPARSE_AVAILABLE and "sparse" in self._whoosh.schema.names():
+                try:
+                    sparse = {hit.docnum: float(hit.score) for hit in searcher.search(
+                        SparseQuery("sparse", sparse_vector, top_terms=64), limit=cand,
+                        filter=fq)}
+                except Exception as exc:  # liste creuse ignorée : mots et sens suffisent
+                    logger.debug("whoosh-memory: recherche creuse ignorée : %s", exc)
+            fused = _fuse(bm25, vector, method=method, alpha=alpha, rrf_k=rrf_k, sparse=sparse)
             class _R:  # même forme que HybridResult pour la suite
                 __slots__ = ("docnum", "score", "bm25_score", "vector_score")
 
@@ -857,8 +918,10 @@ def _vector_searcher(index_dir: Path, searcher: Any) -> Any:
 
 
 def _fuse(bm25: dict[int, float], vector: dict[int, float], *, method: str, alpha: float,
-          rrf_k: int) -> list[tuple[int, float]]:
-    """Fusion des deux listes (docnum → score), comme ``HybridSearcher`` de whoosh-ng.
+          rrf_k: int, sparse: Optional[dict[int, float]] = None) -> list[tuple[int, float]]:
+    """Fusion des listes (docnum → score), comme ``HybridSearcher`` de whoosh-ng. ``sparse`` :
+    troisième liste (vecteurs creux), prise en compte par ``rrf`` seulement (le mode pondéré
+    reste à deux listes : la moyenne pondérée de trois échelles n'a pas été mesurée).
     ``rrf`` : somme de ``1 / (rrf_k + rang)`` (rang compté depuis 1) ; ``weighted`` :
     ``alpha`` × BM25 + (1 − ``alpha``) × similarité, chacun ramené entre 0 et 1 (min-max).
     Égalités départagées par docnum."""
@@ -872,7 +935,7 @@ def _fuse(bm25: dict[int, float], vector: dict[int, float], *, method: str, alph
                 scaled = (value - low) / (high - low) if high > low else 1.0
                 scores[doc] = scores.get(doc, 0.0) + weight * scaled
     else:
-        for ranking in (bm25, vector):
+        for ranking in (bm25, vector, sparse or {}):
             ordered = sorted(ranking.items(), key=lambda kv: (-kv[1], kv[0]))
             for rank, (doc, _value) in enumerate(ordered, start=1):
                 scores[doc] = scores.get(doc, 0.0) + 1.0 / (rrf_k + rank)
@@ -956,6 +1019,7 @@ def whoosh_search(
     expansion: Any = None,
     coverage: bool = False,
     variations: bool = False,
+    sparse: Any = None,
 ) -> list[SearchHit]:
     """Recherche dans un index whoosh (BM25, vecteur ou hybride).
 
@@ -983,6 +1047,8 @@ def whoosh_search(
             pondérés par leur rareté, trouvés dans le document (sert de seuil au rappel
             automatique). Les mots-outils et interrogatifs ne comptent pas.
         variations: chaque mot cherche aussi ses formes anglaises (pluriel, conjugaison).
+        sparse: :class:`whoosh_memory.sparse.SparseModel` prêt ; en hybride RRF, ajoute la liste
+            des vecteurs creux. ``None`` : mots et sens seulement.
 
     Returns:
         Liste de SearchHit triée par score décroissant.
@@ -1011,9 +1077,11 @@ def whoosh_search(
         rows = index.search_vector(query_vector, top_k, filters=filters)
         source = "vector"
     elif mode_eff == "hybrid" and query_vector is not None:
+        sparse_vector = sparse.encode_query(query) if sparse is not None else None
         rows = index.search_hybrid(
             query, query_vector, top_k, alpha=alpha, method=method, rrf_k=rrf_k,
             expansion=expansion, filters=filters, coverage=coverage, variations=variations,
+            sparse_vector=sparse_vector,
         )
         source = "hybrid"
     else:
