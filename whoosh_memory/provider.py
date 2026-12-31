@@ -185,7 +185,8 @@ SETTING_GROUPS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     ("facts", "Faits et entités",
      "Extraction en fin de conversation par le modèle auxiliaire de Hermes.", (
          "facts_extraction", "entities_extraction", "facts_consolidation",
-         "consolidation_min_new_facts", "reflect_tool")),
+         "consolidation_mode", "consolidation_max_ops", "consolidation_min_new_facts",
+         "reflect_tool")),
     ("content", "Contenu indexé", "Ce qui entre dans la mémoire.", (
         "index_sessions", "builtin_memory_sync", "memory_archive", "index_actions",
         "index_delegations", "work_notes", "work_notes_per_turn", "media_memory",
@@ -1013,15 +1014,58 @@ class WhooshMemoryProvider(MemoryProvider):
         min_new = int(self._config.get("consolidation_min_new_facts", 30) or 0)
         if not force and not consolidation.due(store, interval, min_new=min_new):
             return None
+        mode = "plan" if str(self._config.get("consolidation_mode", "auto")) == "plan" else "auto"
         report = consolidation.consolidate(
-            store, llm=self._consolidation_llm,
-            use_llm=bool(self._config.get("facts_consolidation", False)))
+            store, llm=self._consolidation_llm, mode=mode,
+            use_llm=bool(self._config.get("facts_consolidation", False)),
+            max_ops=self._consolidation_cap())
+        if mode == "plan":  # rien n'est appliqué : le plan attend l'utilisateur
+            return report
         removed = [old for old, _new in report.get("deduped", [])]
         removed += [old for old, _new in report.get("merged", [])]
         removed += [old for old, _new in report.get("superseded", [])]
         flagged = [f["id"] for f in store.active(limit=5000) if f.get("review")]
         self._sync_fact_docs(removed=removed, refreshed=flagged,
                              summaries=report.get("summaries", []))
+        return report
+
+    def _consolidation_cap(self) -> int:
+        try:
+            return max(0, int(self._config.get("consolidation_max_ops", 20) or 0))
+        except (TypeError, ValueError):
+            return 20
+
+    def consolidation_overview(self) -> dict[str, Any]:
+        """Plan en attente et derniers rangements (annulables)."""
+        store = self._facts
+        if store is None:
+            return {"plan": [], "batches": [], "mode": "auto"}
+        plan = consolidation.pending_plan(store) or {"ts": 0, "ops": []}
+        return {"mode": str(self._config.get("consolidation_mode", "auto")),
+                "plan": plan["ops"], "plan_ts": plan["ts"],
+                "batches": store.journal_batches()}
+
+    def apply_consolidation_plan(self) -> dict[str, Any]:
+        store = self._facts
+        if store is None:
+            return {"error": "faits désactivés"}
+        report = consolidation.apply_plan(store, max_ops=self._consolidation_cap())
+        self._sync_fact_docs(removed=report["removed"],
+                             refreshed=[f["id"] for f in store.active(limit=5000)
+                                        if f.get("review")],
+                             summaries=report["summaries"])
+        return report
+
+    def discard_consolidation_plan(self) -> bool:
+        return self._facts is not None and consolidation.discard_plan(self._facts)
+
+    def undo_consolidation(self, batch: str) -> dict[str, Any]:
+        store = self._facts
+        if store is None:
+            return {"error": "faits désactivés"}
+        report = consolidation.undo(store, batch)
+        self._sync_fact_docs(refreshed=[*report["restored"], *report["flagged"]],
+                             summaries=report["summaries"])
         return report
 
     def _index_entities(self, *, removed: Iterable[str] = (),
@@ -3771,6 +3815,28 @@ class WhooshMemoryProvider(MemoryProvider):
                 "type": "string",
                 "default": "",
                 "mcp_tool": True,
+            },
+            {
+                "key": "consolidation_mode",
+                "label": "Rangement des faits",
+                "description": "auto : la consolidation applique ses rangements (fusion de "
+                "doublons, valeurs périmées, résumés) et les note dans un journal, annulable "
+                "depuis le tableau de bord. plan : elle propose seulement ; rien ne change "
+                "tant que vous n'avez pas appliqué le plan. Aucun fait n'est jamais effacé.",
+                "type": "string",
+                "choices": ["auto", "plan"],
+                "default": "auto",
+            },
+            {
+                "key": "consolidation_max_ops",
+                "label": "Rangements au plus par passage",
+                "description": "Nombre maximal d'opérations (fusion, remplacement, résumé, "
+                "contradiction signalée) appliquées ou proposées par passage ; le reste est "
+                "repris au passage suivant. 0 : sans plafond.",
+                "type": "integer",
+                "default": 20,
+                "minimum": 0,
+                "maximum": 1000,
             },
             {
                 "key": "consolidation_min_new_facts",

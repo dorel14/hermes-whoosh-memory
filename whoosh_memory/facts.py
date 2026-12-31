@@ -128,6 +128,15 @@ CREATE TABLE IF NOT EXISTS sessions (
     facts INTEGER NOT NULL,
     error TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS journal (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    batch TEXT NOT NULL,
+    ts INTEGER NOT NULL,
+    op TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    undone INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS journal_batch ON journal (batch);
 """
 
 
@@ -412,6 +421,62 @@ class FactStore:
         """Résumés supprimés depuis le dernier appel (leur document est à retirer de l'index)."""
         out, self._dropped_summaries = self._dropped_summaries, []
         return out
+
+    # -- journal des rangements (annulables) ------------------------------------
+
+    def journal_add(self, batch: str, op: str, payload: dict[str, Any]) -> None:
+        """Une opération de rangement appliquée, avec de quoi la défaire."""
+        with self._lock, self._connect() as db:
+            db.execute("INSERT INTO journal (batch, ts, op, payload) VALUES (?, ?, ?, ?)",
+                       (batch, int(time.time()), op, json.dumps(payload, ensure_ascii=False)))
+
+    def journal_batch(self, batch: str, *, only_active: bool = True) -> list[dict[str, Any]]:
+        """Opérations d'un passage, de la plus récente à la plus ancienne (ordre d'annulation)."""
+        sql = "SELECT * FROM journal WHERE batch = ?" + (" AND undone = 0" if only_active else "")
+        with self._lock, self._connect() as db:
+            rows = db.execute(sql + " ORDER BY id DESC", (batch,)).fetchall()
+        return [{**dict(r), "payload": json.loads(r["payload"])} for r in rows]
+
+    def journal_batches(self, limit: int = 20) -> list[dict[str, Any]]:
+        """Passages récents : date, nombre d'opérations, dont annulées."""
+        with self._lock, self._connect() as db:
+            rows = db.execute(
+                "SELECT batch, MIN(ts) AS ts, COUNT(*) AS ops, SUM(undone) AS undone, "
+                "GROUP_CONCAT(DISTINCT op) AS kinds FROM journal GROUP BY batch "
+                "ORDER BY MAX(id) DESC LIMIT ?", (int(limit),)).fetchall()
+        return [{"batch": r["batch"], "ts": r["ts"], "ops": r["ops"],
+                 "undone": int(r["undone"] or 0), "kinds": (r["kinds"] or "").split(",")}
+                for r in rows]
+
+    def journal_mark_undone(self, entry_id: int) -> None:
+        with self._lock, self._connect() as db:
+            db.execute("UPDATE journal SET undone = 1 WHERE id = ?", (int(entry_id),))
+
+    def journal_prune(self, keep_batches: int = 30) -> None:
+        """Garde les ``keep_batches`` passages les plus récents."""
+        with self._lock, self._connect() as db:
+            db.execute("DELETE FROM journal WHERE batch NOT IN (SELECT batch FROM journal "
+                       "GROUP BY batch ORDER BY MAX(id) DESC LIMIT ?)", (int(keep_batches),))
+
+    def restore_fact(self, fact_id: str, fields: dict[str, Any]) -> None:
+        """Remet des colonnes d'un fait à leur valeur d'avant (annulation d'un rangement)."""
+        allowed = {"status", "superseded_by", "valid_to", "updated_at", "sources", "review"}
+        values = {k: v for k, v in fields.items() if k in allowed}
+        if not values:
+            return
+        if "sources" in values and not isinstance(values["sources"], str):
+            values["sources"] = json.dumps(list(values["sources"]))
+        with self._lock, self._connect() as db:
+            db.execute(f"UPDATE facts SET {', '.join(f'{k} = ?' for k in values)} WHERE id = ?",
+                       (*values.values(), fact_id))
+
+    def get_summary(self, summary_id: str) -> Optional[dict[str, Any]]:
+        return next((s for s in self.summaries() if s["id"] == summary_id), None)
+
+    def delete_summary(self, summary_id: str) -> None:
+        with self._lock, self._connect() as db:
+            db.execute("DELETE FROM summaries WHERE id = ?", (summary_id,))
+        self._dropped_summaries.append(summary_id)
 
     def get_state(self, key: str, default: str = "") -> str:
         with self._lock, self._connect() as db:

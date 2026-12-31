@@ -521,3 +521,31 @@ def test_entity_graph_route(client):
     got = client.get(f"{api}/memory/graph").json()
     assert got["enabled"] and len(got["nodes"]) == 2 and got["edges"][0]["relation"] == \
         "travaille sur"
+
+
+def test_consolidation_plan_apply_and_undo_from_the_page(client):
+    from whoosh_memory.facts import FactStore
+
+    data = client.home / "whoosh-memory"
+    data.mkdir(exist_ok=True)
+    store = FactStore(data / "facts.db")
+    me = {"scope": "cli:s", "author_id": "1"}
+    ids = [store.upsert({"text": t, "kind": "fact", "subject": "projet", "attribute": a,
+                         "certainty": "stated"}, sources=[s], meta=dict(me))["fact"]["id"]
+           for t, a, s in (("Le serveur tourne sous Debian stable avec Docker.", "os", "t1"),
+                           ("Le serveur tourne sous Debian stable avec Docker aussi.", "o2", "t2"))]
+    base = "/api/plugins/whoosh-memory/memory/consolidation"
+    assert client.get(base).json()["plan"] == []
+    from whoosh_memory import consolidation
+
+    consolidation.consolidate(store, use_llm=False, mode="plan")
+    view = client.get(base).json()
+    assert len(view["plan"]) == 1 and view["plan"][0]["op"] == "supersede"
+    done = client.post(base + "/apply").json()
+    assert done["applied"] == 1
+    batches = client.get(base).json()["batches"]
+    assert batches and batches[0]["ops"] == 1
+    undone = client.post(base + "/undo", json={"batch": batches[0]["batch"]}).json()
+    assert undone["undone"] == 1
+    assert all(store.get(i)["status"] == "active" for i in ids)
+    assert client.post(base + "/undo", json={}).status_code == 400
