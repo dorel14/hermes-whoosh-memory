@@ -283,6 +283,25 @@ SciFact, pas de perte en français). Le réglage reste désactivé par défaut �
 s'applique aux outils de recherche et à la synthèse, et au rappel automatique seulement si
 `rerank_in_recall` est coché.
 
+## Troisième liste : vecteurs creux (`sparse_model`)
+
+Mesuré le 2026-12-31 (2 vCPU Xeon 2,1 GHz, 330 documents, whoosh-ng 8.2, libembedding-ng 2.6,
+modèle `dorel14/opensearch-neural-sparse-encoding-multilingual-v1-int8`, 503 Mo). Fusion RRF à
+trois listes : BM25, dense (e5-small) et creux.
+
+| Corpus | Mode | R@1 | R@5 | MRR | Paraphrases R@1 | p50 |
+|---|---|---|---|---|---|---|
+| FR | Hybride RRF (défaut) | 0,760 | 0,860 | 0,800 | 0,40 | 15,7 ms |
+| FR | + creux | 0,800 | 0,880 | 0,832 | 0,50 | 19,3 ms |
+| EN | Hybride RRF (défaut) | 0,760 | 0,840 | 0,789 | 0,45 | 17,3 ms |
+| EN | + creux | 0,780 | 0,880 | 0,804 | 0,45 | 21,1 ms |
+
+Gain de +0,032 (FR) et +0,015 (EN) de MRR pour environ 4 ms de latence en plus. Les
+vecteurs creux se calculent en arrière-plan avec les vecteurs denses (une écriture par lot) ;
+sur cette machine, 330 documents s'indexent en 48 à 60 s avec le modèle creux. La troisième
+liste n'entre en jeu qu'une fois tous les documents équipés, et seulement en RRF. Option
+désactivée par défaut : le modèle pèse 503 Mo.
+
 ## Pas encore mesuré
 
 - Rappel unifié (`recall_mode: unified`) et collections : ce script ne mesure que l'index mémoire.

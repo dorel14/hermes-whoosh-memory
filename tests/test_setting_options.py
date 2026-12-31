@@ -83,6 +83,7 @@ def test_schema_declares_closed_lists(plugin):
     fields = {f["key"]: f for f in p._all_settings()}
     assert fields["embedding_model"]["options"] == "embedding_model"
     assert fields["rerank_model"]["options"] == "rerank_model"
+    assert fields["sparse_model"]["options"] == "sparse_model"
     assert fields["vision_openai_model"]["options"] == "vision_openai_model"
     assert fields["media_video_tool"]["mcp_tool"]
     assert all(fields[k]["tool_param"] for k in (

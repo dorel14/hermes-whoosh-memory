@@ -2,6 +2,8 @@
 // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
 // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
 var WM_EN = {
+  "Vecteurs creux actifs ({0})": "Sparse vectors active ({0})",
+  "Vecteurs creux : calcul en cours ({0}) ; recherche à deux listes en attendant": "Sparse vectors: computing ({0}); two-list search meanwhile",
   "Recherche par le sens : enregistrée, active quand whoosh-ng la proposera.": "Search by meaning: saved, active once whoosh-ng provides it.",
   "{0} remplacés · {1} à revoir": "{0} replaced · {1} to review",
   "{0} relation(s)": "{0} relation(s)",

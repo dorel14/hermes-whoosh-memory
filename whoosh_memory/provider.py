@@ -55,6 +55,7 @@ from . import (
     sharing,
     vision,
 )
+from . import sparse as sparse_mod
 from .collections import CollectionError, Collections
 from .config import load_config
 from .feedback import PIN_BOOST, FeedbackStore
@@ -179,8 +180,9 @@ SETTING_GROUPS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
         "user_profile_max_chars", "query_rewrite", "query_rewrite_min_chars", "prefetch_bot_turns",
         "prefetch_current_session", "pre_compress_hints")),
     ("search", "Recherche", "Mots, sens, synonymes et classement.", (
-        "embedding_provider", "embedding_model", "query_expansion", "query_variations",
-        "rerank_model", "rerank_candidates", "rerank_in_recall", "recency_boost",
+        "embedding_provider", "embedding_model", "sparse_model", "query_expansion",
+        "query_variations", "rerank_model", "rerank_candidates", "rerank_in_recall",
+        "recency_boost",
         "recency_half_life_days", "memory_archive_weight")),
     ("facts", "Faits et entités",
      "Extraction en fin de conversation par le modèle auxiliaire de Hermes.", (
@@ -688,6 +690,10 @@ class WhooshMemoryProvider(MemoryProvider):
             return
         self._schedule_vectors()
 
+    def _sparse_model(self) -> Optional[Any]:
+        """Modèle creux du réglage ``sparse_model`` (``None`` : vide, ou paquet absent)."""
+        return sparse_mod.get(str(self._config.get("sparse_model") or ""))
+
     def _schedule_vectors(self) -> None:
         emb = self._embeddings
         if emb is None or not getattr(emb, "available", False) or self._vec_scheduled:
@@ -704,7 +710,7 @@ class WhooshMemoryProvider(MemoryProvider):
             return
         index = _Index(self._index_dir, dimension=int(self._config.get("embedding_dim", 384)))
         try:
-            more = vectorize_batch(index, emb, state)
+            more = vectorize_batch(index, emb, state, self._sparse_model())
         finally:
             index.finish()
         if more:
@@ -1069,8 +1075,15 @@ class WhooshMemoryProvider(MemoryProvider):
             alpha = min(max(float(self._config.get("hybrid_weight_bm25", 0.65)), 0.0), 1.0)
         except (TypeError, ValueError):
             alpha = 0.65
-        return {"mode": "hybrid", "embeddings": emb, "alpha": alpha,
-                "method": method if method in ("rrf", "weighted") else "rrf"}
+        method = method if method in ("rrf", "weighted") else "rrf"
+        out: dict[str, Any] = {"mode": "hybrid", "embeddings": emb, "alpha": alpha,
+                               "method": method}
+        # Troisième liste : seulement quand tous les documents ont leur vecteur creux (sinon les
+        # anciens souvenirs seraient défavorisés) et en RRF (le mode pondéré reste à deux listes).
+        model = sparse_mod.get(str(self._config.get("sparse_model") or ""), build=False)
+        if model is not None and method == "rrf" and state.sparse_ready_for(model.key):
+            out["sparse"] = model
+        return out
 
     def _search_kwargs(self) -> dict[str, Any]:
         """Hybride si prêt, et formes anglaises des mots selon la langue."""
@@ -1111,6 +1124,8 @@ class WhooshMemoryProvider(MemoryProvider):
             "provider": getattr(emb, "provider_name", None) if emb is not None else None,
             "model": str(self._config.get("embedding_model", "")),
             "active": bool(self._hybrid_kwargs()),
+            "sparse_model": str(self._config.get("sparse_model") or ""),
+            "sparse_active": "sparse" in self._hybrid_kwargs(),
         })
         return state
 
@@ -3675,6 +3690,24 @@ class WhooshMemoryProvider(MemoryProvider):
                 "modèle auxiliaire de Hermes (tâche whoosh_memory_reflect).",
                 "type": "boolean",
                 "default": False,
+            },
+            {
+                "key": "sparse_model",
+                "label": "Modèle de vecteurs creux",
+                "description": "Vide : aucun. Sinon un modèle creux de libembedding-ng "
+                "(conseillé : "
+                "dorel14/opensearch-neural-sparse-encoding-multilingual-v1-int8, 503 Mo) ajoute "
+                "une troisième liste à la fusion des mots et du sens : il retrouve des termes "
+                "proches que le texte ne contient pas. Environ 1 ms de plus par recherche, "
+                "aucun modèle ne tourne à la question ; chaque souvenir passe dans le modèle "
+                "en arrière-plan (le calcul est plus long que celui des vecteurs de sens). "
+                "Demande la recherche par le sens et la fusion RRF ; la troisième liste n'est "
+                "utilisée qu'une fois tous les souvenirs calculés.",
+                "type": "string",
+                "default": "",
+                "options": "sparse_model",
+                "when": {"embedding_provider": ["libembedding", "fastembed",
+                                                "sentence-transformers", "ollama"]},
             },
             {
                 "key": "rerank_model",

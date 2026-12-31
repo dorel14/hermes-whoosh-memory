@@ -144,6 +144,21 @@ EN: dict[str, str] = {
     "Résumés par passage": "Summaries per run",
     "Nombre maximal de documents résumés à chaque passage ; le reste suit aux passages suivants.":
         "Maximum number of documents summarized per run; the rest follow in later runs.",
+    "Modèle de vecteurs creux": "Sparse vector model",
+    "Vide : aucun. Sinon un modèle creux de libembedding-ng (conseillé : "
+    "dorel14/opensearch-neural-sparse-encoding-multilingual-v1-int8, 503 Mo) ajoute "
+    "une troisième liste à la fusion des mots et du sens : il retrouve des termes "
+    "proches que le texte ne contient pas. Environ 1 ms de plus par recherche, "
+    "aucun modèle ne tourne à la question ; chaque souvenir passe dans le modèle "
+    "en arrière-plan (le calcul est plus long que celui des vecteurs de sens). "
+    "Demande la recherche par le sens et la fusion RRF ; la troisième liste n'est "
+    "utilisée qu'une fois tous les souvenirs calculés.":
+        "Empty: none. Otherwise a libembedding-ng sparse model (recommended: "
+        "dorel14/opensearch-neural-sparse-encoding-multilingual-v1-int8, 503 MB) adds a third "
+        "list to the fusion of words and meaning: it finds related terms the text does not "
+        "contain. About 1 ms more per search, no model runs at question time; each memory goes "
+        "through the model in the background (slower than the meaning vectors). Needs search by "
+        "meaning and RRF fusion; the third list is used only once every memory is computed.",
     "Modèle de reclassement": "Reranking model",
     "Vide : aucun. Sinon un cross-encoder local de libembedding-ng (conseillé : "
     "onnx-community/gte-multilingual-reranker-base) relit les premiers résultats avec la "
