@@ -922,6 +922,9 @@ ce qui a été décidé, une chronologie.
   seulement avec `rerank_in_recall`.
 - **Mesures** (`BENCHMARKS.md`) : sur CPU, les modèles disponibles n'améliorent pas le classement
   hybride, ou sont trop lents. C'est pourquoi le réglage est désactivé par défaut.
+- **Modèles** : `onnx-community/gte-multilingual-reranker-base` (conseillé) ou, plus léger et
+  environ 1,5 fois plus rapide, `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` (119 Mo, 14 langues,
+  disponible avec libembedding-ng ≥ 2.6) : MRR +0,02 (FR) et +0,06 (EN) mesurés, voir `BENCHMARKS.md`.
 
 ### Classement : récence, importance, et pourquoi ce souvenir
 
