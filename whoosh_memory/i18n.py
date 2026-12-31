@@ -174,6 +174,20 @@ EN: dict[str, str] = {
     "Longueur à partir de laquelle réécrire (caractères)":
         "Length from which to rewrite (characters)",
     "Les messages plus courts sont cherchés tels quels.": "Shorter messages are searched as is.",
+    "Rangement des faits": "Fact tidying",
+    "auto : la consolidation applique ses rangements (fusion de doublons, valeurs périmées, "
+    "résumés) et les note dans un journal, annulable depuis le tableau de bord. plan : elle "
+    "propose seulement ; rien ne change tant que vous n'avez pas appliqué le plan. Aucun fait "
+    "n'est jamais effacé.":
+        "auto: consolidation applies its tidying (merging duplicates, outdated values, "
+        "summaries) and logs it in a journal you can undo from the dashboard. plan: it only "
+        "proposes; nothing changes until you apply the plan. No fact is ever erased.",
+    "Rangements au plus par passage": "Tidying operations per pass (at most)",
+    "Nombre maximal d'opérations (fusion, remplacement, résumé, contradiction signalée) "
+    "appliquées ou proposées par passage ; le reste est repris au passage suivant. 0 : sans "
+    "plafond.":
+        "Maximum number of operations (merge, replacement, summary, flagged contradiction) "
+        "applied or proposed per pass; the rest waits for the next pass. 0: no cap.",
     "Consolider dès N faits nouveaux": "Consolidate after N new facts",
     "La consolidation des faits passe une fois par jour ; elle passe aussi plus tôt quand au "
     "moins ce nombre de faits a été ajouté ou modifié depuis la dernière (au plus une fois par "

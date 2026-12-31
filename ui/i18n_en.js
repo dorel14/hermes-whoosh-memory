@@ -2,6 +2,20 @@
 // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
 // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
 var WM_EN = {
+  "Rangement des faits": "Fact tidying",
+  "remplace « {0} » par « {1} »": "replaces “{0}” with “{1}”",
+  "signale à revoir : {0}": "flags for review: {0}",
+  "résumé de « {0} »": "summary of “{0}”",
+  "{0} rangement(s) proposé(s), rien n'est appliqué avant votre accord": "{0} tidying(s) proposed, nothing is applied until you agree",
+  "{0} appliqué(s), {1} ignoré(s)": "{0} applied, {1} skipped",
+  "Appliquer le plan": "Apply the plan",
+  "Plan écarté": "Plan discarded",
+  "Écarter le plan": "Discard the plan",
+  "{0} opération(s)": "{0} operation(s)",
+  "{0} annulée(s)": "{0} undone",
+  "{0} annulée(s), {1} laissée(s) telle(s) quelle(s)": "{0} undone, {1} left as they are",
+  "Annuler": "Undo",
+  "Aucun rangement pour l'instant.": "No tidying yet.",
   "Recherche par le sens : enregistrée, active quand whoosh-ng la proposera.": "Search by meaning: saved, active once whoosh-ng provides it.",
   "{0} remplacés · {1} à revoir": "{0} replaced · {1} to review",
   "{0} relation(s)": "{0} relation(s)",

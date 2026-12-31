@@ -68,6 +68,8 @@ DEFAULTS: Dict[str, Any] = {
     # « quoi à qui » : {agent: ["coll:<nom>", "facts", "entities"]} (onglet Partage & journal)
     "shares": {},
     "consolidation_interval_hours": 24,
+    "consolidation_mode": "auto",  # auto : applique ; plan : propose, l'utilisateur applique
+    "consolidation_max_ops": 20,  # opérations appliquées au plus par passage (0 : sans plafond)
     "consolidation_min_new_facts": 30,  # consolidation plus tôt dès N faits nouveaux
     "work_notes": False,  # notes en cours de travail (façon Hindsight Thoughts)
     "work_notes_per_turn": 2,

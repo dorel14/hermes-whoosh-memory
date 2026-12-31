@@ -993,6 +993,101 @@ def memory_forget(body: dict = Body(...)) -> dict[str, Any]:
     return {"removed": removed, "facts_retracted": retracted}
 
 
+def _consolidation_store() -> Any:
+    path = _data_dir() / "facts.db"
+    if not path.exists():
+        raise _http(404, "aucun fait enregistré")
+    return importlib.import_module(f"{_PKG}.facts").FactStore(path)
+
+
+def _sync_fact_index(store: Any, *, removed: list[str], refreshed: list[str],
+                     summaries: list[str]) -> None:
+    """Reporte dans l'index les faits et résumés qu'un rangement vient de changer."""
+    tools = importlib.import_module(f"{_PKG}.tools")
+    facts = importlib.import_module(f"{_PKG}.facts")
+    consolidation = importlib.import_module(f"{_PKG}.consolidation")
+    index_dir = str(_data_dir() / "index")
+    for doc_id in [*removed, *store.pop_dropped_summaries()]:
+        tools.whoosh_forget(index_dir, id=doc_id)
+    for fact_id in dict.fromkeys(refreshed):
+        fact = store.get(fact_id)
+        if fact and fact["status"] == "active":
+            doc = facts.fact_document(fact)
+            tools.whoosh_add(index_dir, id=doc["id"], path=doc["path"], title=doc["title"],
+                             content=doc["content"], type="fact", meta=doc["meta"])
+    by_id = {x["id"]: x for x in store.summaries()}
+    for sid in summaries:
+        if sid in by_id:
+            doc = consolidation.summary_document(by_id[sid])
+            tools.whoosh_add(index_dir, id=doc["id"], path=doc["path"], title=doc["title"],
+                             content=doc["content"], type="summary", meta=doc["meta"])
+
+
+def _op_view(store: Any, op: dict[str, Any]) -> dict[str, Any]:
+    """Une opération du plan, avec le texte des faits concernés (lisible dans la page)."""
+    text = lambda i: (store.get(i) or {}).get("text", "")  # noqa: E731
+    if op.get("op") == "supersede":
+        return {"op": "supersede", "why": op.get("why", ""), "old": text(op["old"]),
+                "new": text(op["new"])}
+    if op.get("op") == "review":
+        return {"op": "review", "note": op.get("note", ""),
+                "facts": [text(i) for i in op.get("ids", [])]}
+    return {"op": "summary", "subject": op.get("subject", ""), "text": op.get("text", "")}
+
+
+@router.get("/memory/consolidation")
+def memory_consolidation() -> dict[str, Any]:
+    """Plan de rangement en attente (mode ``plan``) et derniers passages annulables."""
+    path = _data_dir() / "facts.db"
+    config = _config()
+    out: dict[str, Any] = {"mode": str(config.get("consolidation_mode", "auto")),
+                           "plan": [], "batches": []}
+    if not path.exists():
+        return out
+    store = _consolidation_store()
+    consolidation = importlib.import_module(f"{_PKG}.consolidation")
+    plan = consolidation.pending_plan(store) or {"ops": [], "ts": 0}
+    out["plan"] = [_op_view(store, op) for op in plan["ops"]]
+    out["plan_ts"] = plan["ts"]
+    out["batches"] = store.journal_batches()
+    return out
+
+
+@router.post("/memory/consolidation/apply")
+def memory_consolidation_apply() -> dict[str, Any]:
+    store = _consolidation_store()
+    consolidation = importlib.import_module(f"{_PKG}.consolidation")
+    try:
+        cap = max(0, int(_config().get("consolidation_max_ops", 20) or 0))
+    except (TypeError, ValueError):
+        cap = 20
+    report = consolidation.apply_plan(store, max_ops=cap)
+    flagged = [f["id"] for f in store.active(limit=5000) if f.get("review")]
+    _sync_fact_index(store, removed=report["removed"], refreshed=flagged,
+                     summaries=report["summaries"])
+    return report
+
+
+@router.post("/memory/consolidation/discard")
+def memory_consolidation_discard() -> dict[str, Any]:
+    store = _consolidation_store()
+    consolidation = importlib.import_module(f"{_PKG}.consolidation")
+    return {"discarded": consolidation.discard_plan(store)}
+
+
+@router.post("/memory/consolidation/undo")
+def memory_consolidation_undo(body: dict = Body(...)) -> dict[str, Any]:
+    batch = str(body.get("batch") or "").strip()
+    if not batch:
+        raise _http(400, "batch est obligatoire")
+    store = _consolidation_store()
+    consolidation = importlib.import_module(f"{_PKG}.consolidation")
+    report = consolidation.undo(store, batch)
+    _sync_fact_index(store, removed=[], refreshed=[*report["restored"], *report["flagged"]],
+                     summaries=report["summaries"])
+    return report
+
+
 @router.get("/memory/export")
 def memory_export() -> dict[str, Any]:
     """Export JSONL (format versionné, voir ``governance``), renvoyé en texte à télécharger."""

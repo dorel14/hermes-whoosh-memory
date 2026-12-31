@@ -238,6 +238,20 @@ function SmallBadge(props) {
 // (T("…") et l'aide HELP_FR), valeur = traduction ; {0} {1}… sont les valeurs insérées.
 // Un texte absent reste en français. tests/test_ui_bundles.py vérifie que tout est traduit.
 var WM_EN = {
+  "Rangement des faits": "Fact tidying",
+  "remplace « {0} » par « {1} »": "replaces “{0}” with “{1}”",
+  "signale à revoir : {0}": "flags for review: {0}",
+  "résumé de « {0} »": "summary of “{0}”",
+  "{0} rangement(s) proposé(s), rien n'est appliqué avant votre accord": "{0} tidying(s) proposed, nothing is applied until you agree",
+  "{0} appliqué(s), {1} ignoré(s)": "{0} applied, {1} skipped",
+  "Appliquer le plan": "Apply the plan",
+  "Plan écarté": "Plan discarded",
+  "Écarter le plan": "Discard the plan",
+  "{0} opération(s)": "{0} operation(s)",
+  "{0} annulée(s)": "{0} undone",
+  "{0} annulée(s), {1} laissée(s) telle(s) quelle(s)": "{0} undone, {1} left as they are",
+  "Annuler": "Undo",
+  "Aucun rangement pour l'instant.": "No tidying yet.",
   "Recherche par le sens : enregistrée, active quand whoosh-ng la proposera.": "Search by meaning: saved, active once whoosh-ng provides it.",
   "{0} remplacés · {1} à revoir": "{0} replaced · {1} to review",
   "{0} relation(s)": "{0} relation(s)",
@@ -1736,6 +1750,7 @@ function createWhooshMemoryUI(env) {
         data ? h(SessionsPanel, null) : null,
         data ? h(AccessLogPanel, null) : null,
         data ? h(WorkNotesPanel, null) : null,
+        data && data.facts && data.facts.enabled ? h(ConsolidationPanel, null) : null,
         recent.length ? recent.map(function (j) { return h(ProgressRow, { key: j.job, job: j }); })
           : data ? h("div", { className: "text-xs text-muted-foreground" }, T("Aucune indexation récente.")) : null,
         data && data.codemode ? h(CodemodeLine, { status: data.codemode, onChange: load }) : null));
@@ -1778,6 +1793,52 @@ function createWhooshMemoryUI(env) {
               h("div", { className: "font-mono text-muted-foreground" }, n.id)),
             h("td", null, label(n.verdict || "none")));
         }))) : h("div", { className: "text-xs text-muted-foreground" }, T("Aucune note pour l'instant.")));
+  }
+
+  // Rangement des faits : plan en attente (mode plan) et derniers passages, chacun annulable.
+  function ConsolidationPanel() {
+    var _d = useState(null), data = _d[0], setData = _d[1];
+    var _m = useState(""), msg = _m[0], setMsg = _m[1];
+    function load() { api("/memory/consolidation").then(setData).catch(function () {}); }
+    useEffect(load, []);
+    function act(path, body, done) {
+      api(path, "POST", body || {}).then(function (r) { setMsg(done(r)); load(); })
+        .catch(function (e) { setMsg(errText(e)); });
+    }
+    if (!data || (!data.plan.length && !data.batches.length && data.mode !== "plan")) return null;
+    function opLine(op) {
+      if (op.op === "supersede") return T("remplace « {0} » par « {1} »", op.old, op["new"]);
+      if (op.op === "review") return T("signale à revoir : {0}", op.facts.join(" / "));
+      return T("résumé de « {0} »", op.subject);
+    }
+    return h("div", { className: "flex flex-col gap-2 rounded-md border border-border p-3" },
+      h("div", { className: "text-sm font-medium" }, T("Rangement des faits")),
+      msg ? h("div", { className: "text-xs", role: "status" }, msg) : null,
+      data.plan.length ? h("div", { className: "flex flex-col gap-1" },
+        h("div", { className: "text-xs text-muted-foreground" },
+          T("{0} rangement(s) proposé(s), rien n'est appliqué avant votre accord", data.plan.length)),
+        h("ul", { className: "list-disc pl-4 text-xs" }, data.plan.map(function (op, i) {
+          return h("li", { key: i }, opLine(op));
+        })),
+        h("div", { className: "flex gap-2" },
+          h("button", { type: "button", className: "rounded-md border border-border px-2 py-1 text-xs",
+            onClick: function () { act("/memory/consolidation/apply", {}, function (r) {
+              return T("{0} appliqué(s), {1} ignoré(s)", r.applied, r.skipped); }); } }, T("Appliquer le plan")),
+          h("button", { type: "button", className: "rounded-md border border-border px-2 py-1 text-xs",
+            onClick: function () { act("/memory/consolidation/discard", {}, function () {
+              return T("Plan écarté"); }); } }, T("Écarter le plan")))) : null,
+      data.batches.length ? h("table", { className: "w-full text-xs" },
+        h("tbody", null, data.batches.map(function (b) {
+          var left = b.ops - b.undone;
+          return h("tr", { key: b.batch, className: "align-top" },
+            h("td", { className: "pr-2 whitespace-nowrap" }, new Date(b.ts * 1000).toLocaleString()),
+            h("td", { className: "pr-2" }, T("{0} opération(s)", b.ops) + (b.undone ? " · " + T("{0} annulée(s)", b.undone) : "")),
+            h("td", null, left > 0 ? h("button", { type: "button",
+              className: "rounded-md border border-border px-2 py-1",
+              onClick: function () { act("/memory/consolidation/undo", { batch: b.batch }, function (r) {
+                return T("{0} annulée(s), {1} laissée(s) telle(s) quelle(s)", r.undone, r.skipped); }); } },
+              T("Annuler")) : null));
+        }))) : h("div", { className: "text-xs text-muted-foreground" }, T("Aucun rangement pour l'instant.")));
   }
 
   // Partage entre agents : une seule grille « quoi × à qui » (réglage shares).

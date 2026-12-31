@@ -803,6 +803,18 @@ passage, au plus une fois par heure. Rien n'est effacé : les faits remplacés r
   - il écrit un **résumé** du sujet, indexé comme souvenir. Un fait retiré ou remplacé supprime les
     résumés qui le citaient ; ils sont refaits au passage suivant.
 
+**Rangement annulable.** Chaque opération appliquée (fusion, remplacement, résumé, contradiction
+signalée) est écrite dans un journal avec de quoi la défaire. Le tableau de bord (vue d'ensemble,
+« Rangement des faits ») liste les derniers passages, chacun avec un bouton **Annuler** : les faits
+reprennent leur état d'avant, les résumés supprimés reviennent. Un fait que vous avez retiré ou
+remplacé à la main depuis n'est pas touché.
+
+- `consolidation_max_ops` (20 par défaut) plafonne les opérations d'un passage ; le reste est repris
+  au passage suivant. 0 : sans plafond.
+- `consolidation_mode` : `auto` (par défaut) applique ; `plan` propose seulement. En mode `plan`,
+  le plan reste en attente dans le tableau de bord jusqu'à « Appliquer le plan » ou « Écarter le
+  plan », et le modèle n'est pas rappelé tant qu'un plan attend.
+
 ### Entités et relations
 
 Avec **Entités et relations** (`entities_extraction`, qui demande les faits), le même appel au
