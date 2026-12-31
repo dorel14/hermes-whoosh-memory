@@ -247,10 +247,12 @@ chaque paire question/passage, et l'ordre suit cette note.
 | `jinaai/jina-reranker-v1-turbo-en-quantized` (38 Mo) | EN | 0.72 | 0.80 | 0.750 | 0.35 | 133 ms |
 | `onnx-community/gte-multilingual-reranker-base` (340 Mo, int8) | EN | **0.82** | **0.88** | **0.844** | **0.55** | 294 ms |
 | `Horizon-Labs/multilingual-reranker-small` (290 Mo, int8) | EN | **0.82** | 0.84 | 0.827 | **0.55** | 329 ms |
+| `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` (119 Mo, int8) † | EN | **0.84** | 0.86 | **0.850** | **0.60** | 202 ms † |
 | sans reclassement (rappel) | FR | 0.76 | 0.86 | 0.80 | 0.40 | 20 ms |
 | `jinaai/jina-reranker-v1-turbo-en-quantized` | FR | 0.64 | 0.74 | 0.671 | 0.15 | 160 ms |
 | `onnx-community/gte-multilingual-reranker-base` | FR | 0.76 | **0.88** | 0.801 | **0.45** | 319 ms |
 | `Horizon-Labs/multilingual-reranker-small` | FR | 0.72 | **0.88** | 0.776 | 0.35 | 397 ms |
+| `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` † | FR | 0.80 | 0.86 | 0.823 | **0.55** | 227 ms † |
 
 Les deux rerankers multilingues (licence Apache-2.0) sont mesurés avec whoosh-ng 8.0.4 et
 libembedding-ng 2.3.1 (`threads=0` : cœurs physiques), Python 3.12, même machine. Résultats bruts :
@@ -273,13 +275,23 @@ tendance, pas un classement. La mesure de libembedding-ng sur BEIR SciFact (angl
 reranker, 0,738 avec gte-multilingual, 0,737 avec Horizon small, 0,732 avec jina turbo. Elle ne
 couvre pas le français.
 
+† Mesuré le 2026-12-31 avec whoosh-ng 8.2.0 et libembedding-ng 2.6.0, sur la même classe de machine
+que les lignes du dessus (2 vCPU à 2,1 GHz), mais pas dans la même session : gte n'a pas été
+remesuré. Sans reclassement, l'hybride donne MRR 0,800 (FR) et 0,789 (EN) en 15 à 20 ms ;
+mMiniLM ajoute environ 180 à 200 ms et gagne 0,023 (FR) et 0,061 (EN) de MRR, dans la tendance de
+gte. Il est donc environ 1,5 fois plus rapide que gte ici (l'issue #91 annonçait 2,5 fois sur un
+i7), pour un fichier trois fois plus petit (119 Mo, 14 langues). Le registre de libembedding-ng
+ne déclare pas sa licence : à vérifier avant de le conseiller sans réserve. 50 questions par
+langue : un écart de 0,02 est une question.
+
 **Coût, remesuré avec whoosh-ng 8.0.4 et libembedding-ng 2.3.1** (2 vCPU à 2,1 GHz) : environ
 0,3 s de plus par recherche dans ce banc (0,4 à 0,5 s à la mesure précédente, sur une machine
 différente), mêmes scores. Sur une même machine, 20 passages courts avec gte passent de 0,36 s
 (2.3.0) à 0,32 s (2.3.1) ; Horizon small ne change pas de façon visible (0,35 et 0,37 s).
 
-**Conclusion :** gte-multilingual est le modèle conseillé (tendance favorable ici, gain mesuré sur
-SciFact, pas de perte en français). Le réglage reste désactivé par défaut à cause de la latence. Il
+**Conclusion :** gte-multilingual reste le modèle conseillé (tendance favorable ici, gain mesuré sur
+SciFact, pas de perte en français) ; mMiniLM est l'option plus légère et plus rapide si la
+latence compte. Le réglage reste désactivé par défaut à cause de la latence. Il
 s'applique aux outils de recherche et à la synthèse, et au rappel automatique seulement si
 `rerank_in_recall` est coché.
 
